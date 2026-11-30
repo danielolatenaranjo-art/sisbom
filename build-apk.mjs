@@ -207,7 +207,7 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL ONE V.3.2.0');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL ONE V.3.3.1');
   console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW)');
   console.log('====================================================');
 
@@ -319,13 +319,20 @@ try {
   const gradleTasks = onlyApk ? 'assembleRelease' : 'assembleRelease bundleRelease';
   console.log(`\n[3/5] Compilando ${onlyApk ? 'APK' : 'APK y AAB'} con Gradle (${gradleTasks})...`);
   const gradlewCmd = process.platform === 'win32'
-    ? `.\\gradlew.bat ${gradleTasks}`
-    : `./gradlew ${gradleTasks}`;
+    ? `.\\gradlew.bat ${gradleTasks} --max-workers=3`
+    : `./gradlew ${gradleTasks} --max-workers=3`;
   execSync(gradlewCmd, {
     cwd: androidDir,
     stdio: 'inherit',
     env: buildEnv
   });
+  try {
+    execSync(process.platform === 'win32' ? '.\\gradlew.bat --stop' : './gradlew --stop', {
+      cwd: androidDir,
+      stdio: 'ignore',
+      env: buildEnv
+    });
+  } catch (_) {}
 
   console.log(`\n[4/5] Copiando ${onlyApk ? 'APK' : 'APK y AAB'} compilados a TERMINADOS y FINAL...`);
   const releaseApk = path.join(androidDir, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');

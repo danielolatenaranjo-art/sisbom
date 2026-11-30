@@ -121,7 +121,7 @@ function resolveAabPath() {
 export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
-  releaseNotes = 'SENTINEL ONE V3.3.0: Botón rápido NO ASISTO directo en notificaciones push de despacho, soporte de claves de apoyo 10-12 x clave, integración de Red Comunitaria SENTINEL SOS y auxilio GPS en vivo en SENTINEL NAV, liberación automática de personal al cerrar pre-despachos y mejoras de rendimiento.'
+  releaseNotes = 'SENTINEL ONE V3.3.1: Integración de monitor multiparámetro EDAN iM20 por Wi-Fi con SENTINEL NAV y SENTINEL MED, fichas multi-paciente con autocompletado e historial clínico en tiempo real, soporte de claves 10-12 x clave, Red Comunitaria SENTINEL SOS y optimizaciones de rendimiento.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -205,7 +205,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.0 (${versionCode})`,
+        name: `3.3.1 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

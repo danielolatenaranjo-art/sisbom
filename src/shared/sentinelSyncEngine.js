@@ -35,7 +35,8 @@ import {
   formatCanonicalBitacoraId,
   parseBitacoraIdParts,
   buildCanonicalEvacuarMap,
-  buildCanonicalOutboundCallOrderDoc
+  buildCanonicalOutboundCallOrderDoc,
+  normalizePatientMonitorTelemetry
 } from './sentinelCore';
 
 // ============================================================================
@@ -50,6 +51,10 @@ const sanitizeRtdbKey = (val = '') =>
 export const SENTINEL_RTDB_PATHS = {
   vehiclesRoot: 'telemetria/vehiculos',
   vehicle: (idCarro) => `telemetria/vehiculos/${sanitizeRtdbKey(String(idCarro || '').toUpperCase())}`,
+  monitorsRoot: 'telemetria/monitores',
+  monitor: (idCarro) => `telemetria/monitores/${sanitizeRtdbKey(String(idCarro || '').toUpperCase())}`,
+  legacyCarrosRoot: 'telemetria/carros',
+  legacyCarroMonitor: (idCarro) => `telemetria/carros/MON_${sanitizeRtdbKey(String(idCarro || '').toUpperCase())}`,
   bomberosRoot: 'telemetria/bomberos',
   bombero: (idRegistro) => `telemetria/bomberos/${sanitizeRtdbKey(idRegistro)}`,
   alertantesRoot: 'telemetria/alertantes',
@@ -316,9 +321,63 @@ export async function publishInterCorpsUnitTelemetryRtdb(centralRtdb, idIncident
 }
 
 /**
- * Suscribe con throttling a las ramas RTDB de vehículos, bomberos y/o alertantes.
+ * Publica signos vitales en vivo de un monitor multiparámetro (ej. EDAN iM20) en RTDB `telemetria/monitores/{idCarro}`.
  */
-export function subscribeTenantTelemetryRtdb(rtdb, { onVehicles, onBomberos, onAlertantes, onSosReports, throttleMs = 400 } = {}) {
+const lastMonitorTelemetryByUnit = new Map();
+
+export async function publishPatientMonitorTelemetryRtdb(rtdb, idCarro, vitals = {}, options = {}) {
+  const cleanUnit = String(idCarro || vitals?.idCarro || '').trim().toUpperCase();
+  if (!rtdb || !cleanUnit) return false;
+
+  const norm = normalizePatientMonitorTelemetry(cleanUnit, {
+    ...vitals,
+    idCarro: cleanUnit,
+    updatedAt: Number(vitals?.updatedAt) || Date.now()
+  });
+  if (!norm.hasAnyVital && !options.allowHeartbeatOnly) return false;
+
+  const now = Date.now();
+  const minIntervalMs = Math.max(800, Number(options.minIntervalMs ?? 1500));
+  const sig = `${norm.fc}|${norm.fr}|${norm.paSist}|${norm.paDiast}|${norm.satO2}|${norm.temp}|${norm.conectado ? 1 : 0}`;
+  const prev = lastMonitorTelemetryByUnit.get(cleanUnit);
+  if (!options.force && prev && now - prev.ts < minIntervalMs && prev.sig === sig) {
+    return false;
+  }
+
+  const payload = {
+    idCarro: cleanUnit,
+    modelo: norm.modelo,
+    monitorIp: norm.monitorIp,
+    navGatewayIp: norm.navGatewayIp,
+    conectado: true,
+    fc: norm.fc,
+    fr: norm.fr,
+    paSist: norm.paSist,
+    paDiast: norm.paDiast,
+    pam: norm.pam,
+    satO2: norm.satO2,
+    temp: norm.temp,
+    etco2: norm.etco2,
+    lastNibpAt: norm.lastNibpAt || 0,
+    updatedAt: norm.updatedAt || now
+  };
+
+  try {
+    await rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.monitor(cleanUnit)), payload);
+  } catch {
+    await rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.legacyCarroMonitor(cleanUnit)), payload);
+  }
+  lastMonitorTelemetryByUnit.set(cleanUnit, { ts: now, sig });
+  return true;
+}
+
+/**
+ * Suscribe con throttling a las ramas RTDB de vehículos, bomberos, alertantes, SOS y/o monitores clínicos.
+ */
+export function subscribeTenantTelemetryRtdb(
+  rtdb,
+  { onVehicles, onBomberos, onAlertantes, onSosReports, onMonitors, throttleMs = 400 } = {}
+) {
   if (!rtdb) return () => {};
   const unsubs = [];
   const timers = [];
@@ -378,6 +437,38 @@ export function subscribeTenantTelemetryRtdb(rtdb, { onVehicles, onBomberos, onA
   attachBranch(SENTINEL_RTDB_PATHS.bomberosRoot, onBomberos);
   attachBranch(SENTINEL_RTDB_PATHS.alertantesRoot, onAlertantes);
   attachBranch(SENTINEL_RTDB_PATHS.sosRoot, onSosReports);
+
+  if (typeof onMonitors === 'function') {
+    let primaryMonitors = {};
+    let fallbackCarrosMonitors = {};
+    const emitMergedMonitors = () => {
+      const merged = {};
+      Object.entries(fallbackCarrosMonitors || {}).forEach(([k, v]) => {
+        if (!String(k).startsWith('MON_') || !v || typeof v !== 'object') return;
+        const norm = normalizePatientMonitorTelemetry(k, v);
+        if (norm.idCarro) merged[norm.idCarro] = norm;
+      });
+      Object.entries(primaryMonitors || {}).forEach(([k, v]) => {
+        if (!v || typeof v !== 'object') return;
+        const norm = normalizePatientMonitorTelemetry(k, v);
+        if (!norm.idCarro) return;
+        const prev = merged[norm.idCarro];
+        if (!prev || norm.updatedAt >= prev.updatedAt) {
+          merged[norm.idCarro] = norm;
+        }
+      });
+      onMonitors(merged);
+    };
+
+    attachBranch(SENTINEL_RTDB_PATHS.monitorsRoot, (val) => {
+      primaryMonitors = val || {};
+      emitMergedMonitors();
+    });
+    attachBranch(SENTINEL_RTDB_PATHS.legacyCarrosRoot, (val) => {
+      fallbackCarrosMonitors = val || {};
+      emitMergedMonitors();
+    });
+  }
 
   return () => {
     timers.forEach((t) => clearTimeout(t));

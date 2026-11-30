@@ -6281,6 +6281,64 @@ export function formatSupport1012Key(supportSubKey = '') {
   return `10-12 x ${cleanSub}`;
 }
 
+// ============================================================================
+// TELEMETRÍA DE MONITOR MULTIPARÁMETRO (EDAN iM20 — LAN WI-FI NAV + RTDB)
+// ============================================================================
+function sanitizeVitalMetricRange(val, min, max, decimals = 0) {
+  if (val === null || val === undefined || val === '') return '';
+  const str = String(val).replace(',', '.').trim();
+  if (!str || str === '--' || str === '-1' || str === '-100') return '';
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < min || num > max) return '';
+  return decimals > 0 ? num.toFixed(decimals).replace(/\.0+$/, (m) => (decimals === 1 ? '.0' : m)) : String(Math.round(num));
+}
+
+export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const cleanUnit = String(src.idCarro || idCarroKey || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^MON_/, '');
+
+  const fc = sanitizeVitalMetricRange(src.fc ?? src.hr ?? src.pr, 15, 300, 0);
+  const fr = sanitizeVitalMetricRange(src.fr ?? src.rr ?? src.resp, 2, 120, 0);
+  const paSist = sanitizeVitalMetricRange(src.paSist ?? src.nibpSys ?? src.sys, 25, 320, 0);
+  const paDiast = sanitizeVitalMetricRange(src.paDiast ?? src.nibpDia ?? src.dia, 10, 240, 0);
+  const pam = sanitizeVitalMetricRange(src.pam ?? src.nibpMap ?? src.map, 15, 260, 0);
+  const satO2 = sanitizeVitalMetricRange(src.satO2 ?? src.spo2, 10, 100, 0);
+  const temp = sanitizeVitalMetricRange(src.temp ?? src.temperatura ?? src.t1, 24, 45, 1);
+  const etco2 = sanitizeVitalMetricRange(src.etco2, 1, 150, 0);
+
+  const updatedAt = Number(src.updatedAt || src.timestamp || 0) || 0;
+  const lastNibpAt = Number(src.lastNibpAt || 0) || 0;
+  const now = Date.now();
+  const isFresh = updatedAt > 0 && now - updatedAt <= 45_000;
+  const hasAnyVital = Boolean(fc || fr || paSist || paDiast || satO2 || temp);
+
+  return {
+    idCarro: cleanUnit,
+    modelo: String(src.modelo || src.model || 'EDAN iM20').trim(),
+    monitorIp: String(src.monitorIp || '').trim(),
+    navGatewayIp: String(src.navGatewayIp || src.hotspotIp || '').trim(),
+    tcpPort: Number(src.tcpPort || 2575) || 2575,
+    conectado: Boolean(src.conectado ?? src.connected ?? isFresh),
+    isFresh,
+    hasAnyVital,
+    fc,
+    fr,
+    paSist,
+    paDiast,
+    pam,
+    satO2,
+    temp,
+    etco2,
+    updatedAt,
+    lastNibpAt,
+    origen: String(src.origen || 'RTDB').trim()
+  };
+}
+
+
 
 
 

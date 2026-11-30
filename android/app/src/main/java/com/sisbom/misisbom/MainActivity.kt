@@ -3589,6 +3589,22 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {}
         }
 
+        fun pushNativeNavMonitorSyncToWebView(jsonPayload: String) {
+            try {
+                val safeQuoted = JSONObject.quote(jsonPayload)
+                mainInstanceRef?.get()?.let { activity ->
+                    activity.runOnUiThread {
+                        try {
+                            activity.webView?.evaluateJavascript(
+                                "window.__SENTINEL_LAST_MONITOR_VITALS__ = $safeQuoted; window.dispatchEvent(new CustomEvent('sentinelNativeMonitorVitals', { detail: $safeQuoted }));",
+                                null
+                            )
+                        } catch (_: Exception) {}
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
         fun wakeUpNavScreenAndStayAwake(context: Context? = null) {
             val ctx = context ?: mainInstanceRef?.get()
             if (ctx != null) {
@@ -4310,11 +4326,15 @@ class MainActivity : ComponentActivity() {
         } else {
             stopDispatchForegroundServiceSafely()
             if (initialEcoMode == "NAV") {
+                EdanMonitorBridgeServer.start(applicationContext)
                 NavGpsTrackingService.onNativeGpsFixListener = { fix ->
                     pushNativeNavGpsFixToWebView(fix)
                 }
                 checkAndRequestNavPermissions()
             } else {
+                if (initialEcoMode == "MED") {
+                    EdanMonitorBridgeServer.start(applicationContext)
+                }
                 NavGpsTrackingService.stopService(this)
             }
         }
@@ -6239,6 +6259,16 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class SentinelAndroidBridge(private val context: Context) {
+        @JavascriptInterface
+        fun getEdanMonitorStatusJson(): String {
+            return EdanMonitorBridgeServer.buildStatusJson(context)
+        }
+
+        @JavascriptInterface
+        fun fetchUnitMonitorVitalsJson(explicitHost: String?): String {
+            return EdanMonitorBridgeServer.fetchMonitorFromNavGatewayJson(context, explicitHost)
+        }
+
         @JavascriptInterface
         fun printDocument(jobName: String?) {
             runOnUiThread {

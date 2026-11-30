@@ -156,6 +156,7 @@ class NavGpsTrackingService : Service(), LocationListener {
         startLocationUpdates()
         startNativeDispatchWakeWatcher()
         registerCellularAndWifiNetworkMonitor()
+        startEdanMonitorBridge()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -177,6 +178,7 @@ class NavGpsTrackingService : Service(), LocationListener {
             return START_NOT_STICKY
         }
         startNativeDispatchWakeWatcher()
+        startEdanMonitorBridge()
         if (intent?.action == "ACTION_FORCE_UPDATE") {
             sendForceUpdate()
         }
@@ -845,6 +847,51 @@ class NavGpsTrackingService : Service(), LocationListener {
         }
     }
 
+    private fun startEdanMonitorBridge() {
+        try {
+            EdanMonitorBridgeServer.onVitalsUpdatedListener = { snapshotMap ->
+                publishEdanMonitorToFirebaseAndWebView(snapshotMap)
+            }
+            EdanMonitorBridgeServer.start(applicationContext)
+        } catch (_: Throwable) {}
+    }
+
+    private fun publishEdanMonitorToFirebaseAndWebView(snapshotMap: Map<String, Any>) {
+        try {
+            val prefs = getSharedPreferences("SisBomCarPrefs", Context.MODE_PRIVATE)
+            val unitId = (prefs.getString("selected_unit_id", "") ?: "").trim().uppercase()
+            val payloadObj = JSONObject()
+            for ((k, v) in snapshotMap) {
+                payloadObj.put(k, v)
+            }
+            if (unitId.isNotEmpty()) {
+                payloadObj.put("idCarro", unitId)
+            }
+            MainActivity.pushNativeNavMonitorSyncToWebView(payloadObj.toString())
+
+            if (unitId.isEmpty()) return
+            val cleanKey = unitId.replace(Regex("[.#$/\\[\\]]"), "_")
+            val rtdbMap = HashMap<String, Any>(snapshotMap)
+            rtdbMap["idCarro"] = unitId
+
+            ensureNavFirebaseAuthenticated {
+                try {
+                    val rtdb = MainActivity.getActiveRtdb(applicationContext) ?: return@ensureNavFirebaseAuthenticated
+                    rtdb.getReference("telemetria/monitores")
+                        .child(cleanKey)
+                        .setValue(rtdbMap)
+                        .addOnFailureListener {
+                            try {
+                                rtdb.getReference("telemetria/carros")
+                                    .child("MON_$cleanKey")
+                                    .setValue(rtdbMap)
+                            } catch (_: Throwable) {}
+                        }
+                } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+    }
+
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
@@ -907,6 +954,10 @@ class NavGpsTrackingService : Service(), LocationListener {
             locationManager?.removeUpdates(networkListener)
             locationManager?.removeUpdates(this)
         } catch (_: Exception) {}
+        try {
+            EdanMonitorBridgeServer.onVitalsUpdatedListener = null
+            EdanMonitorBridgeServer.stop()
+        } catch (_: Throwable) {}
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
             wakeLock = null
