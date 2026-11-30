@@ -34,7 +34,8 @@ import {
   parseDispatchIdParts,
   formatCanonicalBitacoraId,
   parseBitacoraIdParts,
-  buildCanonicalEvacuarMap
+  buildCanonicalEvacuarMap,
+  buildCanonicalOutboundCallOrderDoc
 } from './sentinelCore';
 
 // ============================================================================
@@ -53,6 +54,8 @@ export const SENTINEL_RTDB_PATHS = {
   bombero: (idRegistro) => `telemetria/bomberos/${sanitizeRtdbKey(idRegistro)}`,
   alertantesRoot: 'telemetria/alertantes',
   alertante: (idServicio) => `telemetria/alertantes/${sanitizeRtdbKey(idServicio)}`,
+  sosRoot: 'telemetria/sos',
+  sosReport: (idReporte) => `telemetria/sos/${sanitizeRtdbKey(idReporte)}`,
   sciInterCorpsUnitsRoot: (idIncidenteSci) =>
     `telemetria/sci_incidentes/${sanitizeRtdbKey(idIncidenteSci)}/unidades_apoyo`,
   sciInterCorpsUnit: (idIncidenteSci, unitKey) =>
@@ -229,6 +232,54 @@ export async function publishAlertanteLiveTelemetryRtdb(rtdb, idServicio, coords
 }
 
 /**
+ * Publica ubicación GPS continua de alta precisión de un reporte comunitario SENTINEL SOS en RTDB `telemetria/sos/{idReporte}`.
+ */
+export async function publishSosLiveTelemetryRtdb(rtdb, idReporte, coords, options = {}) {
+  const cleanRep = String(idReporte || '').trim();
+  if (!rtdb || !cleanRep || !hasValidCoordinates(coords)) return false;
+
+  const lat = Number(coords.lat);
+  const lng = Number(coords.lng ?? coords.long);
+  const cacheKey = `sos:${cleanRep}`;
+  const stateSignature = `${options.estado || 'ACTIVO'}|${options.idUsuarioSos || ''}`;
+  const check = shouldPublishTelemetrySample(cacheKey, { lat, lng }, {
+    minIntervalMs: options.minIntervalMs ?? 2500,
+    minDistanceMeters: options.minDistanceMeters ?? 4,
+    force: options.force,
+    stateSignature
+  });
+  if (!check.allow) return false;
+
+  const payload = {
+    idReporte: cleanRep,
+    idUsuarioSos: String(options.idUsuarioSos || '').trim(),
+    authUid: String(options.authUid || '').trim(),
+    nombre: String(options.nombre || '').trim().toUpperCase(),
+    telefono: String(options.telefono || '').trim(),
+    estado: String(options.estado || 'ACTIVO').trim().toUpperCase(),
+    lat,
+    lng,
+    accuracy: Number(coords.accuracy ?? 12) || 12,
+    speed: Number(coords.speed ?? 0) || 0,
+    heading: Number(coords.heading ?? 0) || 0,
+    updatedAt: check.now
+  };
+  await rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.sosReport(cleanRep)), payload);
+  recordTelemetrySample(cacheKey, { lat, lng }, check.now, stateSignature);
+  return true;
+}
+
+/**
+ * Detiene y limpia la telemetría GPS de un reporte SENTINEL SOS en RTDB.
+ */
+export async function stopSosLiveTelemetryRtdb(rtdb, idReporte) {
+  const cleanRep = String(idReporte || '').trim();
+  if (!rtdb || !cleanRep) return false;
+  await rtdbRemove(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.sosReport(cleanRep))).catch(() => {});
+  return true;
+}
+
+/**
  * Publica posición GPS continua de unidad en apoyo inter-cuerpos hacia RTDB central de `sisbom-central`.
  */
 export async function publishInterCorpsUnitTelemetryRtdb(centralRtdb, idIncidenteSci, unitKey, coords, options = {}) {
@@ -267,7 +318,7 @@ export async function publishInterCorpsUnitTelemetryRtdb(centralRtdb, idIncident
 /**
  * Suscribe con throttling a las ramas RTDB de vehículos, bomberos y/o alertantes.
  */
-export function subscribeTenantTelemetryRtdb(rtdb, { onVehicles, onBomberos, onAlertantes, throttleMs = 400 } = {}) {
+export function subscribeTenantTelemetryRtdb(rtdb, { onVehicles, onBomberos, onAlertantes, onSosReports, throttleMs = 400 } = {}) {
   if (!rtdb) return () => {};
   const unsubs = [];
   const timers = [];
@@ -326,6 +377,7 @@ export function subscribeTenantTelemetryRtdb(rtdb, { onVehicles, onBomberos, onA
   attachBranch(SENTINEL_RTDB_PATHS.vehiclesRoot, onVehicles);
   attachBranch(SENTINEL_RTDB_PATHS.bomberosRoot, onBomberos);
   attachBranch(SENTINEL_RTDB_PATHS.alertantesRoot, onAlertantes);
+  attachBranch(SENTINEL_RTDB_PATHS.sosRoot, onSosReports);
 
   return () => {
     timers.forEach((t) => clearTimeout(t));
@@ -970,4 +1022,211 @@ export async function emitEvacuationOrderCrossSystem({
   await Promise.all(tasks);
   return { ok: true, evacuar: evacuarMap, evacuationAlert: legacyEvacuationAlert };
 }
+
+/**
+ * Registra respuesta rápida comunitaria ("A_SALVO" o "NECESITA_AYUDA") en `alertas_comunidad/{idAlerta}/respuestas/{idUsuarioSos}`.
+ */
+export async function submitCommunityAlertResponse(db, idAlerta, idUsuarioSos, responsePayload = {}) {
+  const cleanAlertId = String(idAlerta || '').trim();
+  const cleanUserId = String(idUsuarioSos || '').trim();
+  if (!db || !cleanAlertId || !cleanUserId) return false;
+  const nowMs = Date.now();
+  const payload = {
+    ...(responsePayload || {}),
+    idAlerta: cleanAlertId,
+    idUsuarioSos: cleanUserId,
+    timestamp: Number(responsePayload?.timestamp || nowMs),
+    _metaTimestamp: nowMs
+  };
+  await setDoc(doc(db, 'alertas_comunidad', cleanAlertId, 'respuestas', cleanUserId), payload, { merge: true });
+  return true;
+}
+
+/**
+ * Envía una orden directa de llamada telefónica saliente desde `SENTINEL CAD` hacia `SENTINEL LINK`
+ * (`llamadas/central_saliente`), para que el teléfono de Central marque automáticamente al vecino.
+ */
+export async function requestSentinelLinkOutboundCall(
+  db,
+  { telefono = '', nombreDestino = '', idReporte = '', operador = '', origen = 'SENTINEL_CAD_SOS' } = {}
+) {
+  if (!db) return { ok: false, error: 'Base de datos no disponible.' };
+  const payload = buildCanonicalOutboundCallOrderDoc({
+    telefono,
+    nombreDestino,
+    idReporte,
+    operador,
+    origen,
+    estado: 'PENDIENTE',
+    timestamp: Date.now()
+  });
+  if (!payload.telefono || payload.telefono.replace(/\D/g, '').length < 8) {
+    return { ok: false, error: 'Número telefónico inválido.' };
+  }
+  await setDoc(doc(db, 'llamadas', 'central_saliente'), payload);
+  return { ok: true, order: payload };
+}
+
+/**
+ * Marca uno o más reportes comunitarios `sos_reportes/{idReporte}` como `'EN_ATENCION'`
+ * cuando el operador presiona el ícono SOS en `SENTINEL CAD` o revisa/abre `SENTINEL LINK`,
+ * silenciando inmediatamente la alarma continua en `SENTINEL LINK` sin alterar reportes ya
+ * `'DESPACHADO'` o `'FINALIZADO'`.
+ */
+export async function acknowledgeSosReportReviewCrossSystem(
+  db,
+  reportsOrIds,
+  { atendidoPor = 'OPERADOR CENTRAL' } = {}
+) {
+  if (!db) return { ok: false, updatedIds: [] };
+  const rawList = Array.isArray(reportsOrIds) ? reportsOrIds : [reportsOrIds];
+  const targetIds = [];
+  const seen = new Set();
+
+  for (const item of rawList) {
+    if (!item) continue;
+    if (typeof item === 'object') {
+      const est = String(item.estado || '').trim().toUpperCase();
+      if (est && est !== 'PENDIENTE') continue;
+      const id = String(item.idReporte || item.id || '').trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        targetIds.push(id);
+      }
+    } else {
+      const id = String(item).trim();
+      if (id && !seen.has(id)) {
+        seen.add(id);
+        targetIds.push(id);
+      }
+    }
+  }
+
+  if (targetIds.length === 0) {
+    return { ok: true, updatedIds: [] };
+  }
+
+  const nowMs = Date.now();
+  const opUpper = String(atendidoPor || 'OPERADOR CENTRAL').trim().toUpperCase();
+
+  await Promise.all(
+    targetIds.map((idReporte) =>
+      setDoc(
+        doc(db, 'sos_reportes', idReporte),
+        {
+          estado: 'EN_ATENCION',
+          atendidoPor: opUpper,
+          atendidoAt: nowMs
+        },
+        { merge: true }
+      ).catch(() => {})
+    )
+  );
+
+  return { ok: true, updatedIds: targetIds };
+}
+
+/**
+ * Evalúa si el campo `enServicio` de un documento de `personal` apunta a `dispatchId`,
+ * cubriendo tanto confirmación de asistencia (`"2026-00167"`, `"+2026-00167"`, `"167"`)
+ * como declinación `"NO ASISTO"` (`"-2026-00167"`, `"-167"`).
+ */
+export function doesEnServicioMatchDispatch(rawEnServicio, dispatchId) {
+  const cleanDisp = String(dispatchId || '').trim().toUpperCase();
+  const rawStr = String(rawEnServicio ?? '').trim();
+  if (!cleanDisp || !rawStr || rawStr === '0') return false;
+
+  const stripped = rawStr.replace(/^[+-]+\s*/, '').trim().toUpperCase();
+  if (!stripped || stripped === '0') return false;
+  if (stripped === cleanDisp) return true;
+
+  if (cleanDisp.includes('-')) {
+    const tail = cleanDisp.split('-').pop();
+    const num = parseInt(tail, 10);
+    if (Number.isFinite(num) && num > 0 && stripped === String(num)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Libera transversalmente a `"0"` el campo `enServicio` de todos los bomberos que hayan marcado
+ * `"ASISTIR"` (`idServicio`) o `"NO ASISTO"` (`-idServicio`) en un Pre-Despacho o Despacho finalizado,
+ * limpiando además su nodo de telemetría GPS en RTDB (`telemetria/bomberos/{idRegistro}`).
+ */
+export async function releasePersonnelEnServicioForClosedDispatch(
+  db,
+  dispatchId,
+  { rtdb = null, localPersonnelList = null } = {}
+) {
+  const rawId = String(dispatchId || '').trim();
+  if (!db || !rawId) return { ok: false, releasedIds: [] };
+
+  const targetDocIds = new Set();
+
+  if (Array.isArray(localPersonnelList)) {
+    localPersonnelList.forEach((p) => {
+      if (!p) return;
+      if (doesEnServicioMatchDispatch(p.enServicio, rawId)) {
+        const docId = String(p.idRegistro || p.id || '').trim();
+        if (docId) targetDocIds.add(docId);
+      }
+    });
+  }
+
+  const candidateValues = new Set([rawId, `+${rawId}`, `-${rawId}`]);
+  const upperId = rawId.toUpperCase();
+  candidateValues.add(upperId);
+  candidateValues.add(`-${upperId}`);
+  if (rawId.includes('-')) {
+    const num = parseInt(rawId.split('-').pop(), 10);
+    if (Number.isFinite(num) && num > 0) {
+      candidateValues.add(String(num));
+      candidateValues.add(`-${num}`);
+      candidateValues.add(`+${num}`);
+    }
+  }
+
+  try {
+    const tokens = Array.from(candidateValues).filter(Boolean).slice(0, 10);
+    if (tokens.length > 0) {
+      const snap = await getDocs(query(collection(db, 'personal'), where('enServicio', 'in', tokens)));
+      snap.forEach((d) => {
+        if (d?.id) targetDocIds.add(String(d.id).trim());
+      });
+    }
+  } catch (_) {}
+
+  const ids = Array.from(targetDocIds).filter(Boolean);
+  if (ids.length === 0) {
+    return { ok: true, releasedIds: [] };
+  }
+
+  const nowMs = Date.now();
+  await Promise.all(
+    ids.map(async (docId) => {
+      try {
+        await updateDoc(doc(db, 'personal', docId), {
+          enServicio: '0',
+          '_fieldTimestamps.enServicio': nowMs,
+          _metaTimestamp: nowMs
+        });
+      } catch (_) {
+        await setDoc(
+          doc(db, 'personal', docId),
+          { enServicio: '0', _metaTimestamp: nowMs },
+          { merge: true }
+        ).catch(() => {});
+      }
+      if (rtdb) {
+        await rtdbRemove(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.bombero(docId))).catch(() => {});
+      }
+    })
+  );
+
+  return { ok: true, releasedIds: ids };
+}
+
+
 

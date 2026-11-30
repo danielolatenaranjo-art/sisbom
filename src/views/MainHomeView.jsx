@@ -11,7 +11,8 @@ import {
   Platform,
   Animated,
   Easing,
-  Dimensions
+  Dimensions,
+  Linking
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
@@ -61,7 +62,9 @@ import {
   hasMedSystemAccess,
   hasCommanderPrivileges,
   parseCanonicalChatMessages,
-  buildCanonicalGeoPortalUrl
+  buildCanonicalGeoPortalUrl,
+  CHILEAN_SUPPORT_1012_SUBKEYS,
+  formatSupport1012Key
 } from '../shared/sentinelCore';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
 import { CommanderTacticalNavMap } from '../components/dispatch/CommanderTacticalNavMap';
@@ -407,7 +410,8 @@ export const MainHomeView = ({
     cuartelLat,
     cuartelLng,
     cuarteles,
-    totalCompanias
+    totalCompanias,
+    telefonosContacto
   } = useLicenseStore();
 
   const {
@@ -1832,9 +1836,13 @@ export const MainHomeView = ({
         : cadActiveCompanies.length > 0
           ? cadActiveCompanies
           : institutionCompaniesList.map((c) => String(c.id));
+      const effectiveDispatchClave =
+        activeKey === '10-12' && formSupportKey.trim()
+          ? formatSupport1012Key(formSupportKey.trim())
+          : activeKey;
       const res = await dispatchFromCentral({
         draftId: cadDraftId,
-        clave: activeKey,
+        clave: effectiveDispatchClave,
         lugar: cleanLoc || 'CUARTEL GENERAL',
         referencia: formReferencia.trim(),
         comuna: formSupportCommune.trim() || comuna || '',
@@ -2927,6 +2935,114 @@ export const MainHomeView = ({
                 </Text>
               </TouchableOpacity>
             </View>
+
+            {/* Botones directos para Llamar o Hablar por WhatsApp con Central (configurados en la licencia) */}
+            {Array.isArray(telefonosContacto) && telefonosContacto.length > 0 ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  marginTop: 12,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'
+                }}
+              >
+                {telefonosContacto.map((telItem, tIdx) => {
+                  const rawNum = String(telItem?.numero || '').trim();
+                  const cleanDigits = rawNum.replace(/\D/g, '');
+                  if (!cleanDigits) return null;
+                  const telHref =
+                    telItem.telHref ||
+                    (telItem.tipo === 'EMERGENCIA_132'
+                      ? `tel:${cleanDigits}`
+                      : `tel:+${cleanDigits.startsWith('56') ? cleanDigits : `56${cleanDigits}`}`);
+                  const waDigits =
+                    telItem.whatsappDigits ||
+                    (telItem.whatsapp
+                      ? cleanDigits.startsWith('56')
+                        ? cleanDigits
+                        : `56${cleanDigits}`
+                      : '');
+
+                  const openExternal = (targetUrl) => {
+                    triggerHaptic('medium');
+                    try {
+                      if (typeof window !== 'undefined' && window.AndroidApp?.openExternalUrl) {
+                        window.AndroidApp.openExternalUrl(targetUrl);
+                        return;
+                      }
+                      if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+                        window.webkit.messageHandlers.iOSApp.postMessage({
+                          action: 'openExternalUrl',
+                          url: targetUrl
+                        });
+                        return;
+                      }
+                    } catch (_) {}
+                    Linking.openURL(targetUrl).catch(() => {});
+                  };
+
+                  return (
+                    <React.Fragment key={telItem.id || `tel-central-${tIdx}`}>
+                      <TouchableOpacity
+                        onPress={() => openExternal(telHref)}
+                        activeOpacity={0.82}
+                        style={{
+                          flexGrow: 1,
+                          minWidth: '45%',
+                          height: 36,
+                          paddingHorizontal: 10,
+                          borderRadius: 10,
+                          backgroundColor:
+                            telItem.tipo === 'EMERGENCIA_132' ? '#DC2626' : '#0369A1',
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 6
+                        }}
+                      >
+                        <Phone size={13} color="#FFFFFF" />
+                        <Text
+                          numberOfLines={1}
+                          style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}
+                        >
+                          {`LLAMAR ${rawNum}`}
+                        </Text>
+                      </TouchableOpacity>
+
+                      {telItem.whatsapp && waDigits ? (
+                        <TouchableOpacity
+                          onPress={() => openExternal(`https://wa.me/${waDigits}`)}
+                          activeOpacity={0.82}
+                          style={{
+                            flexGrow: 1,
+                            minWidth: '45%',
+                            height: 36,
+                            paddingHorizontal: 10,
+                            borderRadius: 10,
+                            backgroundColor: '#059669',
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 6
+                          }}
+                        >
+                          <MessageSquare size={13} color="#FFFFFF" />
+                          <Text
+                            numberOfLines={1}
+                            style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}
+                          >
+                            WHATSAPP
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </React.Fragment>
+                  );
+                })}
+              </View>
+            ) : null}
           </View>
         ) : null}
 
@@ -3205,47 +3321,62 @@ export const MainHomeView = ({
                     activeOpacity={0.8}
                   >
                     <Text style={{ color: '#FCA5A5', fontSize: 10.5, fontWeight: '900' }}>
-                      ✕ CANCELAR
+                      CANCELAR
                     </Text>
                   </TouchableOpacity>
                 </View>
 
-                {/* Campos especiales para 10-12 (Apoyo a otros Cuerpos) */}
+                {/* Campos especiales para 10-12 (Apoyo a otros Cuerpos: ej. 10-12 x 10-0) */}
                 {cadSelectedKey === '10-12' ? (
-                  <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.consoleLabel}>CLAVE DEL APOYO</Text>
-                      <TextInput
-                        style={[
-                          styles.consoleInput,
-                          {
-                            color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                            backgroundColor: isDarkMode ? 'rgba(0,0,0,0.35)' : '#F8FAFC',
-                            marginBottom: 0
-                          }
-                        ]}
-                        value={formSupportKey}
-                        onChangeText={(t) => setFormSupportKey(t.toUpperCase())}
-                        placeholder="Ej: 10-0-1"
-                        placeholderTextColor="#64748B"
-                      />
+                  <View style={{ marginBottom: 10 }}>
+                    <Text style={styles.consoleLabel}>
+                      ¿POR CUÁL CLAVE SE VA A APOYO? {formSupportKey ? `(10-12 x ${formSupportKey})` : '(10-12 x ...)'}
+                    </Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                      {CHILEAN_SUPPORT_1012_SUBKEYS.map((sub) => {
+                        const isPicked = formSupportKey === sub.key;
+                        return (
+                          <TouchableOpacity
+                            key={sub.key}
+                            onPress={() => {
+                              triggerHaptic('light');
+                              setFormSupportKey(sub.key);
+                            }}
+                            style={{
+                              paddingHorizontal: 9,
+                              paddingVertical: 6,
+                              borderRadius: 9,
+                              borderWidth: 1,
+                              backgroundColor: isPicked ? '#DC2626' : 'rgba(15,23,42,0.85)',
+                              borderColor: isPicked ? '#F87171' : 'rgba(255,255,255,0.14)'
+                            }}
+                            activeOpacity={0.8}
+                          >
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>
+                              {sub.short}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
                     </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.consoleLabel}>COMUNA DE DESTINO</Text>
-                      <TextInput
-                        style={[
-                          styles.consoleInput,
-                          {
-                            color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                            backgroundColor: isDarkMode ? 'rgba(0,0,0,0.35)' : '#F8FAFC',
-                            marginBottom: 0
-                          }
-                        ]}
-                        value={formSupportCommune}
-                        onChangeText={(t) => setFormSupportCommune(t.toUpperCase())}
-                        placeholder="Ej: NANCAGUA"
-                        placeholderTextColor="#64748B"
-                      />
+                    <View style={{ flexDirection: 'row', gap: 8 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.consoleLabel}>COMUNA DE DESTINO</Text>
+                        <TextInput
+                          style={[
+                            styles.consoleInput,
+                            {
+                              color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                              backgroundColor: isDarkMode ? 'rgba(0,0,0,0.35)' : '#F8FAFC',
+                              marginBottom: 0
+                            }
+                          ]}
+                          value={formSupportCommune}
+                          onChangeText={(t) => setFormSupportCommune(t.toUpperCase())}
+                          placeholder="Ej: NANCAGUA"
+                          placeholderTextColor="#64748B"
+                        />
+                      </View>
                     </View>
                   </View>
                 ) : null}
@@ -7826,14 +7957,15 @@ export const MainHomeView = ({
 
         const claveUp = String(fsDispatch.clave || '').trim().toUpperCase();
         const isEscalationAlarm =
-          claveUp.includes('10-30') ||
-          claveUp.includes('10_30') ||
-          claveUp.includes('FORESTAL') ||
-          claveUp === '9-0' ||
-          claveUp === '9.0' ||
-          claveUp === '9_0' ||
-          claveUp.includes('COMANDANCIA') ||
-          claveUp.includes('LLAMADO');
+          !claveUp.startsWith('10-12') &&
+          (claveUp.includes('10-30') ||
+            claveUp.includes('10_30') ||
+            claveUp.includes('FORESTAL') ||
+            claveUp === '9-0' ||
+            claveUp === '9.0' ||
+            claveUp === '9_0' ||
+            claveUp.includes('COMANDANCIA') ||
+            claveUp.includes('LLAMADO'));
 
         if ((is08 && !isEscalationAlarm) || isRestrictedStatus || hasAssisted || hasDeclined) {
           return null;
@@ -7841,7 +7973,7 @@ export const MainHomeView = ({
 
         const fsClave =
           fsDispatch.clave === '10-12' && fsDispatch.claveApoyo
-            ? `${fsDispatch.clave} (${fsDispatch.claveApoyo})`
+            ? formatSupport1012Key(fsDispatch.claveApoyo)
             : fsDispatch.clave || '10-0';
 
         const horaLimpia = cleanSheetPrefix(fsDispatch.horaDespacho || fsDispatch.horaStr || '').trim();

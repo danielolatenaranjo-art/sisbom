@@ -81,6 +81,50 @@ export const LicenseActivationView = ({
     }
     setLocalError('');
 
+    // Ingreso directo a SENTINEL SOS al digitar licencia comunitaria SOS(COMUNA) o código SENTINELSOS (Android e iOS)
+    const isSosCommunityLicense = key === 'SENTINELSOS' || (key.startsWith('SOS') && key.length > 3);
+    if (isSosCommunityLicense) {
+      setIsValidatedSuccess(true);
+      const passedSosKey = key === 'SENTINELSOS' ? '' : key;
+      try {
+        if (typeof localStorage !== 'undefined' && passedSosKey) {
+          localStorage.setItem('sentinel_pending_sos_license', passedSosKey);
+        }
+      } catch (_) {}
+
+      if (typeof window !== 'undefined' && window.AndroidApp && typeof window.AndroidApp.switchEcosystemAppMode === 'function') {
+        try {
+          window.AndroidApp.switchEcosystemAppMode(passedSosKey ? `SOS:${passedSosKey}` : 'SOS');
+          return;
+        } catch (_) {
+          setIsValidatedSuccess(false);
+          setLocalError('No se pudo activar SENTINEL SOS.');
+          return;
+        }
+      }
+
+      if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+        try {
+          window.webkit.messageHandlers.iOSApp.postMessage({
+            action: 'switchEcosystemAppMode',
+            mode: 'SOS',
+            sosKey: passedSosKey
+          });
+          return;
+        } catch (_) {
+          setIsValidatedSuccess(false);
+          setLocalError('No se pudo activar SENTINEL SOS.');
+          return;
+        }
+      }
+
+      if (typeof window !== 'undefined' && window.location) {
+        const qs = passedSosKey ? `?sosKey=${encodeURIComponent(passedSosKey)}` : '';
+        window.location.href = `./sos/index.html${qs}`;
+        return;
+      }
+    }
+
     // Códigos Maestros de Transformación de Sistema (EXCLUSIVO EN ANDROID — deshabilitado en iOS)
     const isAndroidNativeRuntime =
       typeof window !== 'undefined' &&
@@ -227,14 +271,14 @@ export const LicenseActivationView = ({
             )}
           </TouchableOpacity>
 
-          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.2.0 */}
+          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.3.0 */}
           <View style={styles.footerVersionRow}>
             <Image
               source={require('../../assets/SENTINEL_ONE.png')}
               style={styles.moduleFooterLogo}
               resizeMode="contain"
             />
-            <Text style={styles.versionTagText}>V.3.2.0</Text>
+            <Text style={styles.versionTagText}>V.3.3.0</Text>
           </View>
           </View>
         </View>

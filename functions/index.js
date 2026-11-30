@@ -621,12 +621,12 @@ async function sendDirectFcmToAndroidUsers({
 function resolveApnsSound(clave) {
   if (!clave) return "despacho.mp3";
   const c = String(clave).toUpperCase().trim();
+  if (c.startsWith("10-12")) return "c10_12.mp3";
   if (c.includes("FORESTAL")) return "c10_2Forestal.mp3";
   if (c.includes("10-30")) return "c10_30.mp3";
   if (c.includes("9-0")) return "c9_0.mp3";
   if (c.includes("LLAMADO") && c.includes("COMANDANCIA")) return "c_llamadoComandancia.mp3";
   if (c.startsWith("10-10")) return "c10_10.mp3";
-  if (c.startsWith("10-12")) return "c10_12.mp3";
   if (c.startsWith("10-15")) return "c10_15.mp3";
   if (c.startsWith("10-0")) return "c10_0.mp3";
   if (c.startsWith("10-1")) return "c10_1.mp3";
@@ -814,13 +814,65 @@ function getChileDateTimeStrings(epochMs) {
   }
 }
 
-// 2. ACTUALIZACIÓN DE DESPACHO (Escalamiento 10-0 -> 10-30, 10-2 -> FORESTAL y Solicitudes 12-10 / 6-6)
+// 2. ACTUALIZACIÓN DE DESPACHO (Escalamiento 10-0 -> 10-30, 10-2 -> FORESTAL, Solicitudes 12-10 / 6-6 y Liberación enServicio al finalizar)
 const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (event) => {
   const before = event.data.before.data() || {};
   const after = event.data.after.data() || {};
-  const dispatchId = event.params.dispatchId;
+  const dispatchId = String(event.params.dispatchId || "").trim();
 
-  if (isDispatchClosedState(after)) return;
+  if (isDispatchClosedState(after)) {
+    if (!isDispatchClosedState(before) && dispatchId) {
+      try {
+        const db = admin.firestore();
+        const closeNowMs = Date.now();
+        const candidateValues = new Set([
+          dispatchId,
+          `+${dispatchId}`,
+          `-${dispatchId}`,
+          dispatchId.toUpperCase(),
+          `-${dispatchId.toUpperCase()}`
+        ]);
+        if (dispatchId.includes("-")) {
+          const tailNum = parseInt(dispatchId.split("-").pop(), 10);
+          if (Number.isFinite(tailNum) && tailNum > 0) {
+            candidateValues.add(String(tailNum));
+            candidateValues.add(`-${tailNum}`);
+            candidateValues.add(`+${tailNum}`);
+          }
+        }
+        const tokens = Array.from(candidateValues).filter(Boolean).slice(0, 10);
+        if (tokens.length > 0) {
+          const persSnap = await db.collection("personal").where("enServicio", "in", tokens).get();
+          if (!persSnap.empty) {
+            const batch = db.batch();
+            const freedIds = [];
+            persSnap.forEach((pDoc) => {
+              freedIds.push(pDoc.id);
+              batch.update(pDoc.ref, {
+                enServicio: "0",
+                "_fieldTimestamps.enServicio": closeNowMs,
+                _metaTimestamp: closeNowMs
+              });
+            });
+            await batch.commit();
+            try {
+              const rtdb = admin.database();
+              await Promise.all(
+                freedIds.map((uid) => rtdb.ref(`telemetria/bomberos/${uid}`).remove().catch(() => {}))
+              );
+            } catch (_) {}
+            console.log(
+              `[Dispatch Closed Cleanup] Liberados ${freedIds.length} bomberos (ASISTIR / NO ASISTO) de ${dispatchId}:`,
+              freedIds.join(", ")
+            );
+          }
+        }
+      } catch (cleanupErr) {
+        console.warn(`[Dispatch Closed Cleanup Warning] ${dispatchId}:`, cleanupErr?.message || cleanupErr);
+      }
+    }
+    return;
+  }
 
   const estadoAfter = String(after.estado || "").toUpperCase().trim();
   const clave = after.clave || "Emergencia";
@@ -836,10 +888,12 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
   const newClave = String(after.clave || "").trim();
   const metaTsAfter = Number(after._metaTimestamp || nowEpochMs);
   if (oldClave && oldClave !== newClave && (nowEpochMs - metaTsAfter) <= MAX_DISPATCH_PUSH_AGE_MS) {
+    const newClaveUp = newClave.toUpperCase();
     const isEscalation =
-      newClave.includes("10-30") ||
-      newClave.includes("FORESTAL") ||
-      newClave.includes("9-0");
+      !newClaveUp.startsWith("10-12") &&
+      (newClaveUp.includes("10-30") ||
+        newClaveUp.includes("FORESTAL") ||
+        newClaveUp.includes("9-0"));
     if (isEscalation) {
       const escData = {
         type: "DISPATCH_UPDATE",
@@ -1723,5 +1777,659 @@ exports.sincronizarAuthPersonal = onDocumentWritten("personal/{userId}", async (
 
   return null;
 });
+
+// ============================================================================
+// 8. ECOSISTEMA COMUNITARIO SENTINEL SOS — PUSH OPERADOR, EVACUACIÓN Y VECINOS
+// ============================================================================
+
+function calculateHaversineMetersSos(lat1, lng1, lat2, lng2) {
+  const nLat1 = Number(lat1);
+  const nLng1 = Number(lng1);
+  const nLat2 = Number(lat2);
+  const nLng2 = Number(lng2);
+  if ([nLat1, nLng1, nLat2, nLng2].some((v) => Number.isNaN(v))) return null;
+  if (Math.abs(nLat1) < 0.0001 && Math.abs(nLng1) < 0.0001) return null;
+  if (Math.abs(nLat2) < 0.0001 && Math.abs(nLng2) < 0.0001) return null;
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(nLat2 - nLat1);
+  const dLng = toRad(nLng2 - nLng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(nLat1)) * Math.cos(toRad(nLat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatSosVulnerabilityShort(vuln) {
+  if (!vuln || typeof vuln !== "object") return "";
+  const flags = [];
+  if (vuln.electrodependiente) flags.push("ELECTRODEPENDIENTE");
+  if (vuln.movilidadReducida) flags.push("MOVILIDAD REDUCIDA");
+  if (vuln.adultoMayorSolo) flags.push("ADULTO MAYOR SOLO");
+  if (vuln.detalle) flags.push(String(vuln.detalle).trim().toUpperCase());
+  return flags.join(", ");
+}
+
+function hasValidPushDeviceOnPersonalDoc(p) {
+  if (!p || typeof p !== "object") return false;
+  if (p.modoAvion === true || p.silencioAbsoluto === true) return false;
+  const cleanApns = String(p.apnsToken || "").trim().toLowerCase();
+  if (/^[0-9a-f]{64}$/.test(cleanApns)) return true;
+  const candidates = [
+    p.deviceId,
+    p.fcmToken,
+    p.tokenFcm,
+    ...(Array.isArray(p.deviceIds) ? p.deviceIds : [])
+  ];
+  return candidates.some((c) => isValidFcmRegistrationToken(c));
+}
+
+async function resolveSosOperatorOrCommanderTargets(db) {
+  const centralId = await resolveActiveCentralOperatorId(db);
+  if (centralId) {
+    const cSnap = await db.collection("personal").doc(centralId).get().catch(() => null);
+    if (cSnap && cSnap.exists && hasValidPushDeviceOnPersonalDoc(cSnap.data() || {})) {
+      return {
+        centralId,
+        targetIds: [centralId],
+        allowCommanderFallback: false
+      };
+    }
+  }
+
+  // Respaldo automático exclusivamente al Comandante canónico (`idRadial == "1"`, jamás a otros bomberos ni admins de compañía) si Central no tiene turno móvil activo
+  const fallbackSet = new Set();
+  if (centralId) fallbackSet.add(centralId);
+  const persSnap = await db.collection("personal").get().catch(() => null);
+  if (persSnap) {
+    persSnap.forEach((docSnap) => {
+      const p = docSnap.data() || {};
+      if (docSnap.id === "init" || p.placeholder === true) return;
+      const actStr = String(p.activo ?? "SI").trim().toUpperCase();
+      if (p.activo === false || actStr === "NO" || actStr === "0" || actStr === "INACTIVO") return;
+      const rad = String(p.idRadial ?? "").trim();
+      const isStrictCommander = rad === "1" || (/^\d+$/.test(rad) && parseInt(rad, 10) === 1);
+      if (isStrictCommander && hasValidPushDeviceOnPersonalDoc(p)) {
+        const uid = String(p.idRegistro || docSnap.id || "").trim();
+        if (uid) fallbackSet.add(uid);
+      }
+    });
+  }
+
+  return {
+    centralId,
+    targetIds: Array.from(fallbackSet).filter(Boolean),
+    allowCommanderFallback: true
+  };
+}
+
+async function sendSosAlertToOperatorAndFallback({
+  db,
+  title,
+  body,
+  payloadId,
+  collapseId = "",
+  extraData = {}
+}) {
+  const { targetIds, allowCommanderFallback } = await resolveSosOperatorOrCommanderTargets(db);
+  if (!Array.isArray(targetIds) || targetIds.length === 0) {
+    console.info("[SOS Operator Push] Sin operador activo ni comandante con dispositivo registrado.");
+    return;
+  }
+
+  const safeCollapse = String(collapseId || `sos_op_${payloadId || Date.now()}`).slice(0, 64);
+  const stringData = {};
+  const merged = Object.assign({}, extraData, {
+    type: "SOS_OPERATOR_ALERT",
+    payloadId: String(payloadId || ""),
+    allowCommanderFallback: allowCommanderFallback ? "true" : "false",
+    gradoAlerta: "3",
+    soundName: "alertas",
+    createdAt: String(Date.now()),
+    title: String(title || ""),
+    body: String(body || "")
+  });
+  for (const [k, v] of Object.entries(merged)) {
+    stringData[k] = String(v ?? "");
+  }
+
+  await Promise.all([
+    sendDirectFcmToAndroidUsers({
+      data: stringData,
+      priority: "high",
+      ttl: 300000,
+      targetUserIds: targetIds,
+      tag: safeCollapse
+    }),
+    sendDirectApnsToIosUsers({
+      title: String(title),
+      body: String(body),
+      sound: "importante.mp3",
+      category: "GENERAL_ALERT",
+      interruptionLevel: "time-sensitive",
+      relevanceScore: 1.0,
+      priority: "10",
+      collapseId: safeCollapse,
+      targetUserIds: targetIds,
+      respectStatus09ForSound: false,
+      ttlSeconds: 300,
+      data: stringData
+    })
+  ]);
+}
+
+async function sendPushToSosCommunityUsers({
+  sosUsers = [],
+  title,
+  body,
+  type = "SOS_COMMUNITY_ALERT",
+  payloadId = "",
+  sound = "alertas.mp3",
+  collapseId = "",
+  ttlSeconds = 600,
+  extraData = {}
+}) {
+  if (!Array.isArray(sosUsers) || sosUsers.length === 0) return;
+
+  const safeCollapse = String(collapseId || `sos_com_${payloadId || Date.now()}`).slice(0, 64);
+  const stringData = {};
+  const merged = Object.assign({}, extraData, {
+    type: String(type),
+    payloadId: String(payloadId || ""),
+    createdAt: String(Date.now()),
+    title: String(title || ""),
+    body: String(body || "")
+  });
+  for (const [k, v] of Object.entries(merged)) {
+    stringData[k] = String(v ?? "");
+  }
+
+  const androidTokensSet = new Set();
+  const iosTargetsMap = new Map();
+
+  for (const rawUser of sosUsers) {
+    const u = rawUser && typeof rawUser.data === "function" ? (rawUser.data() || {}) : (rawUser || {});
+    if (!u || u.activo === false) continue;
+
+    const rawDevice = String(u.deviceId || "").trim();
+    const rawFcm = String(u.tokenFcm || "").trim();
+    const lowerDevice = rawDevice.toLowerCase();
+
+    let cleanApns = "";
+    if (lowerDevice.startsWith("apns:")) {
+      const candidate = lowerDevice.slice(5).trim();
+      if (/^[0-9a-f]{64}$/.test(candidate)) cleanApns = candidate;
+    } else if (/^[0-9a-f]{64}$/.test(lowerDevice)) {
+      cleanApns = lowerDevice;
+    }
+
+    const validFcm = isValidFcmRegistrationToken(rawFcm)
+      ? rawFcm
+      : (isValidFcmRegistrationToken(rawDevice) ? rawDevice : "");
+
+    if (cleanApns || lowerDevice === "ios") {
+      const key = cleanApns ? `apns:${cleanApns}` : (validFcm ? `fcm:${validFcm}` : "");
+      if (key && !iosTargetsMap.has(key)) {
+        iosTargetsMap.set(key, {
+          hasApns: Boolean(cleanApns),
+          cleanApns,
+          hasFcm: Boolean(validFcm),
+          fcmTok: validFcm
+        });
+      }
+    } else if (validFcm) {
+      androidTokensSet.add(validFcm);
+    }
+  }
+
+  const androidTokens = Array.from(androidTokensSet);
+  let androidOk = 0;
+  let androidFail = 0;
+  let iosApnsOk = 0;
+  let iosFcmOk = 0;
+  let iosFail = 0;
+
+  const tasks = [];
+
+  if (androidTokens.length > 0) {
+    tasks.push((async () => {
+      const ttlMs = Math.max(60000, Math.min(3600000, Number(ttlSeconds || 600) * 1000));
+      for (let i = 0; i < androidTokens.length; i += 500) {
+        const chunk = androidTokens.slice(i, i + 500);
+        try {
+          const batchRes = await admin.messaging().sendEachForMulticast({
+            tokens: chunk,
+            data: stringData,
+            android: {
+              priority: "high",
+              ttl: ttlMs
+            }
+          });
+          androidOk += Number(batchRes.successCount || 0);
+          androidFail += Number(batchRes.failureCount || 0);
+        } catch (err) {
+          console.warn("[SOS Android Multicast] Error:", err.message);
+          androidFail += chunk.length;
+        }
+      }
+    })());
+  }
+
+  if (iosTargetsMap.size > 0) {
+    const apnsPayload = Object.assign({}, stringData, {
+      aps: buildApnsApsObject({
+        title: String(title),
+        body: String(body),
+        sound,
+        category: type === "SOS_COMMUNITY_EVACUATION" ? "EMERGENCY_DISPATCH" : "GENERAL_ALERT",
+        interruptionLevel: "time-sensitive",
+        relevanceScore: 1.0,
+        includeSound: true
+      })
+    });
+
+    tasks.push(
+      Promise.all(
+        Array.from(iosTargetsMap.values()).map(async (target) => {
+          if (target.hasApns) {
+            const res = await sendDirectApnsToDevice(
+              target.cleanApns,
+              apnsPayload,
+              safeCollapse,
+              "10",
+              ttlSeconds,
+              "alert"
+            );
+            if (res && res.delivered) {
+              iosApnsOk += 1;
+              return;
+            }
+          }
+          if (target.hasFcm) {
+            const ok = await sendIosFcmFallbackToDevice(target.fcmTok, {
+              title: String(title),
+              body: String(body),
+              sound,
+              category: type === "SOS_COMMUNITY_EVACUATION" ? "EMERGENCY_DISPATCH" : "GENERAL_ALERT",
+              interruptionLevel: "time-sensitive",
+              relevanceScore: 1.0,
+              priority: "10",
+              collapseId: safeCollapse,
+              data: stringData,
+              includeSound: true,
+              ttlSeconds,
+              silentBackgroundOnly: false
+            });
+            if (ok) {
+              iosFcmOk += 1;
+              return;
+            }
+          }
+          iosFail += 1;
+        })
+      )
+    );
+  }
+
+  await Promise.all(tasks);
+
+  console.info("[SOS Community Push Summary]", JSON.stringify({
+    type,
+    collapseId: safeCollapse,
+    androidTargets: androidTokens.length,
+    androidOk,
+    androidFail,
+    iosTargets: iosTargetsMap.size,
+    iosApnsOk,
+    iosFcmOk,
+    iosFail
+  }));
+}
+
+async function findSosUserDocForReport(db, reportData = {}) {
+  const repMap = reportData && typeof reportData.reportante === "object" ? reportData.reportante : {};
+  const idUsuarioSos = String(repMap.idUsuarioSos || "").trim();
+  if (idUsuarioSos) {
+    const directSnap = await db.collection("usuarios_sos").doc(idUsuarioSos).get().catch(() => null);
+    if (directSnap && directSnap.exists) return directSnap.data() || null;
+  }
+  const authUid = String(repMap.authUid || "").trim();
+  if (authUid) {
+    const qSnap = await db.collection("usuarios_sos").where("authUid", "==", authUid).limit(1).get().catch(() => null);
+    if (qSnap && !qSnap.empty) return qSnap.docs[0].data() || null;
+  }
+  return null;
+}
+
+// 8A. ALERTA DEL VECINO AL OPERADOR CENTRAL (Y RESPALDO COMANDANTE) AL CREAR REPORTE SOS
+exports.alertarOperadorSos = onDocumentCreated("sos_reportes/{reporteId}", async (event) => {
+  const snap = event.data;
+  if (!snap) return null;
+  const data = snap.data() || {};
+  const estado = String(data.estado || "PENDIENTE").trim().toUpperCase();
+  if (estado !== "PENDIENTE") return null;
+
+  const db = admin.firestore();
+  const repId = String(data.idReporte || event.params.reporteId || "").trim();
+  const repMap = data.reportante && typeof data.reportante === "object" ? data.reportante : {};
+  const nombreVecino = String(repMap.nombre || repMap.nombreCompleto || "VECINO").trim().toUpperCase();
+  const tipoInc = String(data.tipoIncidenteNombre || "EMERGENCIA COMUNITARIA").trim().toUpperCase();
+  const claveSug = String(data.claveSugeridaCad || "10-0").trim().toUpperCase();
+  const sector = String(repMap.sector || "").trim().toUpperCase();
+  const telefono = String(repMap.telefono || "").trim();
+  const vulnTxt = formatSosVulnerabilityShort(repMap.vulnerabilidadHogar);
+
+  const title = `🆘 ALERTA VECINO SOS (${claveSug})`;
+  const parts = [`${nombreVecino}: ${tipoInc}`];
+  if (sector) parts.push(`Sector ${sector}`);
+  if (vulnTxt) parts.push(`⚠️ ${vulnTxt}`);
+  if (telefono) parts.push(`Tel: ${telefono}`);
+  const body = parts.join(" • ").slice(0, 220);
+
+  await sendSosAlertToOperatorAndFallback({
+    db,
+    title,
+    body,
+    payloadId: repId,
+    collapseId: `sos_rep_${repId}`,
+    extraData: {
+      subtype: "SOS_NEW_REPORT",
+      idReporte: repId,
+      claveSugeridaCad: claveSug,
+      telefono
+    }
+  });
+  return null;
+});
+
+// 8B. CONFIRMACIÓN PUSH AL VECINO ("BOMBEROS AL LUGAR" / CIERRE DE REPORTE)
+exports.notificarVecinoSosActualizado = onDocumentUpdated("sos_reportes/{reporteId}", async (event) => {
+  const before = (event.data && event.data.before && event.data.before.data()) || {};
+  const after = (event.data && event.data.after && event.data.after.data()) || {};
+  const repId = String(after.idReporte || event.params.reporteId || "").trim();
+  if (!repId) return null;
+
+  const estBefore = String(before.estado || "").trim().toUpperCase();
+  const estAfter = String(after.estado || "").trim().toUpperCase();
+  const svcBefore = String(before.idServicioVinculado || "").trim();
+  const svcAfter = String(after.idServicioVinculado || "").trim();
+
+  const wasDispatched = estBefore === "DESPACHADO" || Boolean(svcBefore);
+  const isDispatched = estAfter === "DESPACHADO" || Boolean(svcAfter);
+
+  const db = admin.firestore();
+
+  if (!wasDispatched && isDispatched) {
+    const sosUser = await findSosUserDocForReport(db, after);
+    if (!sosUser) return null;
+
+    const msgCentral = String(after.mensajeCentral || "Bomberos al lugar. Unidades en camino hacia su ubicación.").trim();
+    await sendPushToSosCommunityUsers({
+      sosUsers: [sosUser],
+      title: "🚒 BOMBEROS AL LUGAR",
+      body: msgCentral,
+      type: "SOS_DISPATCHED",
+      payloadId: repId,
+      sound: "alertas.mp3",
+      collapseId: `sos_disp_${repId}`,
+      ttlSeconds: 600,
+      extraData: {
+        idReporte: repId,
+        idServicio: svcAfter
+      }
+    });
+    return null;
+  }
+
+  const motivoBefore = String(before.motivoCierre || "").trim().toUpperCase();
+  const motivoAfter = String(after.motivoCierre || "").trim().toUpperCase();
+  const atendidoBefore = String(before.atendidoPor || "").trim().toUpperCase();
+  const atendidoAfter = String(after.atendidoPor || "").trim().toUpperCase();
+  const closedByCentral =
+    Boolean(
+      motivoAfter &&
+        motivoAfter !== motivoBefore &&
+        !motivoAfter.includes("VECINO") &&
+        !motivoAfter.includes("APP")
+    ) || Boolean(atendidoAfter && atendidoAfter !== atendidoBefore);
+
+  // Si la alerta se finaliza desde la propia app del vecino, NO debe enviarse notificación push de reporte SOS atendido
+  if (estBefore !== "FINALIZADO" && estAfter === "FINALIZADO" && !svcAfter && closedByCentral) {
+    const sosUser = await findSosUserDocForReport(db, after);
+    if (!sosUser) return null;
+    const msgCierre = String(after.mensajeCentral || "Su reporte SOS fue revisado y finalizado por la Central de Bomberos.").trim();
+    await sendPushToSosCommunityUsers({
+      sosUsers: [sosUser],
+      title: "ℹ️ REPORTE SOS ATENDIDO",
+      body: msgCierre,
+      type: "SOS_STATUS_UPDATE",
+      payloadId: repId,
+      sound: "alertas.mp3",
+      collapseId: `sos_fin_${repId}`,
+      ttlSeconds: 300,
+      extraData: {
+        idReporte: repId
+      }
+    });
+  }
+
+  return null;
+});
+
+// 8C. ALERTA COMUNITARIA DE EVACUACIÓN Y AVISOS PREVENTIVOS A VECINOS (`alertas_comunidad/{alertaId}`)
+exports.enviarAlertaComunidadSos = onDocumentWritten(
+  { document: "alertas_comunidad/{alertaId}", timeoutSeconds: 120 },
+  async (event) => {
+    const afterSnap = event.data && event.data.after;
+    const beforeSnap = event.data && event.data.before;
+    if (!afterSnap || !afterSnap.exists) return null;
+
+    const after = afterSnap.data() || {};
+    const alertaId = String(after.idAlerta || event.params.alertaId || "").trim();
+    if (!alertaId || alertaId === "init" || after.placeholder === true) return null;
+
+    // Solo notificar cuando la alerta está activa y no finalizada ni expirada
+    if (after.activa === false) return null;
+    if (after.finalizadaAt && Number(after.finalizadaAt) > 0) return null;
+    const nowMs = Date.now();
+    if (after.expiraAt && Number(after.expiraAt) > 0 && nowMs > Number(after.expiraAt)) return null;
+
+    if (beforeSnap && beforeSnap.exists) {
+      const before = beforeSnap.data() || {};
+      const wasActiveBefore = before.activa !== false && !(before.finalizadaAt && Number(before.finalizadaAt) > 0);
+      const createdChanged = Number(after.createdAt || 0) !== Number(before.createdAt || 0);
+      if (wasActiveBefore && !createdChanged) {
+        return null;
+      }
+    }
+
+    const db = admin.firestore();
+    const usersSnap = await db.collection("usuarios_sos").get();
+    if (usersSnap.empty) return null;
+
+    const rawSectores = Array.isArray(after.sectoresDestino) ? after.sectoresDestino : ["TODOS"];
+    const sectoresUpper = rawSectores.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean);
+    const targetsAll =
+      sectoresUpper.length === 0 ||
+      sectoresUpper.includes("TODOS") ||
+      sectoresUpper.includes("ALL");
+
+    const geoObj = after.geoObjetivo && typeof after.geoObjetivo === "object" ? after.geoObjetivo : null;
+    const targetRadius = Number((geoObj && geoObj.radioMetros) || 1500) || 1500;
+
+    const matchedUsers = [];
+    usersSnap.forEach((docSnap) => {
+      const u = docSnap.data() || {};
+      if (docSnap.id === "init" || u.placeholder === true || u.activo === false) return;
+
+      if (targetsAll) {
+        matchedUsers.push(u);
+        return;
+      }
+
+      const uSector = String(u.sector || "").trim().toUpperCase();
+      if (uSector && sectoresUpper.includes(uSector)) {
+        matchedUsers.push(u);
+        return;
+      }
+
+      if (geoObj && u.geoDomicilio && u.geoDomicilio.lat != null && u.geoDomicilio.lng != null) {
+        const dist = calculateHaversineMetersSos(
+          geoObj.lat,
+          geoObj.lng,
+          u.geoDomicilio.lat,
+          u.geoDomicilio.lng
+        );
+        if (dist !== null && dist <= targetRadius) {
+          matchedUsers.push(u);
+        }
+      }
+    });
+
+    if (matchedUsers.length === 0) return null;
+
+    const tipo = String(after.tipo || "EVACUACION").trim().toUpperCase();
+    const severidad = String(after.severidad || "").trim().toUpperCase();
+    const isEvac = tipo === "EVACUACION" || severidad === "CRITICA";
+
+    const rawTitulo = String(after.titulo || (isEvac ? "ORDEN DE EVACUACIÓN" : "AVISO PREVENTIVO")).trim();
+    const mensaje = String(after.mensaje || "").trim();
+    const instrucciones = String(after.instrucciones || "").trim();
+    const puntoSeguroNombre =
+      after.puntoSeguro && after.puntoSeguro.nombre ? String(after.puntoSeguro.nombre).trim() : "";
+
+    const pushTitle = isEvac ? `🚨 EVACUACIÓN: ${rawTitulo}` : `⚠️ AVISO BOMBEROS: ${rawTitulo}`;
+    const bodyParts = [mensaje, instrucciones];
+    if (puntoSeguroNombre) bodyParts.push(`Punto Seguro: ${puntoSeguroNombre}`);
+    const pushBody = bodyParts.filter(Boolean).join(" — ").slice(0, 230) || "Revise instrucciones urgentes en SENTINEL SOS.";
+
+    await sendPushToSosCommunityUsers({
+      sosUsers: matchedUsers,
+      title: pushTitle,
+      body: pushBody,
+      type: isEvac ? "SOS_COMMUNITY_EVACUATION" : "SOS_COMMUNITY_ALERT",
+      payloadId: alertaId,
+      sound: isEvac ? "importante.mp3" : "alertas.mp3",
+      collapseId: `sos_alr_${alertaId}`,
+      ttlSeconds: isEvac ? 1800 : 900,
+      extraData: {
+        idAlerta: alertaId,
+        tipoAlerta: tipo,
+        severidad: severidad || (isEvac ? "CRITICA" : "ALTA"),
+        idServicio: String(after.idServicio || "")
+      }
+    });
+
+    return null;
+  }
+);
+
+// 8D. AUXILIO URGENTE EN EVACUACIÓN: VECINO PRESIONA "NECESITO AYUDA PARA EVACUAR"
+exports.alertarOperadorAyudaEvacuacionSos = onDocumentWritten(
+  "alertas_comunidad/{alertaId}/respuestas/{idUsuarioSos}",
+  async (event) => {
+    const afterSnap = event.data && event.data.after;
+    const beforeSnap = event.data && event.data.before;
+    if (!afterSnap || !afterSnap.exists) return null;
+
+    const after = afterSnap.data() || {};
+    const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : null;
+
+    const estAfter = String(after.estado || "").trim().toUpperCase();
+    const estBefore = before ? String(before.estado || "").trim().toUpperCase() : "";
+    if (estAfter !== "NECESITA_AYUDA" || estBefore === "NECESITA_AYUDA") {
+      return null;
+    }
+
+    const db = admin.firestore();
+    const alertaId = String(after.idAlerta || event.params.alertaId || "").trim();
+    const idUsuarioSos = String(after.idUsuarioSos || event.params.idUsuarioSos || "").trim();
+    const nombre = String(after.nombreCompleto || after.nombre || "VECINO").trim().toUpperCase();
+    const sector = String(after.sector || "").trim().toUpperCase();
+    const telefono = String(after.telefono || "").trim();
+    const vulnTxt = formatSosVulnerabilityShort(after.vulnerabilidadHogar);
+
+    const title = "🆘 AUXILIO URGENTE PARA EVACUAR";
+    const parts = [`${nombre} solicita rescate/apoyo para evacuar`];
+    if (sector) parts.push(`Sector ${sector}`);
+    if (vulnTxt) parts.push(`⚠️ ${vulnTxt}`);
+    if (telefono) parts.push(`Tel: ${telefono}`);
+    const body = parts.join(" • ").slice(0, 220);
+
+    await sendSosAlertToOperatorAndFallback({
+      db,
+      title,
+      body,
+      payloadId: `${alertaId}_${idUsuarioSos}`,
+      collapseId: `sos_evachelp_${alertaId}_${idUsuarioSos}`,
+      extraData: {
+        subtype: "SOS_EVACUATION_HELP",
+        idAlerta: alertaId,
+        idUsuarioSos,
+        telefono
+      }
+    });
+
+    return null;
+  }
+);
+
+// 8E. SINCRONIZACIÓN DE ESTADO ACTIVO / ELIMINACIÓN EN FIREBASE AUTH PARA `usuarios_sos`
+exports.sincronizarEstadoAuthUsuarioSos = onDocumentWritten("usuarios_sos/{idUsuarioSos}", async (event) => {
+  const idUsuarioSos = String(event.params.idUsuarioSos || "").trim().replace(/\D/g, "");
+  if (!idUsuarioSos) return null;
+
+  const afterSnap = event.data && event.data.after;
+  const beforeSnap = event.data && event.data.before;
+  const email = `sos.${idUsuarioSos}@sisbom.com`.toLowerCase();
+
+  try {
+    if (!afterSnap || !afterSnap.exists) {
+      const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : {};
+      const prevUid = String(before.authUid || "").trim();
+      if (prevUid) {
+        await admin.auth().deleteUser(prevUid).catch(() => {});
+      } else {
+        const uRec = await admin.auth().getUserByEmail(email).catch(() => null);
+        if (uRec && uRec.uid) {
+          await admin.auth().deleteUser(uRec.uid).catch(() => {});
+        }
+      }
+      return null;
+    }
+
+    const after = afterSnap.data() || {};
+    const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : null;
+    const isDisabled = after.activo === false;
+    const displayName = String(after.nombreCompleto || after.nombres || idUsuarioSos).trim();
+
+    if (before) {
+      const wasDisabled = before.activo === false;
+      const prevName = String(before.nombreCompleto || before.nombres || idUsuarioSos).trim();
+      if (wasDisabled === isDisabled && prevName === displayName) {
+        return null;
+      }
+    }
+
+    const targetUid = String(after.authUid || "").trim();
+    if (targetUid) {
+      await admin.auth().updateUser(targetUid, { disabled: isDisabled, displayName }).catch(async () => {
+        const byEmail = await admin.auth().getUserByEmail(email).catch(() => null);
+        if (byEmail && byEmail.uid) {
+          await admin.auth().updateUser(byEmail.uid, { disabled: isDisabled, displayName }).catch(() => {});
+        }
+      });
+    } else {
+      const byEmail = await admin.auth().getUserByEmail(email).catch(() => null);
+      if (byEmail && byEmail.uid) {
+        await admin.auth().updateUser(byEmail.uid, { disabled: isDisabled, displayName }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    console.warn(`sincronizarEstadoAuthUsuarioSos(${idUsuarioSos}) warning:`, err.message);
+  }
+  return null;
+});
+
 
 

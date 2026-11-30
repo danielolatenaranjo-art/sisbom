@@ -638,12 +638,12 @@ object NotificationHelper {
         if (clave.isNullOrBlank()) return R.raw.despacho
         val c = clave.uppercase(Locale.ROOT).trim()
         return when {
+            c.startsWith("10-12") -> R.raw.c10_12
             c.contains("FORESTAL") -> R.raw.c10_2forestal
             c.contains("10-30") -> R.raw.c10_30
             c.contains("9-0") -> R.raw.c9_0
             c.contains("LLAMADO") || c.contains("COMANDANCIA") -> R.raw.c_llamadocomandancia
             c.startsWith("10-10") -> R.raw.c10_10
-            c.startsWith("10-12") -> R.raw.c10_12
             c.startsWith("10-15") -> R.raw.c10_15
             c.startsWith("10-0") -> R.raw.c10_0
             c.startsWith("10-1") -> R.raw.c10_1
@@ -856,7 +856,10 @@ object NotificationHelper {
         }
 
         val isCentral = prefs.getBoolean("IS_CENTRAL_ACTIVE", false)
-        if (isCentral && doorRequestId == null) {
+        val isSosAlert = (alertId?.startsWith("sos_") == true) ||
+            title.contains("SOS", ignoreCase = true) ||
+            title.contains("AUXILIO PARA EVACUAR", ignoreCase = true)
+        if (isCentral && doorRequestId == null && !isSosAlert) {
             Log.d("FCM", "Ignorando notificación normal porque está en Modo Central activo")
             return
         }
@@ -892,9 +895,10 @@ object NotificationHelper {
 
         val claveUpper = (claveForRepeat ?: title).uppercase(Locale.ROOT).trim()
         val isEscalation =
-            claveUpper.contains("10-30") ||
+            !claveUpper.startsWith("10-12") &&
+            (claveUpper.contains("10-30") ||
             claveUpper.contains("10_30") ||
-            claveUpper.contains("FORESTAL")
+            claveUpper.contains("FORESTAL"))
         val is1210or66 = title.contains("12-10") || title.contains("6-6") || body.contains("12-10") || body.contains("6-6")
 
         // REGLA ESTRICTA DE ASISTENCIA:
@@ -920,8 +924,10 @@ object NotificationHelper {
         if (forceVibrateOnly) {
             playLoud = false
             effectiveVibrateOnly = true
-        } else if (doorRequestId != null) {
+        } else if (doorRequestId != null || (isCentral && isSosAlert)) {
             playLoud = isCentral
+        } else if (isSosAlert) {
+            playLoud = true
         } else if (is1210or66) {
             // Solicitudes 12-10 (Conductor) y 6-6 (Personal): suenan con tono de la clave forzando volumen al 100% y restaurando
             playLoud = is09 && !hasDeclinedThisDispatch
@@ -951,6 +957,7 @@ object NotificationHelper {
         val effectiveForceMaxVolume = playLoud
 
         val channelId = when {
+            isSosAlert -> "sisbom_alertas_critical_v10"
             isReadOnlyUser || isPartialSilentStatus -> "sisbom_alertas_g1_v1"
             chatId != null -> "sisbom_chat_v3"
             alertGrade == 1 -> "sisbom_alertas_g1_v1"
@@ -1135,6 +1142,24 @@ object NotificationHelper {
                     android.R.drawable.ic_menu_directions,
                     "ASISTIR",
                     attendPendingIntent
+                )
+
+                val declineIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    setPackage(context.packageName)
+                    action = "ACTION_DECLINE_DISPATCH"
+                    putExtra("DISPATCH_ID", dispatchId)
+                    putExtra("NOTIF_ID", notifId)
+                }
+                val declinePendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 6,
+                    declineIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                notificationBuilder.addAction(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "NO ASISTO",
+                    declinePendingIntent
                 )
             } else if (alertId != null) {
                 val ackIntent = Intent(context, NotificationActionReceiver::class.java).apply {
@@ -1349,13 +1374,99 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         try {
-        if (MainActivity.getEcosystemAppMode(applicationContext) != "ONE") return
+        val ecoMode = MainActivity.getEcosystemAppMode(applicationContext)
         MainActivity.initializeDynamicFirebase(applicationContext)
         val prefs = applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)) return
-
         val data = remoteMessage.data
         val type = data["type"]
+
+        if (ecoMode == "SOS") {
+            if (type !in setOf("SOS_COMMUNITY_EVACUATION", "SOS_COMMUNITY_ALERT", "SOS_DISPATCHED", "SOS_STATUS_UPDATE")) {
+                return
+            }
+            val sosTitle = remoteMessage.notification?.title ?: data["title"] ?: "🚨 ALERTA COMUNITARIA BOMBEROS"
+            val sosBody = remoteMessage.notification?.body ?: data["body"] ?: "Revise información urgente de Bomberos en SENTINEL SOS"
+            val sosPayloadId = data["payloadId"] ?: data["idAlerta"] ?: data["idReporte"] ?: "${System.currentTimeMillis()}"
+            if (type == "SOS_STATUS_UPDATE" && PlayedSoundsTracker.hasPlayed(applicationContext, "sos_self_closed_$sosPayloadId")) {
+                return
+            }
+            val dedupKey = "sos_resident_${type}_$sosPayloadId"
+            val alreadyPlayedSos = PlayedSoundsTracker.hasPlayed(applicationContext, dedupKey)
+            if (!alreadyPlayedSos) {
+                PlayedSoundsTracker.markPlayed(applicationContext, dedupKey)
+            }
+            NotificationHelper.ensureChannels(applicationContext)
+            if (type == "SOS_COMMUNITY_EVACUATION") {
+                if (!alreadyPlayedSos) {
+                    SoundPlayer.playEvacuationMaxVolume(applicationContext)
+                    SoundPlayer.vibrateStrong(applicationContext, longArrayOf(0, 1500, 300, 1500, 300, 1500, 300, 1500))
+                }
+                try {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    @Suppress("DEPRECATION")
+                    pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+                        "SentinelSosV3::EvacWake"
+                    ).acquire(15_000L)
+                } catch (_: Exception) {}
+                try {
+                    val fullScreenIntent = Intent(this, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    }
+                    startActivity(fullScreenIntent)
+                } catch (_: Exception) {}
+            } else if (!alreadyPlayedSos) {
+                val soundRes = if (type == "SOS_DISPATCHED" || type == "SOS_COMMUNITY_ALERT") R.raw.alertas else R.raw.alerta
+                SoundPlayer.play(applicationContext, soundRes, forceMaxVolume = true)
+                SoundPlayer.vibrateStrong(applicationContext, longArrayOf(0, 800, 250, 800, 250, 1000))
+            }
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val tapIntent = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    this,
+                    dedupKey.hashCode(),
+                    tapIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                val largeIconBitmap = try {
+                    val clientFile = File(applicationContext.filesDir, "client_logo.png")
+                    if (clientFile.exists() && clientFile.length() > 0) {
+                        NotificationHelper.decodeSampledBitmapFromFile(clientFile.absolutePath, 192, 192)
+                    } else {
+                        NotificationHelper.decodeSampledBitmapFromResource(applicationContext.resources, R.drawable.logo, 192, 192)
+                    }
+                } catch (_: Throwable) {
+                    null
+                }
+                val builder = NotificationCompat.Builder(applicationContext, "sisbom_alertas_critical_v10")
+                    .setSmallIcon(R.drawable.logo)
+                    .apply {
+                        if (largeIconBitmap != null) {
+                            setLargeIcon(largeIconBitmap)
+                        }
+                    }
+                    .setContentTitle(sosTitle)
+                    .setContentText(sosBody)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(sosBody))
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                if (type == "SOS_COMMUNITY_EVACUATION") {
+                    builder.setFullScreenIntent(pi, true)
+                }
+                nm.notify(dedupKey.hashCode(), builder.build())
+            } catch (_: Exception) {}
+            return
+        }
+
+        if (ecoMode != "ONE") return
+        if (prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)) return
+
         val payloadId = data["payloadId"] ?: data["dispatchId"] ?: data["idServicio"]
         val clave = data["clave"]
         val gradoAlertaStr = data["gradoAlerta"]
@@ -1430,6 +1541,34 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 customSoundRes = R.raw.alerta,
                 doorRequestId = payloadId ?: "door_${System.currentTimeMillis()}",
                 forceMaxVolume = true
+            )
+            return
+        }
+
+        if (type == "SOS_OPERATOR_ALERT") {
+            val isCentral = prefs.getBoolean("IS_CENTRAL_ACTIVE", false)
+            val allowCmdFallback = data["allowCommanderFallback"] == "true"
+            val idRadial = (prefs.getString("USER_ID_RADIAL", "") ?: "").trim()
+            if (!isCentral && !(allowCmdFallback && idRadial == "1")) return
+
+            val sosOpTitle = remoteMessage.notification?.title ?: data["title"] ?: "🆘 ALERTA VECINO SOS"
+            val sosOpBody = remoteMessage.notification?.body ?: data["body"] ?: "Un vecino solicita ayuda urgente por SENTINEL SOS"
+            val sosAlertId = "sos_op_${payloadId ?: data["idReporte"] ?: System.currentTimeMillis()}"
+            val alreadyPlayedSosOp = PlayedSoundsTracker.hasPlayed(applicationContext, sosAlertId)
+            if (!alreadyPlayedSosOp) {
+                PlayedSoundsTracker.markPlayed(applicationContext, sosAlertId)
+            }
+            NotificationHelper.sendNotification(
+                context = applicationContext,
+                title = sosOpTitle,
+                body = sosOpBody,
+                isCritical = true,
+                customSoundRes = R.raw.alertas,
+                alertId = sosAlertId,
+                forceMaxVolume = true,
+                alertGrade = 3,
+                skipSoundBecauseAlreadyPlayed = alreadyPlayedSosOp,
+                bypassForegroundMute = true
             )
             return
         }
@@ -1535,8 +1674,10 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         val alertId = if (type == "ALERT" || type == "ORDEN") payloadId else null
         val alertGrade = if (type == "ORDEN") 3 else gradoAlertaStr?.toIntOrNull()
 
+        val claveUpperMsg = (clave ?: "").uppercase(Locale.ROOT).trim()
         val isEscalation = type == "DISPATCH_UPDATE" &&
-            (clave == "10-30" || clave == "ALARMA FORESTAL" || (clave ?: "").contains("10-30") || (clave ?: "").contains("FORESTAL"))
+            !claveUpperMsg.startsWith("10-12") &&
+            (claveUpperMsg == "10-30" || claveUpperMsg == "ALARMA FORESTAL" || claveUpperMsg.contains("10-30") || claveUpperMsg.contains("FORESTAL"))
 
         val attendedIds = prefs.getStringSet("ATTENDED_DISPATCH_IDS", emptySet()) ?: emptySet()
         val declinedIds = prefs.getStringSet("DECLINED_DISPATCH_IDS", emptySet()) ?: emptySet()
@@ -1644,10 +1785,15 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         try {
-            if (MainActivity.getEcosystemAppMode(applicationContext) != "ONE") return
+            val ecoMode = MainActivity.getEcosystemAppMode(applicationContext)
             MainActivity.initializeDynamicFirebase(applicationContext)
             val prefs = applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
             prefs.edit().putString("FCM_TOKEN", token).apply()
+            if (ecoMode == "SOS") {
+                MainActivity.emitSosTokenToActiveWebView(token)
+                return
+            }
+            if (ecoMode != "ONE") return
             val userId = prefs.getString("USER_ID", null)
             if (!userId.isNullOrBlank()) {
                 MainActivity.registerFcmTokenInFirestore(applicationContext, userId, token)
@@ -1672,12 +1818,10 @@ class DispatchForegroundService : Service() {
                 if (MainActivity.getEcosystemAppMode(appCtx) != "ONE") return false
                 val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
                 val userId = (prefs.getString("USER_ID", "") ?: "").trim()
-                val estado = (prefs.getString("USER_ESTADO", "0-8") ?: "0-8").trim().uppercase(Locale.ROOT)
                 val enServicio = (prefs.getString("USER_EN_SERVICIO", "0") ?: "0").trim()
                 val isAirplane = prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)
                 !isAirplane &&
                     userId.isNotEmpty() &&
-                    estado == "0-9" &&
                     enServicio.isNotEmpty() &&
                     enServicio != "0" &&
                     !enServicio.startsWith("-") &&
@@ -1979,7 +2123,7 @@ class DispatchForegroundService : Service() {
                         }
                         isFirstUserSnapshot = false
 
-                        val isDispatchService = cleanNewEstado == "0-9" &&
+                        val isDispatchService =
                             !prefs.getBoolean("MODO_AVION", false) &&
                             !prefs.getBoolean("SILENCIO_ABSOLUTO", false) &&
                             enServicio.isNotEmpty() &&
@@ -2032,15 +2176,18 @@ class DispatchForegroundService : Service() {
                     MainActivity.emitNativeDispatchesSnapshot(activeDocs)
                     if (activeDocs.isEmpty()) {
                         val curSvc = (prefs.getString("USER_EN_SERVICIO", "0") ?: "0").trim()
-                        if (curSvc.isNotEmpty() && curSvc != "0") {
-                            prefs.edit().putString("USER_EN_SERVICIO", "0").apply()
+                        val curSvcUp = curSvc.uppercase(Locale.ROOT)
+                        val isSpecialSalida = curSvcUp == "10-9" || curSvcUp == "6-14" || curSvcUp == "6-13"
+                        if (!isSpecialSalida) {
+                            if (curSvc.isNotEmpty() && curSvc != "0") {
+                                prefs.edit().putString("USER_EN_SERVICIO", "0").apply()
+                            }
+                            stopLocationTracking()
+                            try {
+                                val rtdb = MainActivity.getActiveRtdb(applicationContext)
+                                rtdb?.getReference("telemetria/alertantes")?.removeValue()
+                            } catch (_: Exception) {}
                         }
-                        stopLocationTracking()
-                        try {
-                            val rtdb = MainActivity.getActiveRtdb(applicationContext)
-                            rtdb?.getReference("telemetria/bomberos")?.removeValue()
-                            rtdb?.getReference("telemetria/alertantes")?.removeValue()
-                        } catch (_: Exception) {}
                     }
 
                     if (isInitialLoad) {
@@ -2282,9 +2429,10 @@ class DispatchForegroundService : Service() {
                         val oldClave = lastDispatchClaves[id] ?: ""
                         if (oldClave.isNotEmpty() && oldClave != clave) {
                             lastDispatchClaves[id] = clave
-                            val isEscalation = (oldClave.startsWith("10-0") && clave.startsWith("10-30")) ||
+                            val isEscalation = !clave.uppercase(Locale.ROOT).startsWith("10-12") &&
+                                ((oldClave.startsWith("10-0") && clave.startsWith("10-30")) ||
                                 (oldClave.startsWith("10-2") && clave.contains("FORESTAL")) ||
-                                clave.startsWith("10-30") || clave.contains("FORESTAL")
+                                clave.startsWith("10-30") || clave.contains("FORESTAL"))
                             if (isEscalation && !isAlreadyAttending) {
                                 val escKey = "${id}_${clave}"
                                 val alreadyPlayed = PlayedSoundsTracker.hasPlayed(applicationContext, escKey)
@@ -2554,11 +2702,9 @@ class DispatchForegroundService : Service() {
     @SuppressLint("MissingPermission")
     private fun startLocationTracking(userId: String) {
         val prefs = applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
-        val estadoInit = (prefs.getString("USER_ESTADO", "0-8") ?: "0-8").trim().uppercase(Locale.ROOT)
         val svcInit = (prefs.getString("USER_EN_SERVICIO", "0") ?: "0").trim()
         if (prefs.getBoolean("MODO_AVION", false) ||
             prefs.getBoolean("SILENCIO_ABSOLUTO", false) ||
-            estadoInit != "0-9" ||
             svcInit.isEmpty() ||
             svcInit == "0" ||
             svcInit.startsWith("-") ||
@@ -2592,11 +2738,9 @@ class DispatchForegroundService : Service() {
             val now = System.currentTimeMillis()
             try {
                 val curPrefs = applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
-                val curEstado = (curPrefs.getString("USER_ESTADO", "0-8") ?: "0-8").trim().uppercase(Locale.ROOT)
                 val enServicio = (curPrefs.getString("USER_EN_SERVICIO", "0") ?: "0").trim()
                 if (curPrefs.getBoolean("MODO_AVION", false) ||
                     curPrefs.getBoolean("SILENCIO_ABSOLUTO", false) ||
-                    curEstado != "0-9" ||
                     enServicio.isEmpty() ||
                     enServicio == "0" ||
                     enServicio.startsWith("-") ||
@@ -3101,19 +3245,66 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 val declinedSet = prefs.getStringSet("DECLINED_DISPATCH_IDS", emptySet())?.toMutableSet() ?: mutableSetOf()
                 attendedSet.add(dispatchId)
                 declinedSet.remove(dispatchId)
-                prefs.edit()
+                val editor = prefs.edit()
                     .putStringSet("ATTENDED_DISPATCH_IDS", attendedSet)
                     .putStringSet("DECLINED_DISPATCH_IDS", declinedSet)
                     .putString("USER_EN_SERVICIO", dispatchId)
-                    .apply()
+                val cachedUser = prefs.getString("fire_user", null)
+                if (!cachedUser.isNullOrBlank()) {
+                    try {
+                        val json = JSONObject(cachedUser)
+                        json.put("enServicio", dispatchId)
+                        editor.putString("fire_user", json.toString())
+                    } catch (_: Exception) {}
+                }
+                editor.apply()
 
                 db.collection("personal").document(userId).set(
                     mapOf(
                         "enServicio" to dispatchId,
-                        "_metaTimestamp" to now
+                        "_metaTimestamp" to now,
+                        "_fieldTimestamps" to mapOf("enServicio" to now)
                     ),
                     SetOptions.merge()
                 )
+                MainActivity.notifyWebViewDispatchResponse(dispatchId, false)
+                DispatchForegroundService.evaluateLocationTrackingNow(context)
+                notificationManager.cancel(notifId)
+            }
+            "ACTION_DECLINE_DISPATCH" -> {
+                val dispatchId = intent.getStringExtra("DISPATCH_ID") ?: return
+                SoundPlayer.stop(context)
+                NotificationHelper.cancelRepeatForDispatch(dispatchId)
+                PlayedSoundsTracker.markPlayed(context, dispatchId)
+
+                val attendedSet = prefs.getStringSet("ATTENDED_DISPATCH_IDS", emptySet())?.toMutableSet() ?: mutableSetOf()
+                val declinedSet = prefs.getStringSet("DECLINED_DISPATCH_IDS", emptySet())?.toMutableSet() ?: mutableSetOf()
+                declinedSet.add(dispatchId)
+                attendedSet.remove(dispatchId)
+                val declinedValue = "-$dispatchId"
+                val editor = prefs.edit()
+                    .putStringSet("ATTENDED_DISPATCH_IDS", attendedSet)
+                    .putStringSet("DECLINED_DISPATCH_IDS", declinedSet)
+                    .putString("USER_EN_SERVICIO", declinedValue)
+                val cachedUser = prefs.getString("fire_user", null)
+                if (!cachedUser.isNullOrBlank()) {
+                    try {
+                        val json = JSONObject(cachedUser)
+                        json.put("enServicio", declinedValue)
+                        editor.putString("fire_user", json.toString())
+                    } catch (_: Exception) {}
+                }
+                editor.apply()
+
+                db.collection("personal").document(userId).set(
+                    mapOf(
+                        "enServicio" to declinedValue,
+                        "_metaTimestamp" to now,
+                        "_fieldTimestamps" to mapOf("enServicio" to now)
+                    ),
+                    SetOptions.merge()
+                )
+                MainActivity.notifyWebViewDispatchResponse(dispatchId, true)
                 DispatchForegroundService.evaluateLocationTrackingNow(context)
                 notificationManager.cancel(notifId)
             }
@@ -3240,8 +3431,31 @@ class MainActivity : ComponentActivity() {
         @Volatile
         private var lastNativeDispatchesMsgJson: String? = null
 
+        fun notifyWebViewDispatchResponse(dispatchId: String, declined: Boolean) {
+            val wv = activeWebView ?: return
+            wv.post {
+                try {
+                    val safeId = JSONObject.quote(dispatchId)
+                    val js = """
+                        (function() {
+                            try {
+                                var payload = { dispatchId: $safeId, showFullscreenAlert: false, declined: $declined, timestamp: Date.now() };
+                                window.__SENTINEL_PENDING_INTENT__ = payload;
+                                window.dispatchEvent(new CustomEvent('sentinelNativeIntent', { detail: payload }));
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    wv.evaluateJavascript(js, null)
+                } catch (_: Throwable) {}
+            }
+        }
+
         fun normalizeEcosystemMode(raw: String?): String {
-            return when ((raw ?: "ONE").trim().uppercase(Locale.ROOT)) {
+            val clean = (raw ?: "ONE").trim().uppercase(Locale.ROOT)
+            if (clean == "SOS" || clean == "SENTINELSOS" || clean.startsWith("SOS:") || (clean.startsWith("SOS") && clean.length > 3)) {
+                return "SOS"
+            }
+            return when (clean) {
                 "NAV", "SENTINELNAV" -> "NAV"
                 "MED", "SENTINELMED" -> "MED"
                 "CREW", "SENTINELCREW" -> "CREW"
@@ -3263,6 +3477,7 @@ class MainActivity : ComponentActivity() {
                 "NAV" -> "https://appassets.androidplatform.net/nav/index.html"
                 "MED" -> "https://appassets.androidplatform.net/med/index.html"
                 "CREW" -> "https://appassets.androidplatform.net/crew/index.html"
+                "SOS" -> "https://appassets.androidplatform.net/sos/index.html"
                 else -> "https://appassets.androidplatform.net/index.html"
             }
         }
@@ -3272,6 +3487,7 @@ class MainActivity : ComponentActivity() {
                 "NAV" -> "SENTINEL NAV"
                 "MED" -> "SENTINEL MED"
                 "CREW" -> "SENTINEL CREW"
+                "SOS" -> "SENTINEL SOS"
                 else -> "SENTINEL ONE"
             }
         }
@@ -3286,7 +3502,8 @@ class MainActivity : ComponentActivity() {
                     "ONE" to "$pkg.LauncherOne",
                     "NAV" to "$pkg.LauncherNav",
                     "MED" to "$pkg.LauncherMed",
-                    "CREW" to "$pkg.LauncherCrew"
+                    "CREW" to "$pkg.LauncherCrew",
+                    "SOS" to "$pkg.LauncherSos"
                 )
                 val targetClass = aliasByMode[mode] ?: "$pkg.LauncherOne"
 
@@ -3405,6 +3622,22 @@ class MainActivity : ComponentActivity() {
                             Intent.FLAG_ACTIVITY_SINGLE_TOP
                     }
                     c.startActivity(intent)
+                }
+            } catch (_: Exception) {}
+        }
+
+        fun emitSosTokenToActiveWebView(token: String) {
+            try {
+                mainInstanceRef?.get()?.let { activity ->
+                    activity.runOnUiThread {
+                        try {
+                            val safeTok = JSONObject.quote(token)
+                            activity.webView?.evaluateJavascript(
+                                "window.__SENTINEL_FCM_TOKEN__ = $safeTok; window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', { detail: { tokenFcm: $safeTok, apnsToken: '', platform: 'android' } }));",
+                                null
+                            )
+                        } catch (_: Exception) {}
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -3842,6 +4075,174 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // =========================================================================
+    // SOPORTE NATIVO DE CÁMARA Y GALERÍA PARA WEBVIEW (<input type="file">)
+    // =========================================================================
+    private var webFileUploadCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private var pendingCameraCaptureUri: Uri? = null
+    private var pendingCameraCaptureFile: File? = null
+
+    private fun clearWebFileUploadCallbackWithNull() {
+        try {
+            webFileUploadCallback?.onReceiveValue(null)
+        } catch (_: Throwable) {}
+        webFileUploadCallback = null
+        pendingCameraCaptureUri = null
+        pendingCameraCaptureFile = null
+    }
+
+    private fun launchCameraCaptureForWebChooser() {
+        try {
+            val captureDir = File(cacheDir, "sos_camera_captures").apply { mkdirs() }
+            // Limpiar capturas temporales antiguas (> 2h)
+            val cutoff = System.currentTimeMillis() - 2 * 60 * 60 * 1000L
+            captureDir.listFiles()?.forEach { old ->
+                if (old.lastModified() < cutoff) {
+                    try { old.delete() } catch (_: Throwable) {}
+                }
+            }
+            val photoFile = File(captureDir, "sos_${System.currentTimeMillis()}.jpg")
+            val photoUri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                photoFile
+            )
+            pendingCameraCaptureFile = photoFile
+            pendingCameraCaptureUri = photoUri
+
+            val camIntent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            webFileChooserLauncher.launch(camIntent)
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Error abriendo cámara para WebView: ${t.message}")
+            Toast.makeText(this, "No se pudo abrir la cámara en este dispositivo.", Toast.LENGTH_SHORT).show()
+            clearWebFileUploadCallbackWithNull()
+        }
+    }
+
+    private val cameraPermissionForWebChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            launchCameraCaptureForWebChooser()
+        } else {
+            Toast.makeText(this, "Active el permiso de Cámara para tomar fotografías.", Toast.LENGTH_SHORT).show()
+            clearWebFileUploadCallbackWithNull()
+        }
+    }
+
+    private val webFileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = webFileUploadCallback
+        webFileUploadCallback = null
+        val camUri = pendingCameraCaptureUri
+        val camFile = pendingCameraCaptureFile
+        pendingCameraCaptureUri = null
+        pendingCameraCaptureFile = null
+
+        if (cb == null) return@registerForActivityResult
+
+        try {
+            if (result.resultCode != android.app.Activity.RESULT_OK) {
+                cb.onReceiveValue(null)
+                return@registerForActivityResult
+            }
+
+            val data = result.data
+            val pickedUris = mutableListOf<Uri>()
+
+            val clip = data?.clipData
+            if (clip != null && clip.itemCount > 0) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { pickedUris.add(it) }
+                }
+            } else if (data?.data != null) {
+                pickedUris.add(data.data!!)
+            } else if (camUri != null && camFile != null && camFile.exists() && camFile.length() > 0L) {
+                pickedUris.add(camUri)
+            } else {
+                // Respaldo para cámaras OEM que devuelven miniatura Bitmap en extras["data"]
+                @Suppress("DEPRECATION")
+                val thumbBmp = data?.extras?.get("data") as? Bitmap
+                if (thumbBmp != null) {
+                    val fallbackDir = File(cacheDir, "sos_camera_captures").apply { mkdirs() }
+                    val fallbackFile = File(fallbackDir, "sos_thumb_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(fallbackFile).use { out ->
+                        thumbBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                    val fallbackUri = androidx.core.content.FileProvider.getUriForFile(
+                        this,
+                        "${applicationContext.packageName}.fileprovider",
+                        fallbackFile
+                    )
+                    pickedUris.add(fallbackUri)
+                }
+            }
+
+            if (pickedUris.isNotEmpty()) {
+                cb.onReceiveValue(pickedUris.toTypedArray())
+            } else {
+                cb.onReceiveValue(null)
+            }
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Error procesando archivo WebView: ${t.message}")
+            try { cb.onReceiveValue(null) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun handleWebViewShowFileChooser(
+        filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+        fileChooserParams: WebChromeClient.FileChooserParams?
+    ): Boolean {
+        if (filePathCallback == null) return false
+        clearWebFileUploadCallbackWithNull()
+        webFileUploadCallback = filePathCallback
+
+        return try {
+            val isCapture = fileChooserParams?.isCaptureEnabled == true
+            val allowMultiple = fileChooserParams?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+
+            if (isCapture) {
+                val hasCamPerm = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCamPerm) {
+                    launchCameraCaptureForWebChooser()
+                } else {
+                    cameraPermissionForWebChooserLauncher.launch(Manifest.permission.CAMERA)
+                }
+                true
+            } else {
+                val acceptTypes = fileChooserParams?.acceptTypes
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    ?: emptyList()
+                val primaryMime = when {
+                    acceptTypes.isEmpty() -> "image/*"
+                    acceptTypes.any { it.startsWith("image/") } -> "image/*"
+                    else -> "*/*"
+                }
+                val galleryIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = primaryMime
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple)
+                }
+                webFileChooserLauncher.launch(
+                    Intent.createChooser(galleryIntent, "Seleccionar fotografía")
+                )
+                true
+            }
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Error iniciando selector de archivos WebView: ${t.message}")
+            clearWebFileUploadCallbackWithNull()
+            false
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -4237,6 +4638,14 @@ class MainActivity : ComponentActivity() {
 
                     override fun onPermissionRequest(request: PermissionRequest?) {
                         request?.grant(request.resources)
+                    }
+
+                    override fun onShowFileChooser(
+                        webView: WebView?,
+                        filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                        fileChooserParams: FileChooserParams?
+                    ): Boolean {
+                        return handleWebViewShowFileChooser(filePathCallback, fileChooserParams)
                     }
                 }
 
@@ -4758,10 +5167,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun switchEcosystemModeOnDevice(rawMode: String) {
-        val targetMode = normalizeEcosystemMode(rawMode)
+        val rawClean = rawMode.trim()
+        val targetMode = normalizeEcosystemMode(rawClean)
+        val pendingSosKey = when {
+            rawClean.uppercase(Locale.ROOT).startsWith("SOS:") -> rawClean.substringAfter(":").trim().uppercase(Locale.ROOT)
+            rawClean.uppercase(Locale.ROOT).startsWith("SOS") &&
+                rawClean.uppercase(Locale.ROOT) != "SOS" &&
+                rawClean.uppercase(Locale.ROOT) != "SENTINELSOS" -> rawClean.uppercase(Locale.ROOT)
+            else -> ""
+        }
         val prefs = getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
         val oldUserId = prefs.getString("USER_ID", null)
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("APP_ECOSYSTEM_MODE", targetMode)
             .remove("USER_ID")
             .remove("LAST_TENANT_USER_ID")
@@ -4769,7 +5186,12 @@ class MainActivity : ComponentActivity() {
             .remove("USER_RANGO")
             .remove("USER_ESTADO")
             .remove("USER_EN_SERVICIO")
-            .commit()
+        if (pendingSosKey.isNotEmpty()) {
+            editor.putString("PENDING_SOS_LICENSE", pendingSosKey)
+        } else {
+            editor.remove("PENDING_SOS_LICENSE")
+        }
+        editor.commit()
 
         if (targetMode != "ONE") {
             try {
@@ -4828,7 +5250,13 @@ class MainActivity : ComponentActivity() {
             webView?.let { wv ->
                 wv.stopLoading()
                 wv.clearHistory()
-                wv.loadUrl(getEcosystemEntryUrl(targetMode))
+                val baseEntryUrl = getEcosystemEntryUrl(targetMode)
+                val finalUrl = if (targetMode == "SOS" && pendingSosKey.isNotEmpty()) {
+                    "$baseEntryUrl?sosKey=${Uri.encode(pendingSosKey)}"
+                } else {
+                    baseEntryUrl
+                }
+                wv.loadUrl(finalUrl)
             }
         }
     }
@@ -5558,8 +5986,79 @@ class MainActivity : ComponentActivity() {
                 alertId = alertId,
                 forceMaxVolume = true,
                 alertGrade = 3,
-                bypassForegroundMute = !alertId.isNullOrBlank() || title.contains("SCI") || title.contains("EVACUAC")
+                bypassForegroundMute = !alertId.isNullOrBlank() || title.contains("SCI") || title.contains("EVACUAC") || title.contains("SOS")
             )
+        }
+
+        @JavascriptInterface
+        fun consumePendingSosLicense(): String {
+            return try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val pending = prefs.getString("PENDING_SOS_LICENSE", "") ?: ""
+                if (pending.isNotEmpty()) {
+                    prefs.edit().remove("PENDING_SOS_LICENSE").apply()
+                }
+                pending
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun markSosReportClosedByUser(reportId: String?) {
+            val clean = reportId?.trim() ?: return
+            if (clean.isNotEmpty()) {
+                PlayedSoundsTracker.markPlayed(context, "sos_self_closed_$clean")
+            }
+        }
+
+        @JavascriptInterface
+        fun requestSosPushTokens(configJson: String?) {
+            try {
+                if (!configJson.isNullOrBlank()) {
+                    initializeDynamicFirebase(context, configJson)
+                } else {
+                    initializeDynamicFirebase(context)
+                }
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                if (prefs.getBoolean("LOCATION_DISCLOSED_V3", false)) {
+                    runOnUiThread {
+                        requestNotificationPermissionOnly()
+                    }
+                }
+                val activePid = currentTenantProjectId ?: try { FirebaseApp.getInstance().options.projectId ?: "" } catch (_: Exception) { "" }
+                val storedTokenPid = prefs.getString("FCM_TOKEN_PROJECT_ID", "") ?: ""
+                val fmSafe = getSafeFirebaseMessaging(context) ?: return
+
+                val emitTokenToWeb: (String) -> Unit = { tok ->
+                    if (tok.isNotBlank()) {
+                        val edit = prefs.edit().putString("FCM_TOKEN", tok)
+                        if (activePid.isNotBlank()) edit.putString("FCM_TOKEN_PROJECT_ID", activePid)
+                        edit.apply()
+                        runOnUiThread {
+                            try {
+                                val safeTok = JSONObject.quote(tok)
+                                webView?.evaluateJavascript(
+                                    "window.__SENTINEL_FCM_TOKEN__ = $safeTok; window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', { detail: { tokenFcm: $safeTok, apnsToken: '', platform: 'android' } }));",
+                                    null
+                                )
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+
+                if (activePid.isNotBlank() && storedTokenPid.isNotBlank() && storedTokenPid != activePid) {
+                    fmSafe.deleteToken().addOnCompleteListener {
+                        getSafeFirebaseMessaging(context)?.token?.addOnSuccessListener { newTok ->
+                            if (!newTok.isNullOrBlank()) emitTokenToWeb(newTok)
+                        }
+                    }
+                } else {
+                    fmSafe.token.addOnSuccessListener { tok ->
+                        if (!tok.isNullOrBlank()) emitTokenToWeb(tok)
+                    }
+                }
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface

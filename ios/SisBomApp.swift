@@ -262,12 +262,11 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
 
     func updateStandbyKeepAlive() {
         let defaults = UserDefaults.standard
-        let isAirplane = defaults.bool(forKey: "MODO_AVION")
-        let estado = (defaults.string(forKey: "USER_ESTADO") ?? "0-8").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let isAirplane = defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO")
         let enServicio = (defaults.string(forKey: "USER_EN_SERVICIO") ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // REGLA ESTRICTA GPS: Jamás activar GPS en standby ni si el bombero está 0-8, enServicio == "0" o "-X"
-        if isAirplane || estado != "0-9" || enServicio.isEmpty || enServicio == "0" || enServicio.hasPrefix("-") ||
+        // REGLA ESTRICTA GPS: Jamás activar GPS en standby ni si enServicio == "0" o "-X" (permite GPS cuando fue identificado en servicio/salida desde CAD o NAV)
+        if isAirplane || enServicio.isEmpty || enServicio == "0" || enServicio.hasPrefix("-") ||
            enServicio == "EN EL CUARTEL" || enServicio == "EN LA COMPAÑIA" || enServicio == "EN LA COMPAÑÍA" ||
            enServicio.hasPrefix("UNIDAD:") {
             if isStandbyKeepAlive {
@@ -289,10 +288,9 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
 
     func startTracking(serviceId: String, userId: String, nombre: String, rango: String, compania: String) {
         let defaults = UserDefaults.standard
-        let isAirplane = defaults.bool(forKey: "MODO_AVION")
-        let estado = (defaults.string(forKey: "USER_ESTADO") ?? "0-8").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let isAirplane = defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO")
         let clean = serviceId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isAirplane, estado == "0-9",
+        guard !isAirplane,
               !clean.isEmpty, clean != "0", !clean.hasPrefix("-"),
               clean != "EN EL CUARTEL", clean != "EN LA COMPAÑIA", clean != "EN LA COMPAÑÍA",
               !clean.hasPrefix("UNIDAD:") else {
@@ -332,10 +330,9 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let defaults = UserDefaults.standard
-        let isAirplane = defaults.bool(forKey: "MODO_AVION")
-        let estado = (defaults.string(forKey: "USER_ESTADO") ?? "0-8").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let isAirplane = defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO")
         let enServicio = (defaults.string(forKey: "USER_EN_SERVICIO") ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isTracking, !isAirplane, estado == "0-9",
+        guard isTracking, !isAirplane,
               !enServicio.isEmpty, enServicio != "0", !enServicio.hasPrefix("-"),
               let loc = locations.last, let userId = activeUserId, !userId.isEmpty else {
             stopTracking()
@@ -550,7 +547,9 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
     private static let kPlayedUnitReqKey = "PLAYED_UNIT_REQ_IDS"
 
     private var audioPlayer: AVAudioPlayer?
+    #if !APPSTORE_STRICT
     private var keepAlivePlayer: AVAudioPlayer?
+    #endif
     private var repeatTimers: [String: Timer] = [:]
     private var repeatScheduledAtMs: [String: Int64] = [:]
     private var hiddenVolumeView: MPVolumeView?
@@ -630,14 +629,17 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         playedRepeat60sDispatchIds = Set(storedRepeat)
         playedUnitReqIds = Set(storedUnitReq)
 
+        #if !APPSTORE_STRICT
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleAudioInterruption(_:)),
             name: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance()
         )
+        #endif
     }
 
+    #if !APPSTORE_STRICT
     @objc private func handleAudioInterruption(_ notification: Notification) {
         guard let info = notification.userInfo,
               let typeVal = info[AVAudioSessionInterruptionTypeKey] as? UInt,
@@ -648,6 +650,7 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
             }
         }
     }
+    #endif
 
     var isPlayingAlarm: Bool {
         return audioPlayer?.isPlaying == true
@@ -726,12 +729,12 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
     func resolveSoundFileName(for claveOrName: String) -> String {
         let c = claveOrName.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ".MP3", with: "")
+        if c.hasPrefix("10-12") || c == "C10_12" { return "c10_12" }
         if c.contains("FORESTAL") || c == "C10_2FORESTAL" { return "c10_2Forestal" }
         if c.contains("10-30") || c == "C10_30" { return "c10_30" }
         if c.contains("9-0") || c == "C9_0" { return "c9_0" }
         if c.contains("LLAMADO") || c.contains("COMANDANCIA") || c == "C_LLAMADOCOMANDANCIA" { return "c_llamadoComandancia" }
         if c.hasPrefix("10-10") || c == "C10_10" { return "c10_10" }
-        if c.hasPrefix("10-12") || c == "C10_12" { return "c10_12" }
         if c.hasPrefix("10-15") || c == "C10_15" { return "c10_15" }
         if c.hasPrefix("10-0") || c == "C10_0" { return "c10_0" }
         if c.hasPrefix("10-1") || c == "C10_1" { return "c10_1" }
@@ -749,6 +752,7 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         return "despacho"
     }
 
+    #if !APPSTORE_STRICT
     private static func makeSilentWavData() -> Data {
         let sampleRate: UInt32 = 8000
         let numSamples: UInt32 = 8000 // 1 segundo de silencio digital puro (muestras PCM = 0)
@@ -786,8 +790,10 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         data.append(Data(count: Int(dataSize))) // 100% muestras en 0 (silencio absoluto)
         return data
     }
+    #endif
 
     func updateBackgroundKeepAlive() {
+        #if !APPSTORE_STRICT
         let defaults = UserDefaults.standard
         let estado = (defaults.string(forKey: "USER_ESTADO") ?? "0-9").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
 
@@ -824,11 +830,14 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
             player.play()
             self.keepAlivePlayer = player
         } catch {}
+        #endif
     }
 
     func stopBackgroundKeepAlive() {
+        #if !APPSTORE_STRICT
         keepAlivePlayer?.stop()
         keepAlivePlayer = nil
+        #endif
     }
 
     func play(nameOrClave: String, forceMaxVolume: Bool = true) {
@@ -860,8 +869,7 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
 
         audioPlayer?.stop()
         audioPlayer = nil
-        keepAlivePlayer?.stop()
-        keepAlivePlayer = nil
+        stopBackgroundKeepAlive()
 
         guard let url = Bundle.main.url(forResource: fileName, withExtension: "mp3")
                 ?? Bundle.main.url(forResource: fileName.lowercased(), withExtension: "mp3")
@@ -951,8 +959,7 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         }
         audioPlayer?.stop()
         audioPlayer = nil
-        keepAlivePlayer?.stop()
-        keepAlivePlayer = nil
+        stopBackgroundKeepAlive()
 
         guard let url = Bundle.main.url(forResource: "evacuacion", withExtension: "wav")
                 ?? Bundle.main.url(forResource: "alertas", withExtension: "mp3") else {
@@ -1599,7 +1606,7 @@ final class IOSRealtimeService {
                     if !prevClave.isEmpty && prevClave != clave {
                         self.lastDispatchClaves[docId] = clave
                         let cUp = clave.uppercased()
-                        let isEscalation = cUp.contains("10-30") || cUp.contains("FORESTAL") || cUp.contains("9-0") || cUp.contains("COMANDANCIA")
+                        let isEscalation = !cUp.hasPrefix("10-12") && (cUp.contains("10-30") || cUp.contains("FORESTAL") || cUp.contains("9-0") || cUp.contains("COMANDANCIA"))
                         let metaTs = IOSDispatchTimeValidator.parseEpochMs(cleanData["_metaTimestamp"])
                         let isRecentEsc = (metaTs > 1_000_000_000_000 && (nowMs - metaTs) <= 300_000) || !isLateFiveMin
                         if isEscalation && !isAttending && isRecentEsc && IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: "esc_\(docId)_\(clave)") {
@@ -1766,8 +1773,17 @@ final class IOSRealtimeService {
                 if newEst != "0-9" {
                     IOSSoundPlayer.shared.cancelAllRepeats()
                 }
-                if newEst != "0-9" || newSvc.isEmpty || newSvc == "0" || newSvc.hasPrefix("-") {
+                let isAirplaneNow = defaults.bool(forKey: "MODO_AVION") || silencioAbs
+                if isAirplaneNow || newSvc.isEmpty || newSvc == "0" || newSvc.hasPrefix("-") {
                     IOSLocationService.shared.stopTracking()
+                } else {
+                    IOSLocationService.shared.startTracking(
+                        serviceId: newSvc,
+                        userId: doc.documentID,
+                        nombre: defaults.string(forKey: "USER_NOMBRE") ?? "Bombero",
+                        rango: defaults.string(forKey: "USER_RANGO") ?? "Voluntario",
+                        compania: defaults.string(forKey: "USER_COMPANIA") ?? "1"
+                    )
                 }
                 let changedByCentral = (cleanData["_changedByCentral"] as? Bool) ?? false
 
@@ -2316,6 +2332,18 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                     "timestampRespuesta": nowMs,
                     "_metaTimestamp": nowMs
                 ], merge: true)
+            } else {
+                let logId = "SOL-\(nowMs)"
+                let userReg = stringFromAny(defaults.string(forKey: "USER_ID_REGISTRO"))
+                db.collection("solicitudes_puerta").document(logId).setData([
+                    "idSolicitud": logId,
+                    "idRegistro": userReg,
+                    "nombreBombero": resolvedUser.uppercased(),
+                    "compania": 1,
+                    "estado": "abierta",
+                    "timestamp": nowMs,
+                    "_metaTimestamp": nowMs
+                ], merge: true)
             }
 
             if let app = targetApp, let dbUrl = app.options.databaseURL, !dbUrl.isEmpty {
@@ -2593,7 +2621,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         )
         let declineAction = UNNotificationAction(
             identifier: "ACTION_DECLINE_DISPATCH",
-            title: "NO ASISTIR",
+            title: "NO ASISTO",
             options: [.destructive]
         )
         let dispatchCategory = UNNotificationCategory(
@@ -3044,6 +3072,29 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             return
         }
 
+        if type == "SOS_OPERATOR_ALERT" {
+            let isCentral = defaults.bool(forKey: "IS_CENTRAL_ACTIVE")
+            let allowFallback = ((userInfo["allowCommanderFallback"] as? String) == "true")
+            let idRadial = (defaults.string(forKey: "USER_ID_RADIAL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if (isCentral || (allowFallback && idRadial == "1")) && !IOSDispatchTimeValidator.isTooOld(data: userInfo, maxAgeMs: 300_000) {
+                IOSSoundPlayer.shared.play(nameOrClave: "alertas", forceMaxVolume: true)
+            }
+            completionHandler(.newData)
+            return
+        }
+
+        if type == "SOS_COMMUNITY_EVACUATION" {
+            IOSSoundPlayer.shared.playEvacuationLoop()
+            completionHandler(.newData)
+            return
+        }
+
+        if type == "SOS_COMMUNITY_ALERT" || type == "SOS_DISPATCHED" || type == "SOS_STATUS_UPDATE" {
+            IOSSoundPlayer.shared.play(nameOrClave: "alertas", forceMaxVolume: true)
+            completionHandler(.newData)
+            return
+        }
+
         if type == "EVACUATION_ALERT" {
             if defaults.bool(forKey: "IS_CENTRAL_ACTIVE") {
                 completionHandler(.noData)
@@ -3083,7 +3134,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
         let userEstado = (defaults.string(forKey: "USER_ESTADO") ?? "0-9").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let is09 = (userEstado == "0-9")
-        let isEscalation = type == "DISPATCH_UPDATE" && (clave.contains("10-30") || clave.contains("FORESTAL") || clave.contains("9-0"))
+        let isEscalation = type == "DISPATCH_UPDATE" && !clave.uppercased().hasPrefix("10-12") && (clave.contains("10-30") || clave.contains("FORESTAL") || clave.contains("9-0"))
 
         let attended = defaults.stringArray(forKey: "ATTENDED_DISPATCH_IDS") ?? []
         let declined = defaults.stringArray(forKey: "DECLINED_DISPATCH_IDS") ?? []
@@ -3249,6 +3300,31 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             return
         }
 
+        if type == "SOS_OPERATOR_ALERT" {
+            let isCentral = defaults.bool(forKey: "IS_CENTRAL_ACTIVE")
+            let allowFallback = ((userInfo["allowCommanderFallback"] as? String) == "true")
+            let idRadial = (defaults.string(forKey: "USER_ID_RADIAL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if (isCentral || (allowFallback && idRadial == "1")) && !IOSDispatchTimeValidator.isTooOld(data: userInfo, maxAgeMs: 300_000) {
+                IOSSoundPlayer.shared.play(nameOrClave: "alertas", forceMaxVolume: true)
+                completionHandler([.banner, .list])
+            } else {
+                completionHandler([])
+            }
+            return
+        }
+
+        if type == "SOS_COMMUNITY_EVACUATION" {
+            IOSSoundPlayer.shared.playEvacuationLoop()
+            completionHandler([.banner, .list])
+            return
+        }
+
+        if type == "SOS_COMMUNITY_ALERT" || type == "SOS_DISPATCHED" || type == "SOS_STATUS_UPDATE" {
+            IOSSoundPlayer.shared.play(nameOrClave: "alertas", forceMaxVolume: true)
+            completionHandler([.banner, .list, .sound])
+            return
+        }
+
         if type == "EVACUATION_ALERT" {
             if defaults.bool(forKey: "IS_CENTRAL_ACTIVE") {
                 completionHandler([])
@@ -3295,7 +3371,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
         let userEstado = (defaults.string(forKey: "USER_ESTADO") ?? "0-9").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let is09 = (userEstado == "0-9")
-        let isEscalation = type == "DISPATCH_UPDATE" && (clave.contains("10-30") || clave.contains("FORESTAL") || clave.contains("9-0"))
+        let isEscalation = type == "DISPATCH_UPDATE" && !clave.uppercased().hasPrefix("10-12") && (clave.contains("10-30") || clave.contains("FORESTAL") || clave.contains("9-0"))
         let title = notification.request.content.title
         let body = notification.request.content.body
         let is1210or66 = title.contains("12-10") || title.contains("6-6") || body.contains("12-10") || body.contains("6-6")
@@ -3417,8 +3493,10 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 Self.activeFirestore().collection("personal").document(userId).setData([
                     "enServicio": "-\(payloadId)",
-                    "_metaTimestamp": nowMs
+                    "_metaTimestamp": nowMs,
+                    "_fieldTimestamps": ["enServicio": nowMs]
                 ], merge: true)
+                Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: false)
             }
         case "ACTION_OPEN_DOOR":
             Self.triggerNativeDoorOpen(requestId: payloadId)
@@ -3613,7 +3691,12 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             "@sentinel_one_v3_user_prefs",
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
-            "@sentinel_one_guided_tour_seen_v3"
+            "@sentinel_one_guided_tour_seen_v3",
+            "sentinel_sos_v3_license_cache",
+            "sentinel_sos_v3_logo_data_uri",
+            "sentinel_sos_v3_logo_data_uri_src",
+            "sentinel_sos_v3_user_session",
+            "sentinel_pending_sos_license"
         ]
         var storageMap: [String: String] = [:]
         for k in storageKeys {
@@ -3802,7 +3885,8 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                 AppDelegate.scheduleDailyReminders()
                 IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                 IOSLocationService.shared.updateStandbyKeepAlive()
-                if estado == "0-9" && !enServicio.isEmpty && enServicio != "0" && !enServicio.hasPrefix("-") {
+                let isAirplaneSession = defaults.bool(forKey: "MODO_AVION") || silencioAbs
+                if !isAirplaneSession && !enServicio.isEmpty && enServicio != "0" && !enServicio.hasPrefix("-") {
                     IOSLocationService.shared.startTracking(
                         serviceId: enServicio,
                         userId: userId,
@@ -3922,7 +4006,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             let body = AppDelegate.stringFromAny(dict["body"])
             let soundName = AppDelegate.stringFromAny(dict["soundName"], fallback: "alertas")
             let fileName = IOSSoundPlayer.shared.resolveSoundFileName(for: soundName)
-            let isSciOrEvac = title.contains("SCI") || title.contains("EVACUAC")
+            let isSciOrEvac = title.contains("SCI") || title.contains("EVACUAC") || title.contains("SOS")
             if AppDelegate.isAppInForeground && !isSciOrEvac {
                 IOSSoundPlayer.shared.vibrateEmergency()
             } else {
@@ -3937,6 +4021,66 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                         userInfo: ["type": "SCI_ALERT"]
                     )
                 }
+            }
+        case "switchEcosystemAppMode":
+            let rawMode = AppDelegate.stringFromAny(dict["mode"], fallback: "ONE").uppercased()
+            let sosKey = AppDelegate.stringFromAny(dict["sosKey"]).uppercased()
+            let targetMode = (rawMode == "SOS" || rawMode.hasPrefix("SOS")) ? "SOS" : "ONE"
+            defaults.set(targetMode, forKey: "APP_ECOSYSTEM_MODE")
+            if !sosKey.isEmpty {
+                defaults.set(sosKey, forKey: "WEBSTORAGE_sentinel_pending_sos_license")
+            }
+            DispatchQueue.main.async {
+                guard let wv = AppDelegate.sharedWebView else { return }
+                Self.refreshBootUserScript(on: wv)
+                var urlStr = targetMode == "SOS"
+                    ? "sentinel://appassets.androidplatform.net/sos/index.html"
+                    : "sentinel://appassets.androidplatform.net/index.html"
+                if targetMode == "SOS" && !sosKey.isEmpty,
+                   let enc = sosKey.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                    urlStr += "?sosKey=\(enc)"
+                }
+                if let navUrl = URL(string: urlStr) {
+                    wv.load(URLRequest(url: navUrl))
+                }
+            }
+        case "requestSosPushTokens":
+            if let cfg = dict["config"] as? [String: Any] {
+                AppDelegate.configureDynamicFirebase(configDict: cfg)
+            }
+            IOSLocationService.shared.requestNotificationsPermission()
+            let apnsHex = (AppDelegate.cachedApnsDeviceToken?.map { String(format: "%02x", $0) }.joined()
+                ?? defaults.string(forKey: "APNS_DEVICE_TOKEN_HEX")
+                ?? SentinelKeychain.get("apns_token_hex")
+                ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let emitSosTokens: (String) -> Void = { fcmTok in
+                DispatchQueue.main.async {
+                    guard let wv = AppDelegate.sharedWebView else { return }
+                    let safeFcm = fcmTok.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    let safeApns = apnsHex.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    let js = """
+                    (function() {
+                        try {
+                            window.__SENTINEL_APNS_TOKEN__ = "\(safeApns)";
+                            window.__SENTINEL_FCM_TOKEN__ = "\(safeFcm)";
+                            window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', {
+                                detail: { tokenFcm: "\(safeFcm)", apnsToken: "\(safeApns)", platform: "ios" }
+                            }));
+                        } catch (e) {}
+                    })();
+                    """
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+            if FirebaseApp.app() != nil {
+                if let apnsData = AppDelegate.cachedApnsDeviceToken {
+                    Messaging.messaging().apnsToken = apnsData
+                }
+                Messaging.messaging().token { tok, _ in
+                    emitSosTokens(tok ?? (defaults.string(forKey: "FCM_TOKEN") ?? ""))
+                }
+            } else {
+                emitSosTokens(defaults.string(forKey: "FCM_TOKEN") ?? "")
             }
         case "playEvacuationAlarm":
             IOSSoundPlayer.shared.playEvacuationLoop()
@@ -4170,7 +4314,12 @@ struct SentinelWebViewContainer: UIViewRepresentable {
             "@sentinel_one_v3_user_prefs",
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
-            "@sentinel_one_guided_tour_seen_v3"
+            "@sentinel_one_guided_tour_seen_v3",
+            "sentinel_sos_v3_license_cache",
+            "sentinel_sos_v3_logo_data_uri",
+            "sentinel_sos_v3_logo_data_uri_src",
+            "sentinel_sos_v3_user_session",
+            "sentinel_pending_sos_license"
         ]
         var storageMap: [String: String] = [:]
         for k in storageKeys {
@@ -4244,7 +4393,9 @@ struct SentinelWebViewContainer: UIViewRepresentable {
 
         AppDelegate.sharedWebView = wv
 
-        if let startUrl = URL(string: "sentinel://appassets.androidplatform.net/index.html") {
+        let savedEcoMode = (UserDefaults.standard.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased()
+        let initialPath = savedEcoMode == "SOS" ? "sos/index.html" : "index.html"
+        if let startUrl = URL(string: "sentinel://appassets.androidplatform.net/\(initialPath)") {
             wv.load(URLRequest(url: startUrl))
         } else if let indexUrl = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") {
             wv.loadFileURL(indexUrl, allowingReadAccessTo: indexUrl.deletingLastPathComponent())

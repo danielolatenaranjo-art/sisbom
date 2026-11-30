@@ -121,7 +121,7 @@ function resolveAabPath() {
 export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
-  releaseNotes = 'SENTINEL ONE V3.2.0 - SENTINEL MED integrado (Ficha Clínica de Bomberos y Parte de Ambulancia de Rescate con caché local y cálculo automático de edad), nueva presentación guiada, mejoras de estabilidad y notificaciones de emergencia.'
+  releaseNotes = 'SENTINEL ONE V3.3.0: Botón rápido NO ASISTO directo en notificaciones push de despacho, soporte de claves de apoyo 10-12 x clave, integración de Red Comunitaria SENTINEL SOS y auxilio GPS en vivo en SENTINEL NAV, liberación automática de personal al cerrar pre-despachos y mejoras de rendimiento.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -205,7 +205,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.2.0 (${versionCode})`,
+        name: `3.3.0 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

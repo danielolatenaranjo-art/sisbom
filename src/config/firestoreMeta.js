@@ -14,11 +14,33 @@ import {
 const CIRCUIT_WINDOW_MS = 30_000;
 const CIRCUIT_IDENTICAL_WINDOW_MS = 5_000;
 const CIRCUIT_IDENTICAL_THRESHOLD = 3;
-const CIRCUIT_MAX_SAME_DOC_WRITES = 15;
-const CIRCUIT_MAX_SAME_COL_ADDS = 40;
+const CIRCUIT_MAX_SAME_DOC_WRITES = 45;
+const CIRCUIT_MAX_SAME_COL_ADDS = 60;
 const CIRCUIT_BLOCK_DURATION_MS = 60_000;
 const CIRCUIT_LOG_COOLDOWN_MS = 10_000;
 const MAX_TRACKED_PATHS = 500;
+
+let lastOperationBlocked = false;
+
+const CRITICAL_LIFECYCLE_STATES = new Set([
+  'activa',
+  'activo',
+  'ACTIVA',
+  'ACTIVO',
+  'finalizado',
+  'finalizada',
+  'FINALIZADO',
+  'FINALIZADA',
+  'DESPACHADO',
+  'A_SALVO',
+  'NECESITA_AYUDA'
+]);
+
+const isCriticalLifecycleStateWrite = (rawPayload) => {
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) return false;
+  const est = rawPayload.estado;
+  return typeof est === 'string' && CRITICAL_LIFECYCLE_STATES.has(est.trim());
+};
 
 const writeHistoryByPath = new Map();
 const circuitBreakerTelemetry = {
@@ -116,7 +138,16 @@ const shouldAllowFirestoreWrite = (ref, rawPayload, opType = 'setDoc') => {
     writeHistoryByPath.set(pathKey, entry);
   }
 
+  // Jamás bloquear transiciones críticas de ciclo de vida (ej. pre-despacho -> activa o activa -> finalizado)
+  if (isCriticalLifecycleStateWrite(rawPayload)) {
+    entry.blockedUntil = 0;
+    entry.identicalStreak = 0;
+    lastOperationBlocked = false;
+    return true;
+  }
+
   if (entry.blockedUntil > now) {
+    lastOperationBlocked = true;
     circuitBreakerTelemetry.blockedWrites += 1;
     circuitBreakerTelemetry.lastBlockedPath = ref?.path || pathKey;
     circuitBreakerTelemetry.lastBlockedAt = now;
@@ -163,11 +194,17 @@ const shouldAllowFirestoreWrite = (ref, rawPayload, opType = 'setDoc') => {
       ref?.path || pathKey,
       `Motivo: ${reason}`
     );
+    lastOperationBlocked = true;
     return false;
   }
 
+  lastOperationBlocked = false;
   return true;
 };
+
+export function wasLastFirestoreWriteBlocked() {
+  return lastOperationBlocked;
+}
 
 export function getFirestoreCircuitBreakerStats() {
   return {

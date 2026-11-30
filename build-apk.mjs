@@ -22,6 +22,7 @@ const logosDir = path.resolve(__dirname, '..', '..', 'LOGOS DE SENTINEL');
 const medDevDir = path.resolve(__dirname, '..', '..', 'SENTINEL MED', 'DEV');
 const navDevDir = path.resolve(__dirname, '..', '..', 'SENTINEL NAV', 'DEV');
 const crewDevDir = path.resolve(__dirname, '..', '..', 'SENTINEL CREW', 'DEV');
+const sosDevDir = path.resolve(__dirname, '..', '..', 'SENTINEL SOS', 'DEV');
 
 const buildEnv = { ...process.env, EXPO_NO_TELEMETRY: '1' };
 const defaultJbr = 'C:\\Program Files\\Android\\Android Studio\\jbr';
@@ -185,6 +186,8 @@ function copyOfficialRootLogos(targetRootDir) {
     ['SENTINEL NAV.png', 'SENTINEL NAV.png'],
     ['SENTINEL CREW.png', 'SENTINEL CREW.png'],
     ['SENTINEL CREW.png', 'SENTINEL_CREW.png'],
+    ['SENTINEL SOS.png', 'SENTINEL SOS.png'],
+    ['SENTINEL SOS.png', 'SENTINEL_SOS.png'],
     ['SENTINEL ONE.png', 'SENTINEL ONE.png'],
     ['SENTINEL ONE.png', 'SENTINEL_ONE.png']
   ];
@@ -285,14 +288,25 @@ try {
   injectMobileScreenLockIntoHtml(path.join(crewWwwOut, 'index.html'));
   copyOfficialRootLogos(crewWwwOut);
 
-  // Sincronizar hacia el bundle iOS (ios/Resources/www): incluye SENTINEL ONE + SENTINEL MED integrado
+  console.log('\n[2E/5] Compilando e integrando SENTINEL SOS (Licencia SOS+Comuna en Android + iOS)...');
+  execSync('npm run build', {
+    cwd: sosDevDir,
+    stdio: 'inherit',
+    env: buildEnv
+  });
+  const sosWwwOut = path.join(assetsWwwDir, 'sos');
+  copyRecursiveSync(path.join(sosDevDir, 'dist'), sosWwwOut);
+  injectMobileScreenLockIntoHtml(path.join(sosWwwOut, 'index.html'));
+  copyOfficialRootLogos(sosWwwOut);
+
+  // Sincronizar hacia el bundle iOS (ios/Resources/www): incluye SENTINEL ONE + SENTINEL MED + SENTINEL SOS integrados
   // y excluye nav/ y crew/ (que son exclusivos de Android)
   try {
     if (fs.existsSync(iosWwwDir)) {
       fs.rmSync(iosWwwDir, { recursive: true, force: true });
     }
     copyRecursiveSync(assetsWwwDir, iosWwwDir, new Set(['nav', 'crew']));
-    console.log('✅ Bundles sincronizados hacia Android (ONE + MED + NAV + CREW) e iOS (ONE + MED).');
+    console.log('✅ Bundles sincronizados hacia Android (ONE + MED + NAV + CREW + SOS) e iOS (ONE + MED + SOS).');
   } catch (_) {}
 
   if (onlyPrepareWww) {

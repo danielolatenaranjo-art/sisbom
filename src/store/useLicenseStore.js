@@ -298,6 +298,7 @@ function getInitialCachedLicense() {
             rawLogoUrl: parsed.rawLogoUrl || parsed.logoUrl || '',
             comuna: parsed.comuna || '',
             region: parsed.region || '',
+            telefonosContacto: Array.isArray(parsed.telefonosContacto) ? parsed.telefonosContacto : [],
             cuarteles: parsed.cuarteles || null,
             totalCompanias: parsed.totalCompanias || 1,
             cuartelLat: sanitizeCachedCoord(parsed.cuartelLat),
@@ -376,6 +377,7 @@ export const useLicenseStore = create((set, get) => ({
   logoUrl: initialCached?.logoUrl || '',
   comuna: initialCached?.comuna || '',
   region: initialCached?.region || '',
+  telefonosContacto: Array.isArray(initialCached?.telefonosContacto) ? initialCached.telefonosContacto : [],
   cuarteles: initialCached?.cuarteles || null,
   totalCompanias: initialCached?.totalCompanias || 1,
   cuartelLat: initialCached?.cuartelLat ?? null,
@@ -426,6 +428,7 @@ export const useLicenseStore = create((set, get) => ({
             logoUrl: effectiveLogo,
             comuna: parsed.comuna || '',
             region: parsed.region || '',
+            telefonosContacto: Array.isArray(parsed.telefonosContacto) ? parsed.telefonosContacto : [],
             cuarteles: parsed.cuarteles || null,
             totalCompanias: parsed.totalCompanias || 1,
             cuartelLat: sanitizeCachedCoord(parsed.cuartelLat),
@@ -601,6 +604,7 @@ export const useLicenseStore = create((set, get) => ({
         logoDataUri: localLogoDataUri && localLogoDataUri.startsWith('data:') ? localLogoDataUri : '',
         comuna: normalizedClient.comuna || '',
         region: normalizedClient.region || '',
+        telefonosContacto: Array.isArray(normalizedClient.telefonosContacto) ? normalizedClient.telefonosContacto : [],
         cuarteles: cuartelesObj,
         totalCompanias: Number(normalizedClient.totalCompanias || (cuartelesObj ? Object.keys(cuartelesObj).length : 1)) || 1,
         cuartelLat: cLat,
@@ -630,10 +634,13 @@ export const useLicenseStore = create((set, get) => ({
         const cur = get();
         const prevCuartelesJson = JSON.stringify(cur.cuarteles || null);
         const nextCuartelesJson = JSON.stringify(licenseData.cuarteles || null);
+        const prevPhonesJson = JSON.stringify(cur.telefonosContacto || []);
+        const nextPhonesJson = JSON.stringify(licenseData.telefonosContacto || []);
         const hasDiff =
           cur.cuartelLat !== licenseData.cuartelLat ||
           cur.cuartelLng !== licenseData.cuartelLng ||
           prevCuartelesJson !== nextCuartelesJson ||
+          prevPhonesJson !== nextPhonesJson ||
           cur.comuna !== licenseData.comuna ||
           cur.region !== licenseData.region ||
           cur.nombreMostrar !== licenseData.nombreMostrar ||

@@ -28,8 +28,17 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.2.0"
-TARGET_BUILD_NUMBER = "3038"
+TARGET_VERSION = "3.3.0"
+TARGET_BUILD_NUMBER = "3039"
+for _idx, _arg in enumerate(sys.argv):
+    if _arg == "--version" and _idx + 1 < len(sys.argv):
+        TARGET_VERSION = sys.argv[_idx + 1].strip()
+    elif _arg.startswith("--version="):
+        TARGET_VERSION = _arg.split("=", 1)[1].strip()
+    elif _arg == "--build" and _idx + 1 < len(sys.argv):
+        TARGET_BUILD_NUMBER = sys.argv[_idx + 1].strip()
+    elif _arg.startswith("--build="):
+        TARGET_BUILD_NUMBER = _arg.split("=", 1)[1].strip()
 
 SUPPORT_URL = "https://sistemasentinel.cl/soporte"
 MARKETING_URL = "https://sistemasentinel.cl"
@@ -37,15 +46,14 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL ONE V.3.2.0:\n"
-    "- Nueva animación de bienvenida integrada y recorrido interactivo guiado de primeros pasos.\n"
-    "- Nueva identificación institucional simplificada y mejoras visuales en iPhone e iPad.\n"
-    "- Optimización de notificaciones push APNs en segundo plano, rendimiento y estabilidad general."
+    "SENTINEL ONE V.3.3.0:\n"
+    "- Botón rápido NO ASISTO directo en notificaciones push de despacho.\n"
+    "- Soporte para claves de apoyo intercomunal (ej. 10-12 x 10-0) y navegación táctica de rescate.\n"
+    "- Integración de Red Comunitaria SENTINEL SOS, optimización de rendimiento y liberación automática de personal."
 )
 
 PROMOTIONAL_TEXT_ES = (
-    "Aplicación complementaria gratuita de operaciones, recepción de despachos, estados de disponibilidad "
-    "(0-9/0-8) y gestión táctica en tiempo real para integrantes de Cuerpos de Bomberos."
+    "App operativa gratuita de despachos, estados 0-9/0-8, navegador en ruta y comunicaciones tácticas para Bomberos."
 )
 
 DESCRIPTION_ES = (
@@ -475,37 +483,39 @@ def main():
         print(f"   🔐 usesNonExemptEncryption=False -> HTTP {st_enc}")
 
         tf_whats_new = (
-            "SENTINEL ONE V3.2.0 (TestFlight): SENTINEL MED integrado (Ficha Clínica de Bomberos y "
-            "Parte de Ambulancia de Rescate con caché local y cálculo automático de edad), notificaciones "
-            "sensibles al tiempo y audio de emergencia al 100% en segundo plano en iOS."
+            f"SENTINEL ONE V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
+            "Botón NO ASISTO en notificaciones push, claves de apoyo 10-12 x clave, integración SENTINEL SOS + NAV "
+            "con GPS de auxilio en vivo, liberación automática de personal y audio de emergencia al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
-        existing_bbl_id = None
+        existing_locales = {}
         for loc in bbl_res.get("data", []):
-            if loc.get("attributes", {}).get("locale") == "es-ES":
-                existing_bbl_id = loc.get("id")
-                break
-        if existing_bbl_id:
-            st_bbl, _ = api_request(
-                "PATCH",
-                f"/v1/betaBuildLocalizations/{existing_bbl_id}",
-                body={"data": {"type": "betaBuildLocalizations", "id": existing_bbl_id, "attributes": {"whatsNew": tf_whats_new}}},
-                token=token,
-            )
-        else:
-            st_bbl, _ = api_request(
-                "POST",
-                "/v1/betaBuildLocalizations",
-                body={
-                    "data": {
-                        "type": "betaBuildLocalizations",
-                        "attributes": {"locale": "es-ES", "whatsNew": tf_whats_new},
-                        "relationships": {"build": {"data": {"type": "builds", "id": b_id}}},
-                    }
-                },
-                token=token,
-            )
-        print(f"   📝 betaBuildLocalizations (es-ES) -> HTTP {st_bbl}")
+            lc = loc.get("attributes", {}).get("locale")
+            if lc:
+                existing_locales[lc] = loc.get("id")
+
+        for target_locale in ("es-ES", "es-MX", "en-US"):
+            if target_locale in existing_locales:
+                st_bbl, _ = api_request(
+                    "PATCH",
+                    f"/v1/betaBuildLocalizations/{existing_locales[target_locale]}",
+                    body={"data": {"type": "betaBuildLocalizations", "id": existing_locales[target_locale], "attributes": {"whatsNew": tf_whats_new}}},
+                    token=token,
+                )
+            else:
+                st_bbl, _ = api_request(
+                    "POST",
+                    "/v1/betaBuildLocalizations",
+                    body={
+                        "data": {
+                            "type": "betaBuildLocalizations",
+                            "attributes": {"locale": target_locale, "whatsNew": tf_whats_new},
+                            "relationships": {"build": {"data": {"type": "builds", "id": b_id}}},
+                        }
+                    },
+                    token=token,
+                )
+            print(f"   📝 betaBuildLocalizations ({target_locale}) -> HTTP {st_bbl}")
 
         st_bbd, _ = api_request(
             "PATCH",

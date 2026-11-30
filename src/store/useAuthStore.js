@@ -41,6 +41,7 @@ const PREFS_KEY = '@sentinel_one_v3_user_prefs';
 const activeBrowserWatchIds = new Set();
 let telemetryIntervalId = null;
 let activeTelemetryServiceId = null;
+let activeCrewDutyOverrideId = null;
 let lastKnownTelemetryCoords = null;
 let telemetryGeneration = 0;
 let pendingStatusValue = null;
@@ -1382,7 +1383,7 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  startLiveTelemetry: async (idServicio) => {
+  startLiveTelemetry: async (idServicio, options = {}) => {
     const rawServiceId = String(idServicio || '').trim();
     if (!rawServiceId || rawServiceId === '0' || rawServiceId.startsWith('-')) {
       get().stopLiveTelemetry();
@@ -1394,22 +1395,34 @@ export const useAuthStore = create((set, get) => ({
       return;
     }
     const currentUser = get().user;
-    const currentEstado = String(currentUser?.estado || '0-8').trim().toUpperCase();
     const currentEnServicio = String(currentUser?.enServicio || '0').trim();
+    const allowCrewOverride = Boolean(options.allowCrewOverride);
+    const hasPositiveEnServicio =
+      Boolean(currentEnServicio) && currentEnServicio !== '0' && !currentEnServicio.startsWith('-');
+
     if (
       !currentUser ||
       get().isAirplaneMode ||
-      currentEstado !== '0-9' ||
-      !currentEnServicio ||
-      currentEnServicio === '0' ||
-      currentEnServicio.startsWith('-')
+      (!hasPositiveEnServicio && !allowCrewOverride)
     ) {
       get().stopLiveTelemetry();
       return;
     }
+
+    activeCrewDutyOverrideId = allowCrewOverride ? cleanServiceId : null;
+
+    // Sincronizar con el servicio nativo Android/iOS para que active GPS en primer/segundo plano
+    // incluso si el bombero fue identificado desde CAD o NAV sin haber presionado ASISTIR
+    try {
+      syncNativeUserSession({
+        ...currentUser,
+        enServicio: cleanServiceId
+      });
+    } catch (_) {}
+
     if (
       activeTelemetryServiceId === cleanServiceId &&
-      (activeBrowserWatchIds.size > 0 || telemetryIntervalId)
+      (activeBrowserWatchIds.size > 0 || telemetryIntervalId || hasNativeGpsBridge())
     ) {
       return;
     }
@@ -1430,9 +1443,9 @@ export const useAuthStore = create((set, get) => ({
       if (watcherGen !== telemetryGeneration) return false;
       const latestUser = get().user;
       if (!latestUser || get().isAirplaneMode) return false;
-      const est = String(latestUser.estado || '0-8').trim().toUpperCase();
       const svc = String(latestUser.enServicio || '0').trim();
-      if (est !== '0-9' || !svc || svc === '0' || svc.startsWith('-')) {
+      const hasPosSvc = Boolean(svc) && svc !== '0' && !svc.startsWith('-');
+      if (!hasPosSvc && !activeCrewDutyOverrideId) {
         return false;
       }
       return true;
@@ -1521,8 +1534,10 @@ export const useAuthStore = create((set, get) => ({
   },
 
   stopLiveTelemetry: () => {
+    const hadActiveDuty = Boolean(activeTelemetryServiceId || activeCrewDutyOverrideId);
     telemetryGeneration++;
     activeTelemetryServiceId = null;
+    activeCrewDutyOverrideId = null;
     clearAllBrowserGeolocationWatches();
     if (telemetryIntervalId) {
       clearInterval(telemetryIntervalId);
@@ -1530,6 +1545,14 @@ export const useAuthStore = create((set, get) => ({
     }
     const currentUser = get().user;
     const docId = String(currentUser?.idRegistro || currentUser?.idRadial || '').trim();
+    if (hadActiveDuty && currentUser) {
+      try {
+        const rawSvc = String(currentUser.enServicio || '0').trim();
+        if (!rawSvc || rawSvc === '0' || rawSvc.startsWith('-')) {
+          syncNativeUserSession({ ...currentUser, enServicio: '0' });
+        }
+      } catch (_) {}
+    }
     if (docId) {
       removeBomberoFromRtdbNow(docId);
     }

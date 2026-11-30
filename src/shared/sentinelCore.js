@@ -1647,6 +1647,66 @@ export function sanitizeChileanPhone(rawPhone = '') {
 }
 
 /**
+ * Formatea cualquier número móvil chileno al formato visual oficial `+56 9 XXXX XXXX`.
+ */
+export function formatChileanPhoneDisplay(rawPhone = '') {
+  const raw = String(rawPhone || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  let sub = '';
+  if (digits.length === 11 && digits.startsWith('569')) {
+    sub = digits.slice(3);
+  } else if (digits.length === 9 && digits.startsWith('9')) {
+    sub = digits.slice(1);
+  } else if (digits.length === 8) {
+    sub = digits;
+  } else if (digits.startsWith('569') && digits.length > 3) {
+    sub = digits.slice(3, 11);
+  } else {
+    return sanitizeChileanPhone(raw);
+  }
+  if (sub.length === 8) {
+    return `+56 9 ${sub.slice(0, 4)} ${sub.slice(4, 8)}`;
+  }
+  if (sub.length > 4) {
+    return `+56 9 ${sub.slice(0, 4)} ${sub.slice(4)}`;
+  }
+  return sub ? `+56 9 ${sub}` : '';
+}
+
+/**
+ * Máscara interactiva en tiempo real para inputs de teléfono móvil chileno (`+56 9 XXXX XXXX`).
+ */
+export function formatChileanMobileInputMask(rawInput = '') {
+  const raw = String(rawInput || '');
+  if (!raw.trim()) return '';
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+
+  let sub = '';
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('+56') || digits.startsWith('569')) {
+    if (digits === '56' || digits === '569' || digits === '5') {
+      return '';
+    }
+    sub = digits.startsWith('569') ? digits.slice(3, 11) : digits.replace(/^56/, '').replace(/^9/, '').slice(0, 8);
+  } else if (digits.length === 9 && digits.startsWith('9')) {
+    sub = digits.slice(1, 9);
+  } else {
+    sub = digits.slice(0, 8);
+  }
+
+  if (!sub) return '';
+  if (sub.length <= 4) return `+56 9 ${sub}`;
+  return `+56 9 ${sub.slice(0, 4)} ${sub.slice(4, 8)}`;
+}
+
+export function isValidChileanMobileDisplay(rawPhone = '') {
+  return /^\+56 9 \d{4} \d{4}$/.test(formatChileanPhoneDisplay(rawPhone));
+}
+
+/**
  * 8. Colección `solicitudes_puerta/{idSolicitud}` — Esquema Canónico (`SHARED/ESQUEMA_CANONICO_V3.md` líneas 406-418)
  */
 export function buildCanonicalDoorRequestDoc(raw = {}) {
@@ -1784,6 +1844,160 @@ export function normalizeCentralSessionDoc(raw = {}) {
 // ============================================================================
 // 7. CONFIGURACIÓN Y LICENCIA MULTI-CUERPO (SENTINEL SAAS — BLOQUE 4 DE ESQUEMA_CANONICO_V3.md)
 // ============================================================================
+
+/**
+ * Formatea un número telefónico institucional según su tipo ('EMERGENCIA_132' | 'FIJO' | 'MOVIL').
+ */
+export function formatInstitutionPhoneDisplay(rawNum = '', tipo = '') {
+  const cleanRaw = String(rawNum || '').trim();
+  if (!cleanRaw) return '';
+  const digits = cleanRaw.replace(/\D/g, '');
+  const upperTipo = String(tipo || '').trim().toUpperCase();
+
+  if (upperTipo === 'EMERGENCIA_132' || upperTipo === '132' || /^\d{3,4}$/.test(digits)) {
+    return digits || cleanRaw;
+  }
+
+  // Detectar móvil chileno (+56 9 XXXX XXXX)
+  const isMobileDigits =
+    (digits.length === 11 && digits.startsWith('569')) ||
+    (digits.length === 9 && digits.startsWith('9')) ||
+    upperTipo === 'MOVIL';
+
+  if (isMobileDigits) {
+    return formatChileanPhoneDisplay(cleanRaw);
+  }
+
+  // Formatear teléfono fijo chileno (+56 XX XXX XXXX / +56 2 XXXX XXXX)
+  let localDigits = digits;
+  if (localDigits.startsWith('56') && localDigits.length >= 10) {
+    localDigits = localDigits.slice(2);
+  } else if (localDigits.startsWith('0')) {
+    localDigits = localDigits.replace(/^0+/, '');
+  }
+
+  if (localDigits.length === 9 && localDigits.startsWith('2')) {
+    return `+56 2 ${localDigits.slice(1, 5)} ${localDigits.slice(5, 9)}`;
+  }
+  if (localDigits.length === 9) {
+    return `+56 ${localDigits.slice(0, 2)} ${localDigits.slice(2, 5)} ${localDigits.slice(5, 9)}`;
+  }
+  if (localDigits.length >= 7) {
+    return `+56 ${localDigits}`;
+  }
+  return cleanRaw;
+}
+
+/**
+ * Normaliza la lista de números de teléfono de contacto disponibles de un Cuerpo de Bomberos
+ * (`132`, teléfono fijo, teléfono móvil y soporte WhatsApp) en `saas_clientes/{licencia}`.
+ */
+export function normalizeInstitutionPhonesList(raw = {}) {
+  if (!raw || typeof raw !== 'object') return [];
+  const rawList = Array.isArray(raw.telefonosContacto)
+    ? raw.telefonosContacto
+    : Array.isArray(raw.telefonos)
+      ? raw.telefonos
+      : [];
+
+  const entries = [...rawList];
+
+  // Dual-Read para posibles campos individuales legados
+  if (entries.length === 0) {
+    if (raw.telefono132) {
+      entries.push({ tipo: 'EMERGENCIA_132', etiqueta: 'EMERGENCIA 132', numero: raw.telefono132, whatsapp: false });
+    }
+    if (raw.telefonoFijo || raw.telefonoCentral) {
+      entries.push({
+        tipo: 'FIJO',
+        etiqueta: 'CENTRAL FIJO',
+        numero: raw.telefonoFijo || raw.telefonoCentral,
+        whatsapp: false
+      });
+    }
+    if (raw.telefonoMovil || raw.whatsappCentral) {
+      entries.push({
+        tipo: 'MOVIL',
+        etiqueta: 'CENTRAL MÓVIL',
+        numero: raw.telefonoMovil || raw.whatsappCentral,
+        whatsapp: true
+      });
+    }
+  }
+
+  const normalized = [];
+  const seenKeys = new Set();
+
+  entries.forEach((item, idx) => {
+    if (!item) return;
+    const obj = typeof item === 'string' ? { numero: item } : item;
+    const rawNumero = String(obj.numero || obj.telefono || obj.phone || '').trim();
+    const digits = rawNumero.replace(/\D/g, '');
+    if (!digits) return;
+
+    let tipo = String(obj.tipo || '').trim().toUpperCase();
+    if (!['EMERGENCIA_132', 'FIJO', 'MOVIL'].includes(tipo)) {
+      if (/^\d{3,4}$/.test(digits)) {
+        tipo = 'EMERGENCIA_132';
+      } else if (
+        (digits.length === 11 && digits.startsWith('569')) ||
+        (digits.length === 9 && digits.startsWith('9'))
+      ) {
+        tipo = 'MOVIL';
+      } else {
+        tipo = 'FIJO';
+      }
+    }
+
+    const numeroDisplay = formatInstitutionPhoneDisplay(rawNumero, tipo);
+    if (!numeroDisplay) return;
+
+    const defaultLabel =
+      tipo === 'EMERGENCIA_132'
+        ? `EMERGENCIA ${digits}`
+        : tipo === 'MOVIL'
+          ? 'CENTRAL MÓVIL'
+          : 'CENTRAL FIJO';
+
+    const etiqueta = String(obj.etiqueta || obj.label || obj.nombre || defaultLabel)
+      .trim()
+      .toUpperCase();
+
+    const fullE164Digits =
+      tipo === 'EMERGENCIA_132'
+        ? digits
+        : digits.startsWith('56')
+          ? digits
+          : digits.length === 9
+            ? `56${digits}`
+            : digits;
+
+    const telHref = tipo === 'EMERGENCIA_132' ? `tel:${digits}` : `tel:+${fullE164Digits}`;
+    const whatsapp =
+      tipo === 'EMERGENCIA_132'
+        ? false
+        : obj.whatsapp !== undefined
+          ? Boolean(obj.whatsapp)
+          : tipo === 'MOVIL';
+    const whatsappDigits = whatsapp && fullE164Digits.length >= 10 ? fullE164Digits : '';
+
+    const dedupKey = `${tipo}|${fullE164Digits}`;
+    if (seenKeys.has(dedupKey)) return;
+    seenKeys.add(dedupKey);
+
+    normalized.push({
+      id: String(obj.id || `tel_${idx + 1}_${fullE164Digits}`).trim(),
+      tipo,
+      etiqueta,
+      numero: numeroDisplay,
+      whatsapp,
+      telHref,
+      whatsappDigits
+    });
+  });
+
+  return normalized;
+}
 
 /**
  * Normaliza un documento `saas_clientes/{licencia}` en modo Dual-Read (compatible con V2 y V3).
@@ -1965,8 +2179,12 @@ export function normalizeSaasClientDoc(docId, raw = {}) {
     sci: true,
     nav: true,
     crew: true,
-    med: true
+    med: true,
+    sos: true
   };
+
+  const licenciaSos = buildCanonicalSosLicenseCode(raw.licenciaSos || comuna || nombreMostrar || nombreCliente || licencia);
+  const telefonosContacto = normalizeInstitutionPhonesList(raw);
 
   // Firebase Config
   const fc = (raw.firebaseConfig && typeof raw.firebaseConfig === 'object') ? raw.firebaseConfig : {};
@@ -2115,11 +2333,13 @@ export function normalizeSaasClientDoc(docId, raw = {}) {
   return {
     key: licencia,
     licencia,
+    licenciaSos,
     nombreCliente,
     nombreMostrar,
     comuna,
     region,
     logoUrl,
+    telefonosContacto,
     estadoSuscripcion,
     avisoPagoHasta,
     lat,
@@ -2150,11 +2370,19 @@ export function buildCanonicalSaasClientDoc(raw = {}) {
   if (!norm) return {};
   return {
     licencia: norm.licencia,
+    licenciaSos: norm.licenciaSos,
     nombreCliente: norm.nombreCliente,
     nombreMostrar: norm.nombreMostrar,
     comuna: norm.comuna,
     region: norm.region,
     logoUrl: norm.logoUrl,
+    telefonosContacto: norm.telefonosContacto.map((t) => ({
+      id: t.id,
+      tipo: t.tipo,
+      etiqueta: t.etiqueta,
+      numero: t.numero,
+      whatsapp: Boolean(t.whatsapp)
+    })),
     estadoSuscripcion: norm.estadoSuscripcion,
     avisoPagoHasta: norm.avisoPagoHasta,
     lat: norm.cuartelGeneral.lat,
@@ -3528,7 +3756,11 @@ export function normalizeFirefighterDoc(docId, raw = {}) {
 export function normalizeDispatchDoc(docId, raw = {}) {
   if (!raw || typeof raw !== 'object') return {};
   const idServicio = String(raw.idServicio || raw.id || docId || '').trim();
-  const clave = String(raw.clave || raw.key || '').trim().toUpperCase();
+  const rawClave = String(raw.clave || raw.key || '').trim();
+  const claveApoyo = extractSupport1012SubKey(rawClave, raw.claveApoyo || raw.supportKey || '');
+  const clave = /^10-12(?:\s*[xX]\s*.+)?$/i.test(rawClave)
+    ? formatSupport1012Key(claveApoyo)
+    : rawClave.toUpperCase();
   const subclave = String(raw.subclave || raw.evento || '').trim();
   const direccion = String(raw.direccion || raw.lugar || raw.location || '').trim().toUpperCase();
   const ts = parseToEpochMs(
@@ -3549,6 +3781,7 @@ export function normalizeDispatchDoc(docId, raw = {}) {
     id: idServicio,
     idServicio,
     clave,
+    claveApoyo,
     subclave,
     evento: String(raw.evento || subclave || clave).trim(),
     direccion,
@@ -3630,6 +3863,13 @@ export const SENTINEL_UNIFIED_AUTH_MODES = {
     postAuthMode: 'DIRECT_ATTENDANCE_OBAC_SIGN',
     subtitle: 'CONTROL Y REGISTRO DE ASISTENCIA',
     logoFile: '/sentinel_crew_logo.png'
+  },
+  SOS: {
+    moduleId: 'SOS',
+    requiresCommanderAuth: false,
+    postAuthMode: 'COMMUNITY_USER_LOGIN',
+    subtitle: 'RED COMUNITARIA DE EMERGENCIAS',
+    logoFile: './SENTINEL SOS.png'
   }
 };
 
@@ -5022,6 +5262,1028 @@ export function isFirefighterInActiveIncident(user = null, dispatch = null, bita
 
   return false;
 }
+
+// ============================================================================
+// 13. COMUNIDAD Y ALERTAMIENTO TEMPRANO (SENTINEL SOS ↔ SENTINEL CORE ↔ CAD ↔ ONE)
+// ============================================================================
+
+/**
+ * Normaliza un nombre de comuna/cliente a slug alfanumérico limpio para códigos SOS{COMUNA}
+ * (ej. "Placilla" -> "PLACILLA", "San Fernando" -> "SANFERNANDO", "Chépica" -> "CHEPICA").
+ */
+export function normalizeSosComunaSlug(raw = '') {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[ÁÀÄÂ]/g, 'A')
+    .replace(/[ÉÈËÊ]/g, 'E')
+    .replace(/[ÍÌÏÎ]/g, 'I')
+    .replace(/[ÓÒÖÔ]/g, 'O')
+    .replace(/[ÚÙÜÛ]/g, 'U')
+    .replace(/^CUERPO\s+DE\s+BOMBEROS\s+(DE\s+)?/i, '')
+    .replace(/[^A-Z0-9Ñ]/g, '');
+}
+
+/**
+ * Genera el código de licencia comunitaria canónico `SOS{COMUNA}` (ej. `SOSPLACILLA`).
+ */
+export function buildCanonicalSosLicenseCode(comunaOrClient = '') {
+  const raw = String(comunaOrClient || '').trim().toUpperCase();
+  if (raw.startsWith('SOS') && raw.length > 3) {
+    return `SOS${normalizeSosComunaSlug(raw.slice(3))}`;
+  }
+  const slug = normalizeSosComunaSlug(raw);
+  return slug ? `SOS${slug}` : '';
+}
+
+/**
+ * Extrae el USUARIO canónico de SENTINEL SOS desde un RUT chileno:
+ * RUT sin puntos ni dígito verificador (ej. "21.883.493-K" -> "21883493").
+ */
+export function extractSosUsernameFromRut(rawRut = '') {
+  const clean = String(rawRut || '').trim().toUpperCase();
+  if (!clean) return '';
+  if (clean.includes('-')) {
+    return clean.split('-')[0].replace(/\D/g, '');
+  }
+  const alnum = clean.replace(/[^0-9K]/g, '');
+  if (!alnum) return '';
+  // Si trae K al final o 9+ caracteres con dígito verificador concatenado, quitar el último carácter DV
+  if (alnum.endsWith('K') || alnum.length >= 9) {
+    return alnum.slice(0, -1).replace(/\D/g, '');
+  }
+  return alnum.replace(/\D/g, '');
+}
+
+/**
+ * Normaliza la entrada del campo "Usuario" al iniciar sesión en SENTINEL SOS:
+ * - Si escribe "21883493" -> conserva "21883493" íntegro (no elimina el último dígito).
+ * - Si escribe "21.883.493-K" -> extrae "21883493".
+ */
+export function normalizeSosLoginUsername(rawInput = '') {
+  const clean = String(rawInput || '').trim().toUpperCase();
+  if (!clean) return '';
+  if (clean.includes('-')) {
+    return clean.split('-')[0].replace(/\D/g, '');
+  }
+  const alnum = clean.replace(/[^0-9K]/g, '');
+  if (alnum.endsWith('K')) {
+    return alnum.slice(0, -1).replace(/\D/g, '');
+  }
+  return alnum.replace(/\D/g, '');
+}
+
+/**
+ * Normaliza el primer apellido para la clave por defecto de SENTINEL SOS:
+ * MAYÚSCULAS, sin tildes en vocales, CONSERVANDO siempre la letra Ñ (ej. "Núñez" -> "NUÑEZ").
+ */
+export function normalizeSosSurnameForPassword(rawSurname = '') {
+  const firstWord = String(rawSurname || '').trim().split(/\s+/)[0] || '';
+  return firstWord
+    .toUpperCase()
+    .replace(/[ÁÀÄÂ]/g, 'A')
+    .replace(/[ÉÈËÊ]/g, 'E')
+    .replace(/[ÍÌÏÎ]/g, 'I')
+    .replace(/[ÓÒÖÔ]/g, 'O')
+    .replace(/[ÚÙÜÛ]/g, 'U')
+    .replace(/[^A-ZÑ]/g, '');
+}
+
+/**
+ * Genera la Clave de Acceso oficial por defecto para SENTINEL SOS:
+ * Primer apellido en MAYÚSCULAS + últimos 4 dígitos del USUARIO (ej. "Núñez" + "21.883.493-K" -> "NUÑEZ3493").
+ */
+export function generateSosDefaultPassword(apellidoOrNombre = '', rutOrUsername = '') {
+  const username = extractSosUsernameFromRut(rutOrUsername) || normalizeSosLoginUsername(rutOrUsername);
+  const surname = normalizeSosSurnameForPassword(apellidoOrNombre);
+  const last4 = username.slice(-4);
+  if (!surname || !last4) return '';
+  return `${surname}${last4}`;
+}
+
+export function buildSosFirebaseAuthEmail(username = '') {
+  const cleanUser = normalizeSosLoginUsername(username);
+  return cleanUser ? `sos.${cleanUser}@sisbom.com` : '';
+}
+
+export function buildSosFirebaseAuthPassword(rawPassword = '') {
+  const clean = String(rawPassword || '').trim().toUpperCase();
+  return clean ? `${clean}_secure_sisbom` : '';
+}
+
+/**
+ * Catálogo oficial de incidentes para SENTINEL SOS (comunidad):
+ * La UI comunitaria muestra únicamente `nombreComunidad` y `descripcionComunidad` (SIN claves 10-X).
+ * Internamente incluye `claveSugeridaCad` para pre-clasificar el incidente al llegar a SENTINEL CAD.
+ */
+export const SOS_INCIDENT_CATEGORIES = [
+  {
+    id: 'INCENDIO_ESTRUCTURAL',
+    nombreComunidad: 'Incendio Estructural',
+    descripcionComunidad: 'Casa, edificio, local comercial o bodega en fuego o con humo',
+    claveSugeridaCad: '10-0',
+    prioridad: 'CRITICA',
+    color: '#ef4444'
+  },
+  {
+    id: 'INCENDIO_FORESTAL',
+    nombreComunidad: 'Incendio Forestal',
+    descripcionComunidad: 'Bosque, cerro o plantación con propagación rápida',
+    claveSugeridaCad: 'ALARMA FORESTAL',
+    prioridad: 'CRITICA',
+    color: '#f97316'
+  },
+  {
+    id: 'INCENDIO_PASTIZAL',
+    nombreComunidad: 'Incendio de Pastizal / Basura',
+    descripcionComunidad: 'Pastizal, matorral, rastrojo o quema descontrolada',
+    claveSugeridaCad: '10-2',
+    prioridad: 'ALTA',
+    color: '#f59e0b'
+  },
+  {
+    id: 'ACCIDENTE_VEHICULAR',
+    nombreComunidad: 'Accidente Vehicular',
+    descripcionComunidad: 'Choque, colisión, volcamiento o atropello con posibles atrapados',
+    claveSugeridaCad: '10-4',
+    prioridad: 'CRITICA',
+    color: '#ef4444'
+  },
+  {
+    id: 'RESCATE_PERSONA',
+    nombreComunidad: 'Rescate de Persona',
+    descripcionComunidad: 'Persona atrapada, caída en altura, pozo o accidente grave',
+    claveSugeridaCad: '10-3',
+    prioridad: 'CRITICA',
+    color: '#ec4899'
+  },
+  {
+    id: 'EMANACION_GAS',
+    nombreComunidad: 'Emanación de Gas',
+    descripcionComunidad: 'Olor a gas, fuga de cilindro, cañería o sospecha de monóxido',
+    claveSugeridaCad: '10-6',
+    prioridad: 'ALTA',
+    color: '#eab308'
+  },
+  {
+    id: 'INCENDIO_VEHICULO',
+    nombreComunidad: 'Incendio de Vehículo',
+    descripcionComunidad: 'Auto, camión, bus o maquinaria agrícola en llamas',
+    claveSugeridaCad: '10-1',
+    prioridad: 'ALTA',
+    color: '#f97316'
+  },
+  {
+    id: 'EMERGENCIA_ELECTRICA',
+    nombreComunidad: 'Emergencia Eléctrica',
+    descripcionComunidad: 'Cables cortados en vía pública, poste o transformador con chispas',
+    claveSugeridaCad: '10-7',
+    prioridad: 'MEDIA',
+    color: '#38bdf8'
+  },
+  {
+    id: 'MATERIALES_PELIGROSOS',
+    nombreComunidad: 'Derrame / Material Peligroso',
+    descripcionComunidad: 'Derrame químico, combustible o sustancia tóxica o inflamable',
+    claveSugeridaCad: '10-5',
+    prioridad: 'ALTA',
+    color: '#a855f7'
+  },
+  {
+    id: 'OTRA_EMERGENCIA',
+    nombreComunidad: 'Otra Emergencia',
+    descripcionComunidad: 'Otra situación urgente que requiere apoyo de Bomberos',
+    claveSugeridaCad: '10-8',
+    prioridad: 'MEDIA',
+    color: '#64748b'
+  }
+];
+
+export function resolveSosIncidentCategory(categoryIdOrName = '') {
+  const clean = String(categoryIdOrName || '').trim().toUpperCase();
+  return (
+    SOS_INCIDENT_CATEGORIES.find(
+      (c) =>
+        c.id === clean ||
+        c.nombreComunidad.toUpperCase() === clean ||
+        c.claveSugeridaCad === clean
+    ) || SOS_INCIDENT_CATEGORIES[SOS_INCIDENT_CATEGORIES.length - 1]
+  );
+}
+
+/**
+ * Construye documento canónico `usuarios_sos/{idUsuarioSos}` (creado desde SENTINEL CORE).
+ */
+export function buildCanonicalSosUserDoc(raw = {}) {
+  const nowMs = Date.now();
+  const idUsuarioSos =
+    normalizeSosLoginUsername(raw.idUsuarioSos || raw.usuario || '') ||
+    extractSosUsernameFromRut(raw.rut || '');
+  const nombreCompleto = String(
+    raw.nombreCompleto ||
+      [raw.nombres, raw.apellidoPaterno, raw.apellidoMaterno].filter(Boolean).join(' ') ||
+      raw.nombre ||
+      ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const dirRaw = raw.direccion && typeof raw.direccion === 'object' ? raw.direccion : {};
+  const geoRaw = raw.geoDomicilio && typeof raw.geoDomicilio === 'object' ? raw.geoDomicilio : (raw.geo || {});
+  const vulnRaw = raw.vulnerabilidadHogar && typeof raw.vulnerabilidadHogar === 'object' ? raw.vulnerabilidadHogar : {};
+  const ceRaw = raw.contactoEmergencia && typeof raw.contactoEmergencia === 'object' ? raw.contactoEmergencia : {};
+
+  const lat = geoRaw.lat !== undefined && geoRaw.lat !== null && geoRaw.lat !== '' && !isNaN(Number(geoRaw.lat))
+    ? Number(geoRaw.lat)
+    : null;
+  const lng = (geoRaw.lng ?? geoRaw.long) !== undefined && (geoRaw.lng ?? geoRaw.long) !== null && (geoRaw.lng ?? geoRaw.long) !== '' && !isNaN(Number(geoRaw.lng ?? geoRaw.long))
+    ? Number(geoRaw.lng ?? geoRaw.long)
+    : null;
+
+  return {
+    idUsuarioSos,
+    rut: String(raw.rut || '').trim().toUpperCase(),
+    nombreCompleto,
+    nombres: String(raw.nombres || '').trim().toUpperCase(),
+    apellidoPaterno: String(raw.apellidoPaterno || '').trim().toUpperCase(),
+    apellidoMaterno: String(raw.apellidoMaterno || '').trim().toUpperCase(),
+    telefono: formatChileanPhoneDisplay(raw.telefono || ''),
+    cargo: String(raw.cargo || 'VECINO RED PREVENTIVA').trim().toUpperCase(),
+    sector: String(raw.sector || '').trim().toUpperCase(),
+    direccion: {
+      calle: String(dirRaw.calle || (typeof raw.direccion === 'string' ? raw.direccion : '')).trim().toUpperCase(),
+      numero: String(dirRaw.numero || '').trim().toUpperCase(),
+      comuna: String(dirRaw.comuna || raw.comuna || '').trim().toUpperCase(),
+      region: String(dirRaw.region || raw.region || '').trim().toUpperCase(),
+      referenciaAcceso: String(dirRaw.referenciaAcceso || raw.referenciaAcceso || '').trim().toUpperCase()
+    },
+    geoDomicilio: lat !== null && lng !== null && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001)
+      ? { lat, lng }
+      : null,
+    vulnerabilidadHogar: {
+      electrodependiente: Boolean(vulnRaw.electrodependiente),
+      movilidadReducida: Boolean(vulnRaw.movilidadReducida),
+      adultoMayorSolo: Boolean(vulnRaw.adultoMayorSolo),
+      detalle: String(vulnRaw.detalle || '').trim().toUpperCase()
+    },
+    contactoEmergencia: {
+      nombre: String(ceRaw.nombre || '').trim().toUpperCase(),
+      telefono: formatChileanPhoneDisplay(ceRaw.telefono || '')
+    },
+    activo: raw.activo !== undefined ? Boolean(raw.activo) : true,
+    authUid: String(raw.authUid || '').trim(),
+    deviceId: String(raw.deviceId || '').trim(),
+    tokenFcm: String(raw.tokenFcm || '').trim(),
+    creadoPor: String(raw.creadoPor || 'COMANDANCIA').trim().toUpperCase(),
+    createdAt: Number(raw.createdAt || nowMs),
+    ultimoAccesoAt: raw.ultimoAccesoAt ? Number(raw.ultimoAccesoAt) : null,
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+export function normalizeSosUserDoc(docId, raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const built = buildCanonicalSosUserDoc({ ...raw, idUsuarioSos: raw.idUsuarioSos || docId });
+  const { contrasena, password, ...safeDoc } = built;
+  return {
+    ...safeDoc,
+    id: safeDoc.idUsuarioSos || String(docId || '').trim(),
+    _metaTimestamp: getEntityMaxTimestamp(raw) || safeDoc._metaTimestamp || 0
+  };
+}
+
+/**
+ * Calcula siguiente correlativo canónico `SOS-AAAA-00000` para `sos_reportes`.
+ */
+export function calculateNextCanonicalSosReportId(recordsOrIds = [], dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj || Date.now());
+  const targetYear = d.getFullYear();
+  let maxSeq = 0;
+
+  if (recordsOrIds && typeof recordsOrIds.forEach === 'function') {
+    recordsOrIds.forEach((item) => {
+      const rawId = typeof item === 'string' ? item : (item?.idReporte || item?.id || '');
+      const m = String(rawId || '').trim().match(/^SOS-(\d{4})-(\d{1,6})$/i);
+      if (m) {
+        const y = parseInt(m[1], 10);
+        const seq = parseInt(m[2], 10);
+        if (y === targetYear && !isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    });
+  }
+
+  return `SOS-${targetYear}-${String(maxSeq + 1).padStart(5, '0')}`;
+}
+
+/**
+ * Construye documento canónico `sos_reportes/{idReporte}`.
+ */
+export function buildCanonicalSosReportDoc(raw = {}) {
+  const nowMs = Number(raw.createdAt || Date.now()) || Date.now();
+  const cat = resolveSosIncidentCategory(raw.tipoIncidenteId || raw.tipoIncidenteNombre || raw.claveSugeridaCad);
+  const idReporte = String(raw.idReporte || raw.id || `SOS-${new Date(nowMs).getFullYear()}-${String(nowMs).slice(-5)}`).trim();
+
+  const geoIncRaw = raw.geoIncidente && typeof raw.geoIncidente === 'object' ? raw.geoIncidente : {};
+  const geoIncLat = Number(geoIncRaw.lat);
+  const geoIncLng = Number(geoIncRaw.lng ?? geoIncRaw.long);
+  const hasGeoInc = !isNaN(geoIncLat) && !isNaN(geoIncLng) && (Math.abs(geoIncLat) > 0.0001 || Math.abs(geoIncLng) > 0.0001);
+
+  const geoRepRaw = raw.geoReportanteInicial && typeof raw.geoReportanteInicial === 'object' ? raw.geoReportanteInicial : {};
+  const geoRepLat = Number(geoRepRaw.lat);
+  const geoRepLng = Number(geoRepRaw.lng ?? geoRepRaw.long);
+  const hasGeoRep = !isNaN(geoRepLat) && !isNaN(geoRepLng) && (Math.abs(geoRepLat) > 0.0001 || Math.abs(geoRepLng) > 0.0001);
+
+  const repRaw = raw.reportante && typeof raw.reportante === 'object' ? raw.reportante : {};
+  const fotos = Array.isArray(raw.fotos)
+    ? raw.fotos
+        .filter((f) => f && f.url)
+        .map((f) => ({
+          url: String(f.url).trim(),
+          storagePath: String(f.storagePath || '').trim(),
+          uploadedAt: Number(f.uploadedAt || nowMs)
+        }))
+    : [];
+
+  return {
+    idReporte,
+    estado: String(raw.estado || 'PENDIENTE').trim().toUpperCase(),
+    tipoIncidenteId: cat.id,
+    tipoIncidenteNombre: String(raw.tipoIncidenteNombre || cat.nombreComunidad).trim().toUpperCase(),
+    claveSugeridaCad: String(raw.claveSugeridaCad || cat.claveSugeridaCad).trim().toUpperCase(),
+    detalle: String(raw.detalle || '').trim().toUpperCase(),
+    enElLugar: Boolean(raw.enElLugar),
+    geoIncidente: hasGeoInc
+      ? {
+          lat: geoIncLat,
+          lng: geoIncLng,
+          accuracy: Number(geoIncRaw.accuracy ?? 12) || 12,
+          origen: String(geoIncRaw.origen || (raw.enElLugar ? 'GPS_USUARIO' : 'MAPA_USUARIO')).trim().toUpperCase()
+        }
+      : null,
+    geoReportanteInicial: hasGeoRep
+      ? {
+          lat: geoRepLat,
+          lng: geoRepLng,
+          accuracy: Number(geoRepRaw.accuracy ?? 12) || 12
+        }
+      : null,
+    reportante: {
+      idUsuarioSos: String(repRaw.idUsuarioSos || '').trim(),
+      authUid: String(repRaw.authUid || '').trim(),
+      rut: String(repRaw.rut || '').trim().toUpperCase(),
+      nombre: String(repRaw.nombre || repRaw.nombreCompleto || '').trim().toUpperCase(),
+      telefono: formatChileanPhoneDisplay(repRaw.telefono || ''),
+      cargo: String(repRaw.cargo || '').trim().toUpperCase(),
+      sector: String(repRaw.sector || '').trim().toUpperCase(),
+      direccionDomicilio: String(repRaw.direccionDomicilio || '').trim().toUpperCase(),
+      geoDomicilio: repRaw.geoDomicilio && typeof repRaw.geoDomicilio === 'object' ? repRaw.geoDomicilio : null,
+      vulnerabilidadHogar:
+        repRaw.vulnerabilidadHogar && typeof repRaw.vulnerabilidadHogar === 'object'
+          ? repRaw.vulnerabilidadHogar
+          : null
+    },
+    fotos,
+    idServicioVinculado: raw.idServicioVinculado ? String(raw.idServicioVinculado).trim() : null,
+    mensajeCentral: String(
+      raw.mensajeCentral ||
+        (raw.idServicioVinculado || String(raw.estado || '').trim().toUpperCase() === 'DESPACHADO'
+          ? 'Bomberos al lugar'
+          : '')
+    ).trim(),
+    motivoCierre: String(raw.motivoCierre || '').trim().toUpperCase(),
+    atendidoPor: String(raw.atendidoPor || '').trim().toUpperCase(),
+    createdAt: nowMs,
+    atendidoAt: raw.atendidoAt ? Number(raw.atendidoAt) : null,
+    finalizadoAt: raw.finalizadoAt ? Number(raw.finalizadoAt) : null,
+    _metaTimestamp: Number(raw._metaTimestamp || Date.now())
+  };
+}
+
+export function normalizeSosReportDoc(docId, raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const built = buildCanonicalSosReportDoc({ ...raw, idReporte: raw.idReporte || docId });
+  return {
+    ...built,
+    id: built.idReporte,
+    _metaTimestamp: getEntityMaxTimestamp(raw) || built._metaTimestamp || 0
+  };
+}
+
+/**
+ * Construye y normaliza documentos de `alertas_comunidad/{idAlerta}` y sus respuestas rápidas.
+ */
+export function buildCanonicalCommunityAlertDoc(raw = {}) {
+  const nowMs = Number(raw.createdAt || Date.now()) || Date.now();
+  const idAlerta = String(raw.idAlerta || raw.id || `ALR-SOS-${nowMs}`).trim();
+  const geoRaw = raw.geoObjetivo && typeof raw.geoObjetivo === 'object' ? raw.geoObjetivo : {};
+  const psRaw = raw.puntoSeguro && typeof raw.puntoSeguro === 'object' ? raw.puntoSeguro : {};
+
+  return {
+    idAlerta,
+    tipo: String(raw.tipo || 'EVACUACION').trim().toUpperCase(), // EVACUACION | PREVENTIVA | PELIGRO_HUMO | CORTE_RUTA | INFORMATIVA
+    severidad: String(raw.severidad || (String(raw.tipo || 'EVACUACION').toUpperCase() === 'EVACUACION' ? 'CRITICA' : 'ALTA')).trim().toUpperCase(),
+    titulo: String(raw.titulo || 'ALERTA OFICIAL DE EMERGENCIA').trim().toUpperCase(),
+    mensaje: String(raw.mensaje || '').trim(),
+    instrucciones: String(raw.instrucciones || '').trim(),
+    sectoresDestino: Array.isArray(raw.sectoresDestino) && raw.sectoresDestino.length > 0
+      ? raw.sectoresDestino.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)
+      : ['TODOS'],
+    geoObjetivo: !isNaN(Number(geoRaw.lat)) && !isNaN(Number(geoRaw.lng ?? geoRaw.long))
+      ? {
+          lat: Number(geoRaw.lat),
+          lng: Number(geoRaw.lng ?? geoRaw.long),
+          radioMetros: Number(geoRaw.radioMetros || 1000) || 1000
+        }
+      : null,
+    puntoSeguro: !isNaN(Number(psRaw.lat)) && !isNaN(Number(psRaw.lng ?? psRaw.long))
+      ? {
+          nombre: String(psRaw.nombre || 'PUNTO DE REUNIÓN SEGURO').trim().toUpperCase(),
+          lat: Number(psRaw.lat),
+          lng: Number(psRaw.lng ?? psRaw.long)
+        }
+      : null,
+    idServicio: raw.idServicio ? String(raw.idServicio).trim() : null,
+    emitidoPor: String(raw.emitidoPor || 'CENTRAL DE ALARMAS').trim().toUpperCase(),
+    activa: raw.activa !== undefined ? Boolean(raw.activa) : true,
+    createdAt: nowMs,
+    expiraAt: raw.expiraAt ? Number(raw.expiraAt) : null,
+    finalizadaAt: raw.finalizadaAt ? Number(raw.finalizadaAt) : null,
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+export function normalizeCommunityAlertDoc(docId, raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const built = buildCanonicalCommunityAlertDoc({ ...raw, idAlerta: raw.idAlerta || docId });
+  return {
+    ...built,
+    id: built.idAlerta,
+    _metaTimestamp: getEntityMaxTimestamp(raw) || built._metaTimestamp || 0
+  };
+}
+
+export function buildCanonicalCommunityAlertResponseDoc(raw = {}) {
+  const nowMs = Date.now();
+  const rawEstado = String(raw.estado || 'A_SALVO').trim().toUpperCase();
+  const estado = rawEstado === 'NECESITA_AYUDA' ? 'NECESITA_AYUDA' : 'A_SALVO';
+  const geoRaw = raw.geo && typeof raw.geo === 'object' ? raw.geo : {};
+  const lat = Number(geoRaw.lat);
+  const lng = Number(geoRaw.lng ?? geoRaw.long);
+  const hasGeo = !isNaN(lat) && !isNaN(lng) && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001);
+
+  return {
+    idAlerta: String(raw.idAlerta || '').trim(),
+    idUsuarioSos: String(raw.idUsuarioSos || '').trim(),
+    authUid: String(raw.authUid || '').trim(),
+    nombreCompleto: String(raw.nombreCompleto || raw.nombre || '').trim().toUpperCase(),
+    telefono: formatChileanPhoneDisplay(raw.telefono || ''),
+    sector: String(raw.sector || '').trim().toUpperCase(),
+    estado,
+    vulnerabilidadHogar:
+      raw.vulnerabilidadHogar && typeof raw.vulnerabilidadHogar === 'object' ? raw.vulnerabilidadHogar : null,
+    geo: hasGeo ? { lat, lng, accuracy: Number(geoRaw.accuracy ?? 12) || 12 } : null,
+    nota: String(raw.nota || '').trim().toUpperCase(),
+    timestamp: Number(raw.timestamp || nowMs),
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+export function normalizeCommunityAlertResponseDoc(docId, raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const built = buildCanonicalCommunityAlertResponseDoc({ ...raw, idUsuarioSos: raw.idUsuarioSos || docId });
+  return {
+    ...built,
+    id: built.idUsuarioSos || String(docId || '').trim(),
+    _metaTimestamp: getEntityMaxTimestamp(raw) || built._metaTimestamp || 0
+  };
+}
+
+/**
+ * Genera la clave canónica en RTDB (`telemetria/sos/{key}`) para transmitir el GPS en vivo
+ * de una persona que presionó "NECESITO AYUDA" ante una alerta comunitaria de evacuación.
+ */
+export function buildSosEvacHelpRtdbKey(idAlerta, idUsuarioSos) {
+  const cleanAlert = String(idAlerta || '').trim().replace(/[.#$/[\]\s]/g, '_');
+  const cleanUser = String(idUsuarioSos || '').trim().replace(/[.#$/[\]\s]/g, '_');
+  if (!cleanAlert || !cleanUser) return '';
+  return `EVAC_${cleanAlert}_${cleanUser}`;
+}
+
+/**
+ * Construye y normaliza una orden canónica de llamada saliente remota desde `SENTINEL CAD`
+ * hacia el dispositivo Android de `SENTINEL LINK` (`llamadas/central_saliente`).
+ */
+export function buildCanonicalOutboundCallOrderDoc(raw = {}) {
+  const nowMs = Number(raw.timestamp || Date.now()) || Date.now();
+  const idOrden = String(raw.idOrden || raw.id || `DIAL-${nowMs}`).trim();
+  return {
+    idOrden,
+    telefono: sanitizeChileanPhone(raw.telefono || raw.phone || ''),
+    nombreDestino: String(raw.nombreDestino || raw.nombre || '').trim().toUpperCase(),
+    idReporte: String(raw.idReporte || '').trim(),
+    origen: String(raw.origen || 'SENTINEL_CAD_SOS').trim().toUpperCase(),
+    operador: String(raw.operador || '').trim().toUpperCase(),
+    estado: String(raw.estado || 'PENDIENTE').trim().toUpperCase(),
+    timestamp: nowMs,
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+export function normalizeOutboundCallOrderDoc(raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const built = buildCanonicalOutboundCallOrderDoc(raw);
+  return {
+    ...built,
+    _metaTimestamp: getEntityMaxTimestamp(raw) || built._metaTimestamp || 0
+  };
+}
+
+// ============================================================================
+// 14. IDENTIFICACIÓN Y LIBERACIÓN TRANSVERSAL DE PERSONAL EN SALIDAS / SERVICIOS
+//     (CAD ↔ NAV ↔ ONE ↔ SCI)
+// ============================================================================
+
+const EXTERNAL_NON_FIREFIGHTER_ROLES_SET = new Set([
+  'BRIGADIER',
+  'BRIGADIERES',
+  'PERSONAL DE SALUD',
+  'PACIENTE',
+  'ACOMPAÑANTE',
+  'ACOMPANANTE',
+  'CIVIL',
+  'TENS',
+  'MÉDICO',
+  'MEDICO',
+  'PARAMÉDICO',
+  'PARAMEDICO'
+]);
+
+function normalizePersonComparisonText(raw = '') {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function isExternalNonFirefighterToken(raw = '') {
+  const clean = normalizePersonComparisonText(raw);
+  if (!clean) return false;
+  if (EXTERNAL_NON_FIREFIGHTER_ROLES_SET.has(clean)) return true;
+  if (clean.startsWith('BRIGADIER') || clean.includes('PERSONAL DE SALUD') || clean.startsWith('CIVIL')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Determina si una salida en `bitacora` ya retornó al cuartel (`6-10`) o quedó disponible (`6-8`),
+ * momento en el cual finaliza la participación activa y el GPS de los bomberos identificados en ella.
+ */
+export function isBitacoraSalidaReturnedOrClosed(bitDoc = null) {
+  if (!bitDoc || typeof bitDoc !== 'object') return true;
+  const h68 = Number(bitDoc?.tiempos?.h68 ?? bitDoc?.h68 ?? bitDoc?.epoch68 ?? 0);
+  const h610 = Number(bitDoc?.tiempos?.h610 ?? bitDoc?.h610 ?? bitDoc?.epoch610 ?? 0);
+  if ((!isNaN(h68) && h68 > 0) || (!isNaN(h610) && h610 > 0)) return true;
+
+  const st = String(bitDoc?.unitStatus || bitDoc?.status || bitDoc?.estadoMovil || '')
+    .trim()
+    .toLowerCase();
+  if (st === '6-8' || st === '6-10' || st === 'finalizado' || st === 'disponible' || st === 'en cuartel') {
+    // Ojo: en bitácoras recién creadas desde algunos flujos legacy `estadoMovil` puede venir vacío o '6-0';
+    // si aún no tiene `h60` ni salida y dice 'en cuartel' sin `h610`/`h68`, verificar tiempos textuales:
+    if (st === 'en cuartel') {
+      const has60 = Number(bitDoc?.tiempos?.h60 ?? bitDoc?.h60 ?? bitDoc?.epoch60 ?? 0) > 0;
+      if (has60 && !bitDoc?.hora610 && !bitDoc?.time610 && !bitDoc?.hora68 && !bitDoc?.time68) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const str68 = String(bitDoc?.hora68 || bitDoc?.time68 || '').trim();
+  const str610 = String(bitDoc?.hora610 || bitDoc?.time610 || '').trim();
+  if ((str68 && str68 !== '--:--' && str68 !== '-') || (str610 && str610 !== '--:--' && str610 !== '-')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Empareja cualquier representación de un bombero identificado en `CAD`, `NAV` o `ONE`
+ * (objeto `{ idRegistro, idRadial, nombre }`, radial `"12"` / `"012"`, `"12 - JUAN PÉREZ"` o nombre)
+ * contra el listado `personnelList` de la institución.
+ */
+export function matchPersonTokenToPersonnelDoc(rawTokenOrObj, personnelList = []) {
+  if (!rawTokenOrObj || !Array.isArray(personnelList) || personnelList.length === 0) return null;
+
+  let candReg = '';
+  let candRad = '';
+  let candName = '';
+
+  if (typeof rawTokenOrObj === 'object') {
+    if (rawTokenOrObj.isExternal) return null;
+    candReg = String(rawTokenOrObj.idRegistro ?? rawTokenOrObj.bomberoId ?? '').trim();
+    const rawRadField = String(rawTokenOrObj.idRadial ?? rawTokenOrObj.codigoRadial ?? rawTokenOrObj.id ?? '').trim();
+    const rawNameField = String(rawTokenOrObj.nombre ?? rawTokenOrObj.nombreBombero ?? '').trim();
+
+    if (isExternalNonFirefighterToken(rawRadField) || isExternalNonFirefighterToken(rawNameField)) {
+      return null;
+    }
+
+    const sepMatch = rawRadField.match(/^([A-Z0-9-]+)\s*(?:•|-)\s*(.+)$/i);
+    if (sepMatch) {
+      candRad = sepMatch[1].trim().toUpperCase();
+      candName = rawNameField || sepMatch[2].trim();
+    } else {
+      candRad = rawRadField.toUpperCase();
+      candName = rawNameField;
+    }
+  } else {
+    const rawStr = String(rawTokenOrObj).trim();
+    if (!rawStr || rawStr.toUpperCase() === '[OBJECT OBJECT]' || rawStr.toUpperCase() === 'S/R') {
+      return null;
+    }
+    if (isExternalNonFirefighterToken(rawStr)) return null;
+
+    const sepMatch = rawStr.match(/^([A-Z0-9-]+)\s*(?:•|-)\s*(.+)$/i);
+    if (sepMatch) {
+      candRad = sepMatch[1].trim().toUpperCase();
+      candName = sepMatch[2].trim();
+    } else {
+      candRad = rawStr.toUpperCase();
+      candName = rawStr;
+    }
+  }
+
+  // 1. Coincidencia exacta por idRegistro explícito
+  if (candReg) {
+    const byReg = personnelList.find(
+      (p) => String(p?.idRegistro ?? p?.id ?? '').trim() === candReg
+    );
+    if (byReg) return byReg;
+  }
+
+  // 2. Coincidencia exacta por idRadial (y equivalencia numérica sin ceros a la izquierda: "05" === "5")
+  if (candRad && candRad !== 'S/R') {
+    const exactRad = personnelList.find((p) => {
+      const pRad = String(p?.idRadial ?? p?.numeroRadial ?? p?.nRadial ?? p?.radio ?? '').trim().toUpperCase();
+      return pRad && pRad === candRad;
+    });
+    if (exactRad) return exactRad;
+
+    if (/^\d+$/.test(candRad)) {
+      const candNum = parseInt(candRad, 10);
+      const numRad = personnelList.find((p) => {
+        const pRad = String(p?.idRadial ?? p?.numeroRadial ?? '').trim();
+        return /^\d+$/.test(pRad) && parseInt(pRad, 10) === candNum;
+      });
+      if (numRad) return numRad;
+    }
+
+    // Respaldo: si se pasó un idRegistro directamente como string (ej. en `asistentes`)
+    const byRegFallback = personnelList.find(
+      (p) => String(p?.idRegistro ?? p?.id ?? '').trim().toUpperCase() === candRad
+    );
+    if (byRegFallback) return byRegFallback;
+  }
+
+  // 3. Coincidencia por nombre completo o nombre corto normalizado si no tenía radial válido
+  const normCandName = normalizePersonComparisonText(candName);
+  if (normCandName && normCandName.length >= 5 && !/^\d+$/.test(normCandName)) {
+    const byFullName = personnelList.find((p) => {
+      const pFull = normalizePersonComparisonText(
+        p?.nombreBombero || p?.nombre || `${p?.nombres || ''} ${p?.apellidos || ''}`
+      );
+      return pFull && pFull === normCandName;
+    });
+    if (byFullName) return byFullName;
+
+    const shortMatches = personnelList.filter((p) => {
+      const pShort = normalizePersonComparisonText(
+        formatShortPersonName(p?.nombreBombero || p?.nombre || '')
+      );
+      return pShort && pShort === normCandName;
+    });
+    if (shortMatches.length === 1) return shortMatches[0];
+  }
+
+  return null;
+}
+
+/**
+ * Extrae todos los bomberos identificados (Conductor, OBAC, Tripulación y Asistentes)
+ * desde un objeto `unit`, `bitacora` o `despacho`, emparejándolos contra `personnelList`.
+ */
+export function extractIdentifiedPersonnelFromSalida(unitOrBitDoc, personnelList = []) {
+  if (!unitOrBitDoc || typeof unitOrBitDoc !== 'object') return [];
+  const rawTokens = [];
+
+  const pushIfPresent = (val) => {
+    if (val !== undefined && val !== null && val !== '') {
+      rawTokens.push(val);
+    }
+  };
+
+  pushIfPresent(unitOrBitDoc.conductorObj);
+  pushIfPresent(unitOrBitDoc.conductor);
+  pushIfPresent(unitOrBitDoc.driverRad);
+  pushIfPresent(unitOrBitDoc.conductorRadial);
+  pushIfPresent(unitOrBitDoc.obacObj);
+  pushIfPresent(unitOrBitDoc.obac);
+  pushIfPresent(unitOrBitDoc.obacRad);
+  pushIfPresent(unitOrBitDoc.obacRadial);
+  pushIfPresent(unitOrBitDoc.aCargo);
+
+  const arrayFields = [
+    unitOrBitDoc.tripulacion,
+    unitOrBitDoc.crewMembers,
+    unitOrBitDoc.bomberos,
+    unitOrBitDoc.listaBomberos,
+    unitOrBitDoc.asistentes
+  ];
+  arrayFields.forEach((arr) => {
+    if (Array.isArray(arr)) {
+      arr.forEach((item) => pushIfPresent(item));
+    }
+  });
+
+  const matchedById = new Map();
+  rawTokens.forEach((tok) => {
+    const pDoc = matchPersonTokenToPersonnelDoc(tok, personnelList);
+    if (pDoc) {
+      const docId = String(pDoc.idRegistro ?? pDoc.id ?? '').trim();
+      if (docId && !matchedById.has(docId)) {
+        matchedById.set(docId, pDoc);
+      }
+    }
+  });
+
+  return Array.from(matchedById.values());
+}
+
+/**
+ * Verifica si un bombero (`user`) figura identificado como Conductor, OBAC o Tripulante
+ * en alguna salida `bitacora` actualmente abierta (sin `6-10` ni `6-8`).
+ */
+export function isFirefighterIdentifiedInOpenSalida(user = null, bitacorasMapOrList = null) {
+  const emptyResult = { active: false, idServicio: '', idSalida: '', carro: '' };
+  if (!user || typeof user !== 'object' || !bitacorasMapOrList) return emptyResult;
+
+  const myRegId = String(user.idRegistro ?? user.id ?? '').trim();
+  const myRadial = String(user.idRadial ?? user.codigoRadial ?? '').trim().toUpperCase();
+  const myRadialNum = /^\d+$/.test(myRadial) ? parseInt(myRadial, 10) : null;
+  const myNormName = normalizePersonComparisonText(user.nombreBombero || user.nombre || '');
+  const myShortName = normalizePersonComparisonText(formatShortPersonName(user.nombreBombero || user.nombre || ''));
+
+  const matchesMe = (tok) => {
+    if (!tok) return false;
+    if (typeof tok === 'object') {
+      if (tok.isExternal) return false;
+      const tReg = String(tok.idRegistro ?? tok.bomberoId ?? '').trim();
+      if (myRegId && tReg && tReg === myRegId) return true;
+    }
+    const tRad = extractPersonRadial(tok).trim().toUpperCase();
+    if (myRadial && tRad) {
+      if (tRad === myRadial) return true;
+      if (myRadialNum !== null && /^\d+$/.test(tRad) && parseInt(tRad, 10) === myRadialNum) return true;
+    }
+    const tName = normalizePersonComparisonText(extractPersonName(tok));
+    if (tName && tName.length >= 5 && !isExternalNonFirefighterToken(tName)) {
+      if (myNormName && tName === myNormName) return true;
+      if (myShortName && myShortName.length >= 5 && tName === myShortName) return true;
+    }
+    return false;
+  };
+
+  let found = null;
+  const inspectDoc = (b) => {
+    if (found || !b || typeof b !== 'object') return;
+    if (isBitacoraSalidaReturnedOrClosed(b)) return;
+    // Ignorar borradores sin hora de salida 6-0
+    const has60 =
+      Number(b?.tiempos?.h60 ?? b?.h60 ?? b?.epoch60 ?? 0) > 0 ||
+      Boolean(String(b?.hora60 || b?.departureTime || '').trim());
+    if (!has60) return;
+
+    const candidates = [
+      b.conductorObj,
+      b.conductor,
+      b.driverRad,
+      b.obacObj,
+      b.obac,
+      b.obacRad,
+      ...(Array.isArray(b.tripulacion) ? b.tripulacion : []),
+      ...(Array.isArray(b.crewMembers) ? b.crewMembers : [])
+    ];
+
+    if (candidates.some(matchesMe)) {
+      const idSalida = String(b.idSalida || b.ID || b.id || '').trim();
+      const idServicio = String(b.idServicio || b.idDespacho || b.clave || idSalida).trim();
+      const carro = String(b.carro || b.idCarro || '').trim().toUpperCase();
+      found = {
+        active: true,
+        idServicio: idServicio || idSalida,
+        idSalida,
+        carro
+      };
+    }
+  };
+
+  if (Array.isArray(bitacorasMapOrList)) {
+    bitacorasMapOrList.forEach(inspectDoc);
+  } else if (typeof bitacorasMapOrList.forEach === 'function') {
+    bitacorasMapOrList.forEach(inspectDoc);
+  } else if (typeof bitacorasMapOrList === 'object') {
+    Object.values(bitacorasMapOrList).forEach(inspectDoc);
+  }
+
+  return found || emptyResult;
+}
+
+// ============================================================================
+// DELIMITACIÓN DE SECTORES GEOGRÁFICOS EN MAPA (`configuracion/sectores_mapa`)
+// ============================================================================
+
+/**
+ * Normaliza un sector delimitado por polígono en el mapa táctico de SENTINEL CAD.
+ */
+export function normalizeMapSectorPolygon(raw = {}, idx = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const nombre = String(raw.nombre || raw.name || '').trim().toUpperCase();
+  if (!nombre) return null;
+
+  const rawPoints = Array.isArray(raw.puntos)
+    ? raw.puntos
+    : Array.isArray(raw.points)
+      ? raw.points
+      : Array.isArray(raw.coordenadas)
+        ? raw.coordenadas
+        : [];
+
+  const puntos = rawPoints
+    .map((pt) => {
+      if (Array.isArray(pt) && pt.length >= 2) {
+        return { lat: Number(pt[0]), lng: Number(pt[1]) };
+      }
+      if (pt && typeof pt === 'object') {
+        return { lat: Number(pt.lat ?? pt.latitude), lng: Number(pt.lng ?? pt.lon ?? pt.longitude) };
+      }
+      return null;
+    })
+    .filter((pt) => pt && !isNaN(pt.lat) && !isNaN(pt.lng) && (Math.abs(pt.lat) > 0.001 || Math.abs(pt.lng) > 0.001));
+
+  if (puntos.length < 3) return null;
+
+  return {
+    id: String(raw.id || `SEC-${idx + 1}`).trim(),
+    nombre,
+    color: String(raw.color || '#f59e0b').trim() || '#f59e0b',
+    puntos,
+    createdAt: Number(raw.createdAt || Date.now()),
+    updatedAt: Number(raw.updatedAt || raw.createdAt || Date.now())
+  };
+}
+
+/**
+ * Normaliza la lista completa del documento `configuracion/sectores_mapa`.
+ */
+export function normalizeMapSectorsDoc(rawDoc = {}) {
+  const list = Array.isArray(rawDoc)
+    ? rawDoc
+    : Array.isArray(rawDoc?.sectores)
+      ? rawDoc.sectores
+      : [];
+  return list
+    .map((item, idx) => normalizeMapSectorPolygon(item, idx))
+    .filter(Boolean);
+}
+
+/**
+ * Algoritmo Ray-Casting exacto para determinar si `(lat, lng)` cae dentro de un polígono `puntos`.
+ */
+export function isPointInSectorPolygon(lat, lng, puntos = []) {
+  const y = Number(lat);
+  const x = Number(lng);
+  if (isNaN(y) || isNaN(x) || !Array.isArray(puntos) || puntos.length < 3) return false;
+
+  let inside = false;
+  for (let i = 0, j = puntos.length - 1; i < puntos.length; j = i++) {
+    const yi = Number(puntos[i].lat);
+    const xi = Number(puntos[i].lng);
+    const yj = Number(puntos[j].lat);
+    const xj = Number(puntos[j].lng);
+    if (isNaN(yi) || isNaN(xi) || isNaN(yj) || isNaN(xj)) continue;
+
+    const intersect =
+      yi > y !== yj > y &&
+      x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function estimatePolygonRelativeArea(puntos = []) {
+  if (!Array.isArray(puntos) || puntos.length < 3) return Infinity;
+  let area = 0;
+  for (let i = 0, j = puntos.length - 1; i < puntos.length; j = i++) {
+    area +=
+      (Number(puntos[j].lng) + Number(puntos[i].lng)) *
+      (Number(puntos[j].lat) - Number(puntos[i].lat));
+  }
+  return Math.abs(area / 2);
+}
+
+/**
+ * Encuentra el sector delimitado que contiene `(lat, lng)`.
+ * Si hay sectores anidados/superpuestos, prioriza el polígono más específico (menor área).
+ */
+export function findMatchingMapSector(lat, lng, sectores = []) {
+  if (!Array.isArray(sectores) || sectores.length === 0) return null;
+  const normalized = sectores
+    .map((s, i) => (s?.puntos ? s : normalizeMapSectorPolygon(s, i)))
+    .filter(Boolean);
+
+  const matches = normalized.filter((sec) => isPointInSectorPolygon(lat, lng, sec.puntos));
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return matches[0];
+
+  matches.sort((a, b) => estimatePolygonRelativeArea(a.puntos) - estimatePolygonRelativeArea(b.puntos));
+  return matches[0];
+}
+
+/**
+ * Combina la vía/calle/POI geocodificada con el nombre oficial del Sector delimitado en CAD,
+ * reemplazando barrios/aldeas erróneas de OpenStreetMap (ej. `"CAMPANARIO, LA DEHESA ABAJO"` -> `"CAMPANARIO, VILLA CARRANZA"`).
+ */
+export function applyDelimitedSectorToAddress(streetOrPoiPart = '', sectorName = '') {
+  const cleanSector = String(sectorName || '').trim().toUpperCase();
+  const cleanStreet = String(streetOrPoiPart || '')
+    .split(',')[0]
+    .trim()
+    .toUpperCase();
+
+  if (!cleanSector) return cleanStreet;
+  if (!cleanStreet || cleanStreet.startsWith('COORD:')) {
+    return `SECTOR ${cleanSector}`;
+  }
+  if (cleanStreet.includes(cleanSector)) {
+    return cleanStreet;
+  }
+  return `${cleanStreet}, ${cleanSector}`;
+}
+
+// ============================================================================
+// CLAVES DE APOYO 10-12 ("10-12 x 10-0", "10-12 x 10-2", etc.)
+// ============================================================================
+export const CHILEAN_SUPPORT_1012_SUBKEYS = [
+  { key: '10-0', short: '10-0', desc: 'Incendio Estructural' },
+  { key: '10-1', short: '10-1', desc: 'Incendio Vehicular' },
+  { key: '10-2', short: '10-2', desc: 'Pastizales / Basura' },
+  { key: '10-3', short: '10-3', desc: 'Rescate Personas' },
+  { key: '10-4', short: '10-4', desc: 'Rescate Vehicular' },
+  { key: '10-5', short: '10-5', desc: 'Hazmat' },
+  { key: '10-6', short: '10-6', desc: 'Emanación Gas' },
+  { key: '10-7', short: '10-7', desc: 'Eléctrico' },
+  { key: '10-8', short: '10-8', desc: 'No Clasificado' },
+  { key: '10-9', short: '10-9', desc: 'Otros Servicios' },
+  { key: '10-10', short: '10-10', desc: 'Rebrote' },
+  { key: '10-30', short: '10-30', desc: 'Incendio Declarado' },
+  { key: 'ALARMA FORESTAL', short: 'FORESTAL', desc: 'Alarma Forestal' }
+];
+
+export function extractSupport1012SubKey(rawClave = '', explicitSupportKey = '') {
+  const explicitClean = String(explicitSupportKey || '').trim().toUpperCase();
+  if (explicitClean && explicitClean !== '10-12') {
+    return explicitClean;
+  }
+  const str = String(rawClave || '').trim();
+  const match = str.match(/^10-12\s*[xX]\s*(.+)$/i);
+  if (match && match[1]) {
+    return String(match[1]).trim().toUpperCase();
+  }
+  const parenMatch = str.match(/^10-12\s*\((.+)\)$/i);
+  if (parenMatch && parenMatch[1]) {
+    return String(parenMatch[1]).trim().toUpperCase();
+  }
+  return '';
+}
+
+export function formatSupport1012Key(supportSubKey = '') {
+  const cleanSub = String(supportSubKey || '')
+    .replace(/^10-12\s*[xX]\s*/i, '')
+    .trim()
+    .toUpperCase();
+  if (!cleanSub || cleanSub === '10-12') {
+    return '10-12';
+  }
+  return `10-12 x ${cleanSub}`;
+}
+
+
+
+
 
 
 

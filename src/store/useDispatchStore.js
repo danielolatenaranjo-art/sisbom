@@ -40,6 +40,7 @@ import {
   resolveCompanyFromVehicleId,
   resolveCoreUnitStatusInfo,
   buildCanonicalCadAlertDoc,
+  buildCanonicalDoorRequestDoc,
   resolveCommanderIdRegistroFromPersonal,
   isCanonicalCommander,
   hasAdminModeFlag,
@@ -56,12 +57,17 @@ import {
   normalizeSaasClientDoc,
   normalizeEvacuarMap,
   isFirefighterInActiveIncident,
+  normalizeBitacoraDoc,
+  isBitacoraSalidaReturnedOrClosed,
+  isFirefighterIdentifiedInOpenSalida,
   getEntityMaxTimestamp,
   mergeServiceUnitByHigherTimestamp
 } from '../shared/sentinelCore';
 import {
   createExponentialReconnectScheduler,
-  generateNextCanonicalDispatchId
+  generateNextCanonicalDispatchId,
+  doesEnServicioMatchDispatch,
+  releasePersonnelEnServicioForClosedDispatch
 } from '../shared/sentinelSyncEngine';
 
 // Mapeo de clave de emergencia / evento a recurso raw nativo de Android/iOS (res/raw/*.mp3)
@@ -160,6 +166,7 @@ function markPlayedSoundKey(key) {
 export function resolveSoundKeyForClave(clave) {
   const c = String(clave || '').toUpperCase().trim();
   if (!c) return 'despacho';
+  if (c.startsWith('10-12')) return '10-12';
   if (c.includes('FORESTAL')) return 'ALARMA FORESTAL';
   if (c.includes('10-30')) return '10-30';
   if (c.includes('9-0')) return '9-0';
@@ -252,6 +259,11 @@ let unsubProtocols = null;
 let unsubCentralInterCorps = null;
 let unsubCentralSciRequests = null;
 let unsubCentralSciIncidents = null;
+let unsubSosReportes = null;
+let unsubOpenBitacoras = null;
+let hasLoadedOpenBitacoras = false;
+let isFirstSosOperatorSnapshot = true;
+const notifiedOperatorSosIds = new Set();
 let unsubSciIncidentSubcols = new Map(); // idIncidenteSci -> [unsubSolicitudes, unsubMensajes]
 let lastInterCorpsAlertTs = 0;
 let notifiedSciRequestIds = new Set();
@@ -952,6 +964,7 @@ export const useDispatchStore = create((set, get) => ({
   firefightersList: [],
   vehiclesList: [],
   vehiculosList: [],
+  openBitacorasList: [],
   allAlertsList: [],
   ordersList: [],
   alertsList: [],
@@ -1237,7 +1250,17 @@ export const useDispatchStore = create((set, get) => ({
           return;
         }
         const dispId = String(payload.dispatchId || '').trim();
-        if (dispId) {
+        if (payload.showFullscreenAlert === false) {
+          if (dispId) {
+            if (payload.declined === true) {
+              useAuthStore.getState().setEmergencyResponse?.(dispId, 'NO_ASISTO');
+            } else if (payload.declined === false) {
+              useAuthStore.getState().setEmergencyResponse?.(dispId, 'ASISTO');
+            }
+          }
+          set({ fullscreenDispatchId: null });
+          get().stopDispatchSound();
+        } else if (dispId) {
           const user = useAuthStore.getState().user;
           const matching = (get().dispatchesList || []).find((d) => String(d.idServicio) === dispId);
           if (!matching || !hasUserRespondedToDispatch(matching, user)) {
@@ -1269,6 +1292,7 @@ export const useDispatchStore = create((set, get) => ({
           get().applyPersonalRawDocs(payload);
         } else if (col === 'personalSelf' && payload && typeof payload === 'object') {
           useAuthStore.getState().syncUserFromPersonalList([payload]);
+          get().evaluateCurrentUserDutyAndGps();
         }
       };
       window.addEventListener('sentinelNativeFirestoreSync', (ev) => {
@@ -1442,6 +1466,29 @@ export const useDispatchStore = create((set, get) => ({
 
     const isAirplane = useAuthStore.getState().isAirplaneMode;
     const currentUser = useAuthStore.getState().user;
+    if (currentUser?.idRegistro && currentUser?.enServicio && currentUser.enServicio !== '0' && closedServerIds.size > 0) {
+      let matchedClosed = false;
+      closedServerIds.forEach((closedId) => {
+        if (doesEnServicioMatchDispatch(currentUser.enServicio, closedId)) {
+          matchedClosed = true;
+        }
+      });
+      if (matchedClosed) {
+        const myDocId = String(currentUser.idRegistro).trim();
+        const healTs = Date.now();
+        useAuthStore.setState((st) => ({
+          user: st.user ? { ...st.user, enServicio: '0', _metaTimestamp: healTs } : st.user
+        }));
+        const dbHeal = getDb();
+        if (dbHeal && !useLicenseStore.getState().isBypassMode && !useLicenseStore.getState().isReadOnly) {
+          updateDoc(doc(dbHeal, 'personal', myDocId), {
+            enServicio: '0',
+            '_fieldTimestamps.enServicio': healTs,
+            _metaTimestamp: healTs
+          }).catch(() => {});
+        }
+      }
+    }
     const isMeCentral = get().isCentralActive;
     const userEstado = String(currentUser?.estado || '0-8').trim();
     const is09 = userEstado === '0-9';
@@ -1523,10 +1570,11 @@ export const useDispatchStore = create((set, get) => ({
               lastDispatchClaves[id] = clave;
               const cUp = clave.toUpperCase();
               const isEscalation =
-                cUp.includes('10-30') ||
-                cUp.includes('FORESTAL') ||
-                cUp.includes('9-0') ||
-                cUp.includes('COMANDANCIA');
+                !cUp.startsWith('10-12') &&
+                (cUp.includes('10-30') ||
+                  cUp.includes('FORESTAL') ||
+                  cUp.includes('9-0') ||
+                  cUp.includes('COMANDANCIA'));
 
               if (
                 isEscalation &&
@@ -1623,37 +1671,98 @@ export const useDispatchStore = create((set, get) => ({
         isLoading: false,
         isLiveConnected: true
       });
-      // Cuando no existe ningún servicio activo en curso, limpiar registros residuales en RTDB
+      // Cuando no existe ningún despacho ni salida abierta en curso, limpiar registros residuales en RTDB
       try {
         const rtdb = getRtdb();
         if (rtdb) {
-          rtdbRemove(ref(rtdb, 'telemetria/bomberos')).catch(() => {});
+          if ((get().openBitacorasList || []).length === 0) {
+            rtdbRemove(ref(rtdb, 'telemetria/bomberos')).catch(() => {});
+          }
           rtdbRemove(ref(rtdb, 'telemetria/alertantes')).catch(() => {});
         }
       } catch (_) {}
     }
 
-    // Si el bombero tenía `enServicio` asociado a un despacho que ya se cerró, liberar a "0" (Idéntico a SisBomViewModel.kt líneas 977-989)
-    // Regla estricta GPS: El GPS NO puede funcionar si el bombero está 0-8, o enServicio: "0", o con enServicio: "-X"
-    const latestUser = useAuthStore.getState().user;
-    const latestEstado = String(latestUser?.estado || '').trim().toUpperCase();
-    const rawSvc = String(latestUser?.enServicio || '0').trim();
-    if (rawSvc && rawSvc !== '0') {
-      const cleanSvcId = rawSvc.replace(/^-/, '').trim();
-      const stillActive = activeList.some((d) => String(d.idServicio).trim() === cleanSvcId);
-      if (!stillActive && cleanSvcId) {
-        useAuthStore.getState().setEmergencyResponse(cleanSvcId, 'LIBRE');
-      } else if (stillActive && !rawSvc.startsWith('-') && latestEstado === '0-9') {
-        useAuthStore.getState().startLiveTelemetry(cleanSvcId);
-      } else {
-        useAuthStore.getState().stopLiveTelemetry();
-      }
-    } else {
-      useAuthStore.getState().stopLiveTelemetry();
-    }
-
+    get().evaluateCurrentUserDutyAndGps(activeList);
     get().evaluateEvacuationForCurrentUser(activeList);
     markBootCollectionReady('dispatches', set);
+  },
+
+  /**
+   * Evalúa de forma unificada si el bombero debe activar su GPS en tiempo real (`telemetria/bomberos/{idRegistro}`):
+   * 1) Porque presionó ASISTIR en un despacho activo (`enServicio = idServicio`), O
+   * 2) Porque fue identificado desde `SENTINEL CAD` o `SENTINEL NAV` en un servicio o salida activa
+   *    (`enServicio` asignado por CAD/NAV o presencia en `conductor` / `obac` / `tripulacion` de una `bitacora` abierta sin 6-10/6-8),
+   *    incluso sin haber presionado el botón ASISTIR y aunque su estado previo fuese 0-8 (salvo Modo Avión).
+   */
+  evaluateCurrentUserDutyAndGps: (dispatchesOverride = null) => {
+    const authState = useAuthStore.getState();
+    const latestUser = authState.user;
+    if (!latestUser || authState.isAirplaneMode) {
+      authState.stopLiveTelemetry();
+      return;
+    }
+
+    const activeList = Array.isArray(dispatchesOverride)
+      ? dispatchesOverride
+      : (get().dispatchesList || []);
+    const openBitacoras = get().openBitacorasList || [];
+    const vehiclesList = get().vehiclesList || [];
+
+    const crewSalida = isFirefighterIdentifiedInOpenSalida(latestUser, openBitacoras);
+    const rawSvc = String(latestUser.enServicio || '0').trim();
+    let effectiveDutyId = '';
+
+    if (rawSvc && rawSvc !== '0' && !rawSvc.startsWith('-')) {
+      const cleanSvcId = rawSvc.replace(/^[+]+\s*/, '').trim();
+      const cleanUp = cleanSvcId.toUpperCase();
+      const inActiveDispatches = activeList.some(
+        (d) => String(d.idServicio || d.id || '').trim().toUpperCase() === cleanUp
+      );
+      const inOpenBitacoras = openBitacoras.some(
+        (b) =>
+          String(b.idSalida || '').trim().toUpperCase() === cleanUp ||
+          String(b.idServicio || '').trim().toUpperCase() === cleanUp ||
+          String(b.clave || '').trim().toUpperCase() === cleanUp
+      );
+      const inActiveSpecialVehicle =
+        (cleanUp === '10-9' || cleanUp === '6-14' || cleanUp === '6-13') &&
+        vehiclesList.some((v) => String(v.enServicio || '').trim().toUpperCase() === cleanUp);
+
+      if (inActiveDispatches || inOpenBitacoras || inActiveSpecialVehicle) {
+        effectiveDutyId = cleanSvcId;
+      } else if (crewSalida.active) {
+        effectiveDutyId = crewSalida.idServicio || crewSalida.idSalida;
+      } else if (!isFirstDispatchesSnapshot && hasLoadedOpenBitacoras) {
+        const myDocId = String(latestUser.idRegistro || '').trim();
+        const recentWriteTs = myDocId ? (recentLocalWrites.get(`personal:${myDocId}`) || 0) : 0;
+        const userMetaTs = Number(latestUser._metaTimestamp || 0);
+        const isJustAssigned = Math.max(recentWriteTs, userMetaTs) > 0 && (Date.now() - Math.max(recentWriteTs, userMetaTs)) < 15000;
+        if (!isJustAssigned && cleanSvcId) {
+          authState.setEmergencyResponse(cleanSvcId, 'LIBRE');
+          return;
+        }
+      }
+    } else {
+      if (rawSvc.startsWith('-') && !isFirstDispatchesSnapshot) {
+        const declinedId = rawSvc.replace(/^-+/, '').trim();
+        const stillOpen = activeList.some(
+          (d) => String(d.idServicio || d.id || '').trim() === declinedId
+        );
+        if (!stillOpen && declinedId) {
+          authState.setEmergencyResponse(declinedId, 'LIBRE');
+        }
+      }
+      if (crewSalida.active) {
+        effectiveDutyId = crewSalida.idServicio || crewSalida.idSalida;
+      }
+    }
+
+    if (effectiveDutyId) {
+      authState.startLiveTelemetry(effectiveDutyId, { allowCrewOverride: true });
+    } else {
+      authState.stopLiveTelemetry();
+    }
   },
 
   applyPersonalRawDocs: (rawDocsArray = []) => {
@@ -1775,19 +1884,7 @@ export const useDispatchStore = create((set, get) => ({
     if (syncedId && syncedId !== lastSubscribedAttendanceUserId) {
       get().subscribeAttendanceRealtime();
     }
-    const syncedSvc = String(syncedUser?.enServicio || '0').trim();
-    const syncedEst = String(syncedUser?.estado || '').trim().toUpperCase();
-    if (syncedEst === '0-9' && syncedSvc && syncedSvc !== '0' && !syncedSvc.startsWith('-')) {
-      const activeListNow = get().dispatchesList || [];
-      if (activeListNow.some((d) => String(d.idServicio).trim() === syncedSvc)) {
-        useAuthStore.getState().startLiveTelemetry(syncedSvc);
-      } else {
-        useAuthStore.getState().stopLiveTelemetry();
-      }
-    } else {
-      useAuthStore.getState().stopLiveTelemetry();
-    }
-
+    get().evaluateCurrentUserDutyAndGps();
     get().evaluateEvacuationForCurrentUser();
     markBootCollectionReady('personal', set);
   },
@@ -1877,6 +1974,7 @@ export const useDispatchStore = create((set, get) => ({
 
     vList.sort((a, b) => a.idCarro.localeCompare(b.idCarro));
     set({ vehiclesList: vList, vehiculosList: vList });
+    get().evaluateCurrentUserDutyAndGps();
     markBootCollectionReady('vehicles', set);
   },
 
@@ -2243,6 +2341,35 @@ export const useDispatchStore = create((set, get) => ({
         });
       });
 
+      // Listener en tiempo real de Salidas Abiertas (`bitacora` con `tiempos.h68 == null`)
+      // Permite activar automáticamente el GPS del bombero cuando es identificado desde CAD o NAV en un servicio o salida (sin requerir ASISTIR)
+      try {
+        const openBitacorasQuery = query(
+          collection(db, 'bitacora'),
+          where('tiempos.h68', '==', null)
+        );
+        unsubOpenBitacoras = onSnapshot(
+          openBitacorasQuery,
+          (snap) => {
+            hasLoadedOpenBitacoras = true;
+            const openList = [];
+            snap.forEach((d) => {
+              const norm = normalizeBitacoraDoc(d.id, d.data() || {});
+              if (norm && !isBitacoraSalidaReturnedOrClosed(norm)) {
+                openList.push(norm);
+              }
+            });
+            set({ openBitacorasList: openList });
+            get().evaluateCurrentUserDutyAndGps();
+          },
+          () => {
+            hasLoadedOpenBitacoras = true;
+          }
+        );
+      } catch (_) {
+        hasLoadedOpenBitacoras = true;
+      }
+
       // Listener en tiempo real de Protocolos de Despacho (`configuracion/protocolos_despacho`)
       unsubProtocols = onSnapshot(doc(db, 'configuracion', 'protocolos_despacho'), (snap) => {
         if (snap && snap.exists()) {
@@ -2296,6 +2423,91 @@ export const useDispatchStore = create((set, get) => ({
       // 6. LISTENER Y CACHÉ DE ASISTENCIAS (`asistencia`)
       // =====================================================================
       get().subscribeAttendanceRealtime();
+
+      // =====================================================================
+      // 6B. LISTENER EN TIEMPO REAL DE SOLICITUDES DE AYUDA `SENTINEL SOS` (`sos_reportes`)
+      //     Suena exclusivamente en el `SENTINEL ONE` del Operador activo en Central (`isCentralActive`)
+      // =====================================================================
+      isFirstSosOperatorSnapshot = true;
+      const pendingSosQuery = query(
+        collection(db, 'sos_reportes'),
+        where('estado', '==', 'PENDIENTE')
+      );
+      unsubSosReportes = onSnapshot(
+        pendingSosQuery,
+        (snap) => {
+          const now = Date.now();
+          if (isFirstSosOperatorSnapshot) {
+            snap.forEach((d) => {
+              const data = d.data() || {};
+              const ts = Number(data.createdAt || data._metaTimestamp || 0);
+              if (Math.abs(now - ts) >= 45_000) {
+                notifiedOperatorSosIds.add(d.id);
+              }
+            });
+            isFirstSosOperatorSnapshot = false;
+          }
+
+          if (snap.empty) {
+            const curBanner = String(get().urgentBannerMessage || '');
+            if (curBanner.startsWith('🆘 ALERTA SOS')) {
+              set({ urgentBannerMessage: null });
+            }
+            return;
+          }
+
+          const isMeCentralOperator = Boolean(get().isCentralActive);
+          const isAirplane = Boolean(useAuthStore.getState().isAirplaneMode);
+          if (!isMeCentralOperator || isAirplane) {
+            return;
+          }
+
+          snap.forEach((d) => {
+            if (!notifiedOperatorSosIds.has(d.id)) {
+              notifiedOperatorSosIds.add(d.id);
+              const data = d.data() || {};
+              const rep = (data.reportante && typeof data.reportante === 'object') ? data.reportante : {};
+              const nombreVecino = String(rep.nombre || rep.nombreCompleto || 'VECINO').trim().toUpperCase();
+              const tipoInc = String(data.tipoIncidenteNombre || 'EMERGENCIA SOS').trim().toUpperCase();
+              const telVecino = String(rep.telefono || '').trim();
+
+              const alertTitle = `🆘 ALERTA SENTINEL SOS`;
+              const alertBody = `${nombreVecino} solicita ayuda: ${tipoInc}${telVecino ? ` (${telVecino})` : ''}`;
+
+              set({
+                urgentBannerMessage: `🆘 ALERTA SOS: ${alertBody}`
+              });
+
+              get().triggerNativeVibration('0,1000,250,1000,250,1200');
+
+              try {
+                if (typeof window !== 'undefined' && window.AndroidApp?.showLocalNotification) {
+                  window.AndroidApp.showLocalNotification(alertTitle, alertBody, 'alertas');
+                  return;
+                }
+                if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+                  window.webkit.messageHandlers.iOSApp.postMessage({
+                    action: 'showLocalNotification',
+                    title: alertTitle,
+                    body: alertBody,
+                    soundName: 'alertas'
+                  });
+                  return;
+                }
+                if (typeof window !== 'undefined' && typeof window.Audio !== 'undefined') {
+                  const src = SOUND_FILES['alerta'] || SOUND_FILES['despacho'];
+                  if (typeof src === 'string') {
+                    const audio = new window.Audio(src);
+                    audio.volume = 1.0;
+                    audio.play().catch(() => {});
+                  }
+                }
+              } catch (_) {}
+            }
+          });
+        },
+        () => {}
+      );
 
       // =====================================================================
       // 7. LISTENER EN TIEMPO REAL: COLECCIÓN `sci_incidentes` Y SUBCOLECCIONES
@@ -3209,15 +3421,22 @@ export const useDispatchStore = create((set, get) => ({
 
     const user = useAuthStore.getState().user;
     const nowTs = Date.now();
-    const callerName = String(user?.nombreBombero || user?.nombre || 'SENTINEL ONE').trim();
+    const rawFullName = String(user?.nombreBombero || user?.nombre || 'SENTINEL ONE').trim();
+    const callerName = formatShortPersonName(rawFullName).toUpperCase() || 'SENTINEL ONE';
+    const callerReg = String(user?.idRegistro || user?.idRadial || '').trim();
+    const callerComp = Number(user?.compania || 1) || 1;
+    const doorLogId = `SOL-${nowTs}`;
 
-    // Disparar puente nativo iOS inmediatamente (escribe accesos/central, configuracion/porton y RTDB con resets automáticos)
+    // Disparar puente nativo iOS inmediatamente (escribe accesos/central, configuracion/porton, solicitudes_puerta y RTDB con resets automáticos)
     let triggeredNativeIos = false;
     try {
       if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
         window.webkit.messageHandlers.iOSApp.postMessage({
           action: 'openDoor',
-          userName: callerName
+          userName: callerName,
+          idRegistro: callerReg,
+          compania: callerComp,
+          doorLogId
         });
         triggeredNativeIos = true;
       }
@@ -3260,6 +3479,8 @@ export const useDispatchStore = create((set, get) => ({
                 puerta: true,
                 timestampPuerta: nowTs,
                 solicitantePuerta: callerName,
+                idRegistroPuerta: callerReg,
+                companiaPuerta: callerComp,
                 _metaTimestamp: nowTs
               },
               { merge: true }
@@ -3268,6 +3489,24 @@ export const useDispatchStore = create((set, get) => ({
           );
           centralWritten = true;
           wroteSomething = true;
+
+          // Guardar notificación histórica canónica de quién abrió la puerta (`estado: 'abierta'`)
+          markLocalWrite('solicitudes_puerta', doorLogId, nowTs);
+          withLimit(
+            setDoc(
+              doc(db, 'solicitudes_puerta', doorLogId),
+              buildCanonicalDoorRequestDoc({
+                idSolicitud: doorLogId,
+                idRegistro: callerReg,
+                nombreBombero: callerName,
+                compania: callerComp,
+                estado: 'abierta',
+                timestamp: nowTs
+              }),
+              { merge: true }
+            ),
+            2500
+          ).catch(() => {});
 
           withLimit(
             setDoc(
@@ -3288,7 +3527,7 @@ export const useDispatchStore = create((set, get) => ({
       if (!centralWritten) {
         const fbConfig = useLicenseStore.getState().firebaseConfig;
         if (fbConfig?.projectId && fbConfig?.apiKey) {
-          const patchCentralUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/accesos/central?updateMask.fieldPaths=puerta&updateMask.fieldPaths=timestampPuerta&updateMask.fieldPaths=solicitantePuerta&updateMask.fieldPaths=_metaTimestamp`;
+          const patchCentralUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/accesos/central?updateMask.fieldPaths=puerta&updateMask.fieldPaths=timestampPuerta&updateMask.fieldPaths=solicitantePuerta&updateMask.fieldPaths=idRegistroPuerta&updateMask.fieldPaths=companiaPuerta&updateMask.fieldPaths=_metaTimestamp`;
           const restRes = await withLimit(
             fetchFirestoreWithAuth(patchCentralUrl, fbConfig.apiKey, {
               method: 'PATCH',
@@ -3298,6 +3537,8 @@ export const useDispatchStore = create((set, get) => ({
                   puerta: { booleanValue: true },
                   timestampPuerta: { integerValue: String(nowTs) },
                   solicitantePuerta: { stringValue: callerName },
+                  idRegistroPuerta: { stringValue: callerReg },
+                  companiaPuerta: { integerValue: String(callerComp) },
                   _metaTimestamp: { integerValue: String(nowTs) }
                 }
               })
@@ -3308,6 +3549,23 @@ export const useDispatchStore = create((set, get) => ({
             centralWritten = true;
             wroteSomething = true;
           }
+
+          const restDoorLogUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/solicitudes_puerta/${encodeURIComponent(doorLogId)}`;
+          fetchFirestoreWithAuth(restDoorLogUrl, fbConfig.apiKey, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fields: {
+                idSolicitud: { stringValue: doorLogId },
+                idRegistro: { stringValue: callerReg },
+                nombreBombero: { stringValue: callerName },
+                compania: { integerValue: String(callerComp) },
+                estado: { stringValue: 'abierta' },
+                timestamp: { integerValue: String(nowTs) },
+                _metaTimestamp: { integerValue: String(nowTs) }
+              }
+            })
+          }).catch(() => {});
 
           const patchPortonUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/configuracion/porton?updateMask.fieldPaths=comando&updateMask.fieldPaths=timestamp&updateMask.fieldPaths=autorizadoPor&updateMask.fieldPaths=_metaTimestamp`;
           fetchFirestoreWithAuth(patchPortonUrl, fbConfig.apiKey, {
@@ -3487,6 +3745,7 @@ export const useDispatchStore = create((set, get) => ({
           await setDoc(doc(db, 'accesos', 'central'), {
             puerta: true,
             timestampPuerta: nowTs,
+            origenPuerta: 'DESPACHO',
             solicitantePuerta: String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL'),
             _metaTimestamp: nowTs
           }, { merge: true });
@@ -3500,26 +3759,60 @@ export const useDispatchStore = create((set, get) => ({
     }
   },
 
-  // 4B. Cancelar Pre-Despacho en configuración (Idéntico a resetDispatch en SENTINEL CAD)
+  // 4B. Finalizar Pre-Despacho en configuración (ÚNICO estado terminal existente: `finalizado`; jamás existe `cancelado`)
   cancelDraftDispatchFromCentral: async (draftId) => {
     if (!draftId) return;
     const isBypass = useLicenseStore.getState().isBypassMode;
     const isReadOnly = useLicenseStore.getState().isReadOnly;
     if (isBypass || isReadOnly) return;
 
+    const cleanDraftId = String(draftId).trim();
+    const existingActive = (get().dispatches || []).find(
+      (d) =>
+        String(d?.idServicio || d?.id || '').trim() === cleanDraftId &&
+        String(d?.estado || '').toLowerCase().trim() === 'activa'
+    );
+    if (existingActive) return;
+
     const user = useAuthStore.getState().user;
     const nowTs = Date.now();
+
+    // Liberación optimista inmediata en memoria (tanto ASISTIR como NO ASISTO)
+    const currentList = get().firefightersList || [];
+    const updatedList = currentList.map((f) => {
+      if (!f || !doesEnServicioMatchDispatch(f.enServicio, cleanDraftId)) return f;
+      const fId = String(f.idRegistro || f.id || '').trim();
+      if (fId) markLocalWrite('personal', fId, nowTs);
+      return {
+        ...f,
+        enServicio: '0',
+        _metaTimestamp: nowTs,
+        _fieldTimestamps: { ...(f._fieldTimestamps || {}), enServicio: nowTs }
+      };
+    });
+    set({ firefightersList: updatedList });
+
+    if (user && doesEnServicioMatchDispatch(user.enServicio, cleanDraftId)) {
+      useAuthStore.setState((st) => ({
+        user: st.user ? { ...st.user, enServicio: '0', _metaTimestamp: nowTs } : st.user
+      }));
+    }
+
     try {
       const db = getDb();
       await ensureFirebaseAuth();
-      markLocalWrite('despachos', String(draftId), nowTs);
-      await updateDoc(doc(db, 'despachos', String(draftId)), {
-        estado: 'cancelado',
+      markLocalWrite('despachos', cleanDraftId, nowTs);
+      await updateDoc(doc(db, 'despachos', cleanDraftId), {
+        estado: 'finalizado',
         finalizadoAt: nowTs,
         operadorFinal: String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL'),
-        visibleMovil: false,
         _metaTimestamp: nowTs
       });
+      await releasePersonnelEnServicioForClosedDispatch(db, cleanDraftId, {
+        rtdb: getRtdb(),
+        localPersonnelList: currentList
+      });
+      get().evaluateCurrentUserDutyAndGps();
     } catch (_) {}
   },
 
@@ -4758,7 +5051,9 @@ export const useDispatchStore = create((set, get) => ({
       unsubAsistencia,
       unsubCentralInterCorps,
       unsubCentralSciRequests,
-      unsubCentralSciIncidents
+      unsubCentralSciIncidents,
+      unsubSosReportes,
+      unsubOpenBitacoras
     ].forEach(unsub => {
       if (unsub) {
         try { unsub(); } catch (e) {}
@@ -4780,6 +5075,9 @@ export const useDispatchStore = create((set, get) => ({
     unsubCentralInterCorps = null;
     unsubCentralSciRequests = null;
     unsubCentralSciIncidents = null;
+    unsubSosReportes = null;
+    unsubOpenBitacoras = null;
+    hasLoadedOpenBitacoras = false;
     activeSubscribedProjectId = '';
     lastRestHydrationTs = 0;
     set({ isLoading: false });
