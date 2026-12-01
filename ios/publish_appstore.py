@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.1"
-TARGET_BUILD_NUMBER = "3041"
+TARGET_VERSION = "3.3.2"
+TARGET_BUILD_NUMBER = "3043"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL ONE V.3.3.1:\n"
-    "- Módulo médico integrado con autocompletado de historial clínico, múltiples pestañas de pacientes y monitoreo en tiempo real.\n"
-    "- Soporte para claves de apoyo intercomunal (ej. 10-12 x 10-0), botón NO ASISTO en alertas push y Red Comunitaria SENTINEL SOS.\n"
-    "- Optimización de sincronización en vivo y rendimiento general."
+    "SENTINEL ONE V.3.3.2:\n"
+    "- Visualización conjunta del ciclo anual de asistencia en curso y el ciclo anterior del 1 al 8 de diciembre (con indicadores de habilitación e historial por ciclo).\n"
+    "- Sincronización incremental de asistencias y optimización profunda de consumo de red y batería.\n"
+    "- Mejoras de estabilidad en tiempo real en módulos operativos integrados."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -484,8 +484,8 @@ def main():
 
         tf_whats_new = (
             f"SENTINEL ONE V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
-            "Módulo médico actualizado (Floating Labels, multi-paciente, historial clínico y monitoreo en tiempo real), "
-            "claves de apoyo 10-12 x clave, botón NO ASISTO en notificaciones push, SENTINEL SOS y audio al 100%."
+            "Visualización conjunta de asistencia del ciclo en curso y ciclo anterior del 1 al 8 de diciembre (VOTA / CARGO + historial por ciclo), "
+            "sincronización Delta ultra ligera sin consumo innecesario de lecturas y audio al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
         existing_locales = {}

@@ -121,7 +121,7 @@ function resolveAabPath() {
 export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
-  releaseNotes = 'SENTINEL ONE V3.3.1: Integración de monitor multiparámetro EDAN iM20 por Wi-Fi con SENTINEL NAV y SENTINEL MED, fichas multi-paciente con autocompletado e historial clínico en tiempo real, soporte de claves 10-12 x clave, Red Comunitaria SENTINEL SOS y optimizaciones de rendimiento.'
+  releaseNotes = 'SENTINEL ONE V3.3.2: Visualización conjunta del ciclo de asistencia en curso y el ciclo anterior durante la semana electoral (1 al 8 de diciembre, con estado VOTA / CARGO e historial por ciclo), sincronización Delta de asistencias y optimización extrema de lecturas y consumo de red.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -205,7 +205,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.1 (${versionCode})`,
+        name: `3.3.2 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

@@ -465,6 +465,7 @@ export const MainHomeView = ({
   const [sciChatInputText, setSciChatInputText] = useState('');
   const [sendingSciChat, setSendingSciChat] = useState(false);
   const [attendanceHistoryFilter, setAttendanceHistoryFilter] = useState('aprobados'); // 'aprobados' | 'por_aprobar'
+  const [selectedAttendanceCycleView, setSelectedAttendanceCycleView] = useState('current'); // 'current' | 'previous'
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState('TODAS');
   const [selectedBomberoModal, setSelectedBomberoModal] = useState(null);
   const [selectedAttendanceModal, setSelectedAttendanceModal] = useState(null);
@@ -6269,7 +6270,8 @@ export const MainHomeView = ({
   const attendanceComputed = useMemo(() => {
     const now = new Date();
     const currentCycleYear = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-    const isDecember8th = now.getMonth() === 11 && now.getDate() === 8;
+    // Ventana electoral institucional: del 1 al 8 de diciembre se muestran ambos ciclos juntos (ciclo en curso + ciclo anterior con VOTA / CARGO)
+    const isDecemberVotingWindow = now.getMonth() === 11 && now.getDate() >= 1 && now.getDate() <= 8;
 
     const rawItems = Array.isArray(attendanceList) ? attendanceList : [];
 
@@ -6294,6 +6296,8 @@ export const MainHomeView = ({
         }
       } else if (idStr.startsWith(String(currentCycleYear))) {
         historyWithCycle.push({ row, cycleYear: currentCycleYear });
+      } else if (idStr.startsWith(String(currentCycleYear - 1))) {
+        historyWithCycle.push({ row, cycleYear: currentCycleYear - 1 });
       }
     });
 
@@ -6318,8 +6322,15 @@ export const MainHomeView = ({
     const currentStats = calculateCycleStats(currentCycleRows);
     const prevCycleStats = calculateCycleStats(prevCycleRows);
 
-    // 5. Historial Aprobados
-    const displayedApprovedHistory = currentCycleRows.filter((row) => {
+    const activeHistoryCycleYear =
+      isDecemberVotingWindow && selectedAttendanceCycleView === 'previous'
+        ? currentCycleYear - 1
+        : currentCycleYear;
+    const activeApprovedPool =
+      activeHistoryCycleYear === currentCycleYear - 1 ? prevCycleRows : currentCycleRows;
+
+    // 5. Historial Aprobados (del ciclo seleccionado; fuera del 1-8 dic es siempre el ciclo actual)
+    const displayedApprovedHistory = activeApprovedPool.filter((row) => {
       const st = String(row.userEstado || row.estado || '').trim().toUpperCase();
       if (!st || st === 'NO_REGISTRA' || st === 'NO REGISTRA') return false;
       const isAbono = isAbonoValue(row.userAbono, row.clave, row.tipo);
@@ -6336,9 +6347,13 @@ export const MainHomeView = ({
         const parsedDate = parseAttendanceDate(row.fecha);
         const idStr = String(row.idLista || row.id || '').trim();
         if (parsedDate && !isNaN(parsedDate.getTime())) {
-          return getCycleYear(parsedDate) === currentCycleYear;
+          const rowCycle = getCycleYear(parsedDate);
+          if (isDecemberVotingWindow) {
+            return rowCycle === activeHistoryCycleYear;
+          }
+          return rowCycle === currentCycleYear;
         }
-        return idStr.startsWith(String(currentCycleYear)) || true;
+        return idStr.startsWith(String(activeHistoryCycleYear)) || !isDecemberVotingWindow;
       })
       .sort((a, b) => {
         const numA = parseInt(String(a.idLista || a.id || '').replace(/\D/g, ''), 10) || 0;
@@ -6348,18 +6363,20 @@ export const MainHomeView = ({
 
     return {
       currentCycleYear,
-      isDecember8th,
+      activeHistoryCycleYear,
+      isDecemberVotingWindow,
       ...currentStats,
       prevCycleStats,
       displayedApprovedHistory,
       pendingApprovalHistory
     };
-  }, [attendanceList]);
+  }, [attendanceList, selectedAttendanceCycleView]);
 
   const renderAsistenciaTab = () => {
     const {
       currentCycleYear,
-      isDecember8th,
+      activeHistoryCycleYear,
+      isDecemberVotingWindow,
       totalObligatorias,
       obligatoriasAsistidas,
       totalAbonosAsiste,
@@ -6490,12 +6507,24 @@ export const MainHomeView = ({
     return (
       <View style={styles.tabScrollContainer}>
         {/* 1. Tarjeta Resumen Anual idéntica a AsistenciaTab en TabScreens.kt (líneas 3601-3695) */}
-        <View
+        <TouchableOpacity
+          activeOpacity={isDecemberVotingWindow ? 0.85 : 1}
+          disabled={!isDecemberVotingWindow}
+          onPress={() => {
+            if (!isDecemberVotingWindow) return;
+            triggerHaptic('light');
+            setSelectedAttendanceCycleView('current');
+          }}
           style={[
             styles.glassCard,
             {
               backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.15)' : 'rgba(15, 23, 42, 0.12)',
+              borderColor:
+                isDecemberVotingWindow && selectedAttendanceCycleView === 'current'
+                  ? 'rgba(239, 68, 68, 0.55)'
+                  : isDarkMode
+                    ? 'rgba(255, 255, 255, 0.15)'
+                    : 'rgba(15, 23, 42, 0.12)',
               borderRadius: 24,
               paddingHorizontal: 14,
               paddingVertical: 12,
@@ -6608,16 +6637,26 @@ export const MainHomeView = ({
               </View>
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
 
-        {/* Tarjeta Ciclo Anterior (8 de Diciembre, TabScreens.kt líneas 3697-3819) */}
-        {isDecember8th ? (
-          <View
+        {/* Tarjeta Ciclo Anterior (Del 1 al 8 de Diciembre — período electoral institucional) */}
+        {isDecemberVotingWindow ? (
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => {
+              triggerHaptic('light');
+              setSelectedAttendanceCycleView('previous');
+            }}
             style={[
               styles.glassCard,
               {
                 backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.15)' : 'rgba(15, 23, 42, 0.12)',
+                borderColor:
+                  selectedAttendanceCycleView === 'previous'
+                    ? 'rgba(239, 68, 68, 0.55)'
+                    : isDarkMode
+                      ? 'rgba(255, 255, 255, 0.15)'
+                      : 'rgba(15, 23, 42, 0.12)',
                 borderRadius: 24,
                 paddingHorizontal: 14,
                 paddingVertical: 12,
@@ -6725,14 +6764,14 @@ export const MainHomeView = ({
                 </View>
               </View>
             </View>
-          </View>
+          </TouchableOpacity>
         ) : null}
 
         {/* Fila HISTORIAL + Botones Aprobados / Por aprobar + Sincronizar */}
         <View style={styles.historialHeaderRow}>
           <View style={styles.historialLeftGroup}>
             <Text style={[styles.historialTitle, { color: isDarkMode ? '#FFFFFF' : '#0F172A' }]}>
-              HISTORIAL
+              {isDecemberVotingWindow ? `HISTORIAL ${activeHistoryCycleYear}` : 'HISTORIAL'}
             </Text>
 
             <View

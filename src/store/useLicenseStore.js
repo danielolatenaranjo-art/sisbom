@@ -10,10 +10,19 @@ import { normalizeSaasClientDoc } from '../shared/sentinelCore';
 
 const CACHE_KEY = '@sentinel_one_v3_license_cache';
 const LOGO_DATA_URI_KEY = '@sentinel_one_v3_logo_data_uri';
+const LAST_SILENT_SYNC_TS_KEY = '@sentinel_one_v3_last_silent_lic_sync_ts';
+const SILENT_SYNC_MIN_INTERVAL_MS = 12 * 60 * 60 * 1000; // Máx 1 refresco silencioso cada 12h
 
-// Guardas anti-bucle para refresco silencioso en segundo plano (máx 1 vez por arranque o cada 5 min)
 let silentSyncInFlight = false;
-let lastSilentSyncTs = 0;
+let lastSilentSyncTs = (() => {
+  try {
+    return typeof window !== 'undefined' && window.localStorage
+      ? Number(window.localStorage.getItem(LAST_SILENT_SYNC_TS_KEY) || 0)
+      : 0;
+  } catch (_) {
+    return 0;
+  }
+})();
 
 function isIosRuntime() {
   return (
@@ -45,7 +54,7 @@ function parseFirestoreDocFields(docJson) {
   return out;
 }
 
-async function resolveTenantStationOverrides(licenseKey, clientFbConfig) {
+async function resolveTenantStationOverrides(licenseKey, clientFbConfig, baseNormalizedClient = null) {
   if (!clientFbConfig || !clientFbConfig.projectId || !clientFbConfig.apiKey) {
     return { tenantSaasFields: null, stationPois: [] };
   }
@@ -54,7 +63,7 @@ async function resolveTenantStationOverrides(licenseKey, clientFbConfig) {
   let tenantSaasFields = null;
   const stationPois = [];
 
-  // 1. Intentar leer `saas_clientes/{licenseKey}` desde el proyecto propio de la institución (igual que SENTINEL CAD y SENTINEL NAV)
+  // 1. Intentar leer `saas_clientes/{licenseKey}` desde el proyecto propio de la institución (1 sola lectura directa)
   if (licenseKey) {
     try {
       const tenantSaasUrl = `https://firestore.googleapis.com/v1/projects/${projId}/databases/(default)/documents/saas_clientes/${encodeURIComponent(licenseKey)}?key=${apiKey}`;
@@ -68,7 +77,29 @@ async function resolveTenantStationOverrides(licenseKey, clientFbConfig) {
     } catch (_) {}
   }
 
-  // 2. Respaldo dinámico desde `puntos_interes` (igual que `resolveUnitStationCoords` en SENTINEL NAV)
+  // Verificar si `saas_clientes` (central o tenant) ya trae coordenadas válidas de cuartel para NO descargar todos los `puntos_interes`
+  const mergedPreview = tenantSaasFields
+    ? normalizeSaasClientDoc(licenseKey, {
+        ...(baseNormalizedClient || {}),
+        ...tenantSaasFields,
+        firebaseConfig: clientFbConfig
+      })
+    : baseNormalizedClient;
+  const hasMainCoords =
+    parseValidCoord(mergedPreview?.cuartelGeneral?.lat ?? mergedPreview?.lat) !== null &&
+    parseValidCoord(mergedPreview?.cuartelGeneral?.lng ?? mergedPreview?.lng) !== null;
+  const previewComps = Object.values(mergedPreview?.companias || mergedPreview?.cuarteles || {});
+  const allCompsHaveCoords =
+    previewComps.length > 0 &&
+    previewComps.every(
+      (c) => c && parseValidCoord(c.lat) !== null && parseValidCoord(c.lng) !== null
+    );
+
+  if (hasMainCoords && (previewComps.length === 0 || allCompsHaveCoords)) {
+    return { tenantSaasFields, stationPois };
+  }
+
+  // 2. Respaldo dinámico desde `puntos_interes` únicamente cuando la licencia no define coordenadas de cuartel
   try {
     const poisUrl = `https://firestore.googleapis.com/v1/projects/${projId}/databases/(default)/documents/puntos_interes?pageSize=250&key=${apiKey}`;
     const pRes = await fetchFirestoreWithAuth(poisUrl, apiKey);
@@ -475,13 +506,20 @@ export const useLicenseStore = create((set, get) => ({
 
   refreshStationMetadataSilently: async (explicitKey = '') => {
     const now = Date.now();
-    if (silentSyncInFlight || now - lastSilentSyncTs < 30000) return false;
+    if (silentSyncInFlight || (lastSilentSyncTs > 0 && now - lastSilentSyncTs < SILENT_SYNC_MIN_INTERVAL_MS)) {
+      return false;
+    }
     const state = get();
     const key = String(explicitKey || state.licenseKey || '').trim().toUpperCase();
     if (!key) return false;
 
     silentSyncInFlight = true;
     lastSilentSyncTs = now;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(LAST_SILENT_SYNC_TS_KEY, String(now));
+      }
+    } catch (_) {}
     try {
       return await get().validateLicense(key, true);
     } catch (_) {
@@ -572,7 +610,11 @@ export const useLicenseStore = create((set, get) => ({
       }
 
       // Fusionar coordenadas y metadatos canónicos desde `saas_clientes/{key}` y `puntos_interes` del proyecto de la institución (igual que SENTINEL CAD y SENTINEL NAV)
-      const { tenantSaasFields, stationPois } = await resolveTenantStationOverrides(key, clientFbConfig);
+      const { tenantSaasFields, stationPois } = await resolveTenantStationOverrides(
+        key,
+        clientFbConfig,
+        normalizedClient
+      );
       if (tenantSaasFields) {
         const mergedNorm = normalizeSaasClientDoc(key, {
           ...parsedFields,

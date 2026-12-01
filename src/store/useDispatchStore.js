@@ -4,6 +4,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   collection,
   doc,
+  documentId,
+  limit,
+  orderBy,
   query,
   where,
   onSnapshot,
@@ -1317,17 +1320,14 @@ export const useDispatchStore = create((set, get) => ({
         }
       } catch (_) {}
 
-      // Reconexión automática en iOS WKWebView y Android únicamente tras caída real de listeners, cambio a online o retorno >= 30s desde segundo plano
+      // Reconexión inteligente sin destruir listeners activos (`onSnapshot` conserva su `resumeToken` y consume 0 lecturas si nada cambió)
       const handleAppWakeOrNetworkResume = (reason, bgDurationMs = 0) => {
         const missingListeners = !unsubDespachos || !unsubCentral || !unsubPersonal || !unsubVehiculos || !unsubAlertas;
-        if (
-          missingListeners ||
-          reason === 'online' ||
-          bgDurationMs >= 30000
-        ) {
+        if (missingListeners) {
           get().reconnectRealtimeConnection(reason);
-        } else if (bgDurationMs >= 5000) {
+        } else if (reason === 'online' || bgDurationMs >= 60000) {
           ensureFirebaseAuth(null, null, null, false).catch(() => {});
+          reconnectFirebaseNetwork(false).catch(() => {});
         }
       };
 
@@ -2203,23 +2203,33 @@ export const useDispatchStore = create((set, get) => ({
     }
   },
 
-  // Reconexión limpia de canales Long-Polling + refresco de token + re-suscripción de listeners sin perder estado ni disparar falsas alarmas
+  // Reconexión limpia preservando listeners activos cuando siguen vivos (evita re-descargar colecciones completas)
   reconnectRealtimeConnection: async (reason = 'resume') => {
     const now = Date.now();
-    if ((now - lastReconnectAttemptTs) < 15000) {
+    if ((now - lastReconnectAttemptTs) < 20000) {
       return;
     }
     lastReconnectAttemptTs = now;
     try {
       const fbConfig = useLicenseStore.getState().firebaseConfig;
       if (!fbConfig || !fbConfig.projectId || !fbConfig.apiKey) return;
-      console.log(`🔄 [SENTINEL ONE] Reconectando Firebase en vivo (${reason})...`);
 
-      get().hydrateFromFirestoreRest(false);
-      useAuthStore.getState().refreshUserProfile?.().catch?.(() => {});
+      const hasAllListeners = Boolean(
+        unsubDespachos &&
+        unsubCentral &&
+        unsubPersonal &&
+        unsubVehiculos &&
+        unsubAlertas
+      );
+      if (hasAllListeners && activeSubscribedProjectId === fbConfig.projectId) {
+        await ensureFirebaseAuth(null, null, null, false).catch(() => {});
+        await reconnectFirebaseNetwork(false).catch(() => {});
+        return;
+      }
 
-      await reconnectFirebaseNetwork(true);
-      await get().subscribeRealtime(true);
+      console.log(`🔄 [SENTINEL ONE] Re-suscribiendo listeners caídos (${reason})...`);
+      await reconnectFirebaseNetwork(false).catch(() => {});
+      await get().subscribeRealtime(false);
     } catch (e) {
       console.warn('⚠️ [SENTINEL ONE] Error en reconnectRealtimeConnection:', e?.message || e);
     }
@@ -2251,8 +2261,13 @@ export const useDispatchStore = create((set, get) => ({
         set({ isLoading: true });
       }
 
-      // Disparar en paralelo la hidratación HTTP/2 REST de las 5 colecciones mientras conecta el SDK en tiempo real
-      get().hydrateFromFirestoreRest(false);
+      // Respaldo diferido: solo ejecutar hidratación REST si tras 4.5s los canales onSnapshot aún no entregaron primer snapshot
+      const snapshotBaselineTs = lastSnapshotReceivedTs;
+      setTimeout(() => {
+        if (lastSnapshotReceivedTs === snapshotBaselineTs) {
+          get().hydrateFromFirestoreRest(false);
+        }
+      }, 4500);
 
       await reinitFirebaseWithConfig(fbConfig);
 
@@ -3151,35 +3166,109 @@ export const useDispatchStore = create((set, get) => ({
         if (item?.idLista) cachedById.set(String(item.idLista).trim(), item);
       });
 
-      let rawSheetDocs = [];
+      const wmKey = `@sentinel_one_v3_att_wm_v4_${userId}`;
+      let savedWmTs = 0;
       try {
-        const snap = await getDocs(collection(db, 'asistencia'));
-        snap.forEach((d) => {
-          rawSheetDocs.push({ id: d.id, data: d.data() || {} });
-        });
+        savedWmTs = Number(
+          (typeof window !== 'undefined' && window.localStorage?.getItem(wmKey)) ||
+            (await AsyncStorage.getItem(wmKey)) ||
+            0
+        );
       } catch (_) {}
 
-      // Respaldo por REST si getDocs falla en iOS WKWebView
-      if (rawSheetDocs.length === 0) {
+      const canUseDelta = isInitDone && cachedList.length > 0 && savedWmTs > 0;
+      let rawSheetDocs = [];
+      let usedDeltaQuery = false;
+
+      try {
+        if (canUseDelta) {
+          usedDeltaQuery = true;
+          let maxCachedAttId = '';
+          cachedList.forEach((it) => {
+            const cid = String(it?.idLista || it?.id || '').trim();
+            if (/^\d{4}-\d+$/.test(cid) && cid > maxCachedAttId) maxCachedAttId = cid;
+          });
+          const tasks = [getDocs(query(collection(db, 'asistencia'), where('_metaTimestamp', '>', savedWmTs)))];
+          if (maxCachedAttId) {
+            tasks.push(getDocs(query(collection(db, 'asistencia'), where(documentId(), '>', maxCachedAttId))));
+          }
+          const snaps = await Promise.all(tasks);
+          const seenRawIds = new Set();
+          snaps.forEach((sItem) => {
+            sItem.forEach((d) => {
+              if (!seenRawIds.has(d.id)) {
+                seenRawIds.add(d.id);
+                rawSheetDocs.push({ id: d.id, data: d.data() || {} });
+              }
+            });
+          });
+        } else {
+          const curYr = new Date().getFullYear();
+          const [metaSnap, cycleSnap] = await Promise.all([
+            getDocs(query(collection(db, 'asistencia'), orderBy('_metaTimestamp', 'desc'), limit(80))).catch(() => null),
+            getDocs(query(collection(db, 'asistencia'), where(documentId(), '>=', `${curYr}-00000`))).catch(() => null)
+          ]);
+          const seenRawIds = new Set();
+          [metaSnap, cycleSnap].forEach((sItem) => {
+            if (!sItem) return;
+            sItem.forEach((d) => {
+              if (!seenRawIds.has(d.id)) {
+                seenRawIds.add(d.id);
+                rawSheetDocs.push({ id: d.id, data: d.data() || {} });
+              }
+            });
+          });
+        }
+      } catch (_) {
+        usedDeltaQuery = false;
+      }
+
+      // Respaldo por REST si getDocs falla en iOS WKWebView (solo en carga inicial vacía, cubriendo ciclo anterior y actual)
+      if (!usedDeltaQuery && rawSheetDocs.length === 0) {
         try {
           const fbConfig = useLicenseStore.getState().firebaseConfig;
           if (fbConfig && fbConfig.projectId && fbConfig.apiKey) {
             const baseUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents`;
-            const res = await fetchFirestoreWithAuth(`${baseUrl}/asistencia?pageSize=200`, fbConfig.apiKey);
+            const curYr = new Date().getFullYear();
+            const res = await fetchFirestoreWithAuth(`${baseUrl}:runQuery`, fbConfig.apiKey, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                structuredQuery: {
+                  from: [{ collectionId: 'asistencia' }],
+                  where: {
+                    fieldFilter: {
+                      field: { fieldPath: '__name__' },
+                      op: 'GREATER_THAN_OR_EQUAL',
+                      value: {
+                        referenceValue: `projects/${fbConfig.projectId}/databases/(default)/documents/asistencia/${curYr}-00000`
+                      }
+                    }
+                  }
+                }
+              })
+            });
             if (res && res.ok) {
-              const rJson = await res.json();
-              rawSheetDocs = (rJson?.documents || []).map((docItem) => {
-                const fields = docItem?.fields || {};
-                const parsed = {};
-                for (const k of Object.keys(fields)) parsed[k] = parseFirestoreValue(fields[k]);
-                return { id: docItem.name.split('/').pop(), data: parsed };
-              });
+              const rows = await res.json();
+              if (Array.isArray(rows)) {
+                rows.forEach((entry) => {
+                  const docItem = entry?.document;
+                  if (!docItem?.name) return;
+                  const fields = docItem.fields || {};
+                  const parsed = {};
+                  for (const k of Object.keys(fields)) parsed[k] = parseFirestoreValue(fields[k]);
+                  rawSheetDocs.push({ id: docItem.name.split('/').pop(), data: parsed });
+                });
+              }
             }
           }
         } catch (_) {}
       }
 
+      let nextWatermarkTs = savedWmTs;
       const sheets = rawSheetDocs.map(({ id, data }) => {
+        const docTs = Number(data?._metaTimestamp || 0);
+        if (docTs > nextWatermarkTs) nextWatermarkTs = docTs;
         const normalized = normalizeAttendanceSheetDoc(id, data);
         const existingCached = cachedById.get(String(normalized.idLista).trim());
         // Ley #4: Mayor Timestamp Gana en caché de listas de asistencia
@@ -3285,13 +3374,32 @@ export const useDispatchStore = create((set, get) => ({
         }
       }
 
-      const validSheets = sheets
-        .filter((s) => s.userEstado && s.userEstado !== 'NO_REGISTRA')
+      const mergedValidById = new Map();
+      if (usedDeltaQuery) {
+        cachedList.forEach((item) => {
+          if (item?.idLista && item.userEstado && item.userEstado !== 'NO_REGISTRA') {
+            mergedValidById.set(String(item.idLista).trim(), item);
+          }
+        });
+      }
+      sheets.forEach((s) => {
+        const lid = String(s?.idLista || '').trim();
+        if (!lid) return;
+        if (s.userEstado && s.userEstado !== 'NO_REGISTRA') {
+          mergedValidById.set(lid, s);
+        } else {
+          mergedValidById.delete(lid);
+        }
+      });
+
+      const validSheets = Array.from(mergedValidById.values())
         .sort((a, b) => {
           const numA = parseInt(String(a.idLista).replace(/\D/g, ''), 10) || 0;
           const numB = parseInt(String(b.idLista).replace(/\D/g, ''), 10) || 0;
           return numB - numA;
         });
+
+      const finalWm = Math.max(nextWatermarkTs, Date.now() - 60000);
 
       set({
         attendanceList: validSheets,
@@ -3307,6 +3415,7 @@ export const useDispatchStore = create((set, get) => ({
           window.localStorage.setItem(cacheKey, serializedValid);
           window.localStorage.setItem(statusMapKey, serializedMap);
           window.localStorage.setItem(initDoneKey, '1');
+          window.localStorage.setItem(wmKey, String(finalWm));
         }
       } catch (_) {}
 
@@ -3314,7 +3423,8 @@ export const useDispatchStore = create((set, get) => ({
         await Promise.all([
           AsyncStorage.setItem(cacheKey, serializedValid),
           AsyncStorage.setItem(statusMapKey, serializedMap),
-          AsyncStorage.setItem(initDoneKey, '1')
+          AsyncStorage.setItem(initDoneKey, '1'),
+          AsyncStorage.setItem(wmKey, String(finalWm))
         ]);
       } catch (_) {}
     } catch (err) {

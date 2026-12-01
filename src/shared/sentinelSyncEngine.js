@@ -15,6 +15,8 @@ import {
   collection,
   query,
   where,
+  orderBy,
+  limit,
   getDocs,
   documentId
 } from 'firebase/firestore';
@@ -810,28 +812,63 @@ export async function generateNextCanonicalDispatchId(
     }
   };
 
+  let hintSeq = 0;
+  if (Array.isArray(localDispatches)) {
+    localDispatches.forEach((s) => {
+      const sId = String(s?.id || s?.idDespacho || s?.idServicio || '').trim();
+      const p = parseDispatchIdParts(sId, targetYear);
+      if (p && p.year === targetYear && p.seq > hintSeq) hintSeq = p.seq;
+    });
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const localHint = parseInt(localStorage.getItem(`${storageKeyPrefix}_${targetYear}`) || '0', 10);
+      if (!isNaN(localHint) && localHint > hintSeq && localHint < 100000) hintSeq = localHint;
+    } catch (_) {}
+  }
+
   if (db) {
     try {
       if (typeof ensureAuthFn === 'function') {
         await ensureAuthFn().catch(() => {});
       }
-      const startId = `${targetYear}-0000`;
-      const endId = `${targetYear}-99999`;
-      const q = query(
-        collection(db, 'despachos'),
-        where(documentId(), '>=', startId),
-        where(documentId(), '<=', endId)
-      );
-      const snap = await getDocs(q);
-      firestoreOk = true;
-      snap.forEach((docSnap) => {
-        inspectRecord(docSnap.id, docSnap.data() || {}, true);
-      });
+      // 1) Consultar últimos 8 modificados por _metaTimestamp DESC (índice automático universal de Firestore)
+      try {
+        const metaQ = query(collection(db, 'despachos'), orderBy('_metaTimestamp', 'desc'), limit(8));
+        const metaSnap = await getDocs(metaQ);
+        firestoreOk = true;
+        metaSnap.forEach((docSnap) => {
+          inspectRecord(docSnap.id, docSnap.data() || {}, true);
+        });
+      } catch (_) {}
 
-      // Respaldo V2 si el cuerpo aún mantiene documentos con ID numérico puro ("1".."999")
-      if (snap.empty) {
-        const fullSnap = await getDocs(collection(db, 'despachos'));
-        fullSnap.forEach((docSnap) => {
+      // 2) Sondeo por clave primaria ASCENDING (__name__ ASC, sin requerir índice __name__ DESC)
+      const effectiveFloor = Math.max(0, Math.max(hintSeq, maxSeq) - 5);
+      const endId = `${targetYear}-99999`;
+      if (effectiveFloor > 0) {
+        const floorId = `${targetYear}-${String(effectiveFloor).padStart(5, '0')}`;
+        const ascSnap = await getDocs(
+          query(collection(db, 'despachos'), where(documentId(), '>=', floorId), where(documentId(), '<=', endId))
+        );
+        firestoreOk = true;
+        if (!ascSnap.empty) {
+          ascSnap.forEach((docSnap) => {
+            inspectRecord(docSnap.id, docSnap.data() || {}, true);
+          });
+        } else {
+          const fullYearSnap = await getDocs(
+            query(collection(db, 'despachos'), where(documentId(), '>=', `${targetYear}-00000`), where(documentId(), '<=', endId))
+          );
+          fullYearSnap.forEach((docSnap) => {
+            inspectRecord(docSnap.id, docSnap.data() || {}, true);
+          });
+        }
+      } else {
+        const fullYearSnap = await getDocs(
+          query(collection(db, 'despachos'), where(documentId(), '>=', `${targetYear}-00000`), where(documentId(), '<=', endId))
+        );
+        firestoreOk = true;
+        fullYearSnap.forEach((docSnap) => {
           inspectRecord(docSnap.id, docSnap.data() || {}, true);
         });
       }
@@ -921,27 +958,63 @@ export async function generateNextCanonicalBitacoraId(
     }
   };
 
+  let hintSeq = 0;
+  if (localBitacoras && typeof localBitacoras.forEach === 'function') {
+    localBitacoras.forEach((b) => {
+      const bId = String(b?.idSalida || b?.ID || b?.id || '').trim();
+      const p = parseBitacoraIdParts(bId, targetYear);
+      if (p && p.year === targetYear && p.seq > hintSeq) hintSeq = p.seq;
+    });
+  }
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const localHint = parseInt(localStorage.getItem(`${storageKeyPrefix}_${targetYear}`) || '0', 10);
+      if (!isNaN(localHint) && localHint > hintSeq && localHint < 100000) hintSeq = localHint;
+    } catch (_) {}
+  }
+
   if (db) {
     try {
       if (typeof ensureAuthFn === 'function') {
         await ensureAuthFn().catch(() => {});
       }
-      const startId = `${targetYear}-0000`;
-      const endId = `${targetYear}-99999`;
-      const q = query(
-        collection(db, 'bitacora'),
-        where(documentId(), '>=', startId),
-        where(documentId(), '<=', endId)
-      );
-      const snap = await getDocs(q);
-      firestoreOk = true;
-      snap.forEach((docSnap) => {
-        inspectRecord(docSnap.id, docSnap.data() || {}, true);
-      });
+      // 1) Consultar últimos 8 modificados por _metaTimestamp DESC (índice automático universal)
+      try {
+        const metaQ = query(collection(db, 'bitacora'), orderBy('_metaTimestamp', 'desc'), limit(8));
+        const metaSnap = await getDocs(metaQ);
+        firestoreOk = true;
+        metaSnap.forEach((docSnap) => {
+          inspectRecord(docSnap.id, docSnap.data() || {}, true);
+        });
+      } catch (_) {}
 
-      if (snap.empty) {
-        const fullSnap = await getDocs(collection(db, 'bitacora'));
-        fullSnap.forEach((docSnap) => {
+      // 2) Sondeo por clave primaria ASCENDING (__name__ ASC, sin requerir índice __name__ DESC)
+      const effectiveFloor = Math.max(0, Math.max(hintSeq, maxSeq) - 5);
+      const endId = `${targetYear}-99999`;
+      if (effectiveFloor > 0) {
+        const floorId = `${targetYear}-${String(effectiveFloor).padStart(5, '0')}`;
+        const ascSnap = await getDocs(
+          query(collection(db, 'bitacora'), where(documentId(), '>=', floorId), where(documentId(), '<=', endId))
+        );
+        firestoreOk = true;
+        if (!ascSnap.empty) {
+          ascSnap.forEach((docSnap) => {
+            inspectRecord(docSnap.id, docSnap.data() || {}, true);
+          });
+        } else {
+          const fullYearSnap = await getDocs(
+            query(collection(db, 'bitacora'), where(documentId(), '>=', `${targetYear}-00000`), where(documentId(), '<=', endId))
+          );
+          fullYearSnap.forEach((docSnap) => {
+            inspectRecord(docSnap.id, docSnap.data() || {}, true);
+          });
+        }
+      } else {
+        const fullYearSnap = await getDocs(
+          query(collection(db, 'bitacora'), where(documentId(), '>=', `${targetYear}-00000`), where(documentId(), '<=', endId))
+        );
+        firestoreOk = true;
+        fullYearSnap.forEach((docSnap) => {
           inspectRecord(docSnap.id, docSnap.data() || {}, true);
         });
       }
