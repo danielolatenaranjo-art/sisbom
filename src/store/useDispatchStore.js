@@ -33,7 +33,9 @@ import {
   reinitFirebaseWithConfig,
   DEFAULT_FIREBASE_CONFIG,
   parseFirestoreValue,
-  fetchFirestoreWithAuth
+  fetchFirestoreWithAuth,
+  getAccurateEpochMs,
+  ensureAccurateEpochMs
 } from '../config/firebase';
 import {
   formatEpochToHHMM,
@@ -1709,7 +1711,16 @@ export const useDispatchStore = create((set, get) => ({
     const openBitacoras = get().openBitacorasList || [];
     const vehiclesList = get().vehiclesList || [];
 
-    const crewSalida = isFirefighterIdentifiedInOpenSalida(latestUser, openBitacoras);
+    const activeServiceIdsSet = new Set(
+      activeList
+        .map((d) => String(d?.idServicio || d?.id || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+
+    const crewSalida = isFirefighterIdentifiedInOpenSalida(latestUser, openBitacoras, {
+      activeServiceIdsSet,
+      vehiclesList
+    });
     const rawSvc = String(latestUser.enServicio || '0').trim();
     let effectiveDutyId = '';
 
@@ -3450,7 +3461,7 @@ export const useDispatchStore = create((set, get) => ({
     const user = useAuthStore.getState().user;
     if (!user) return { success: false };
 
-    const nowTs = Date.now();
+    const nowTs = await ensureAccurateEpochMs();
     const solId = String(nowTs);
 
     const words = String(user.nombreBombero || 'BOMBERO').trim().split(/\s+/).filter(Boolean);
@@ -3530,15 +3541,15 @@ export const useDispatchStore = create((set, get) => ({
     if (isBypass || isReadOnly) return { success: true };
 
     const user = useAuthStore.getState().user;
-    const nowTs = Date.now();
+    const nowTs = await ensureAccurateEpochMs();
     const rawFullName = String(user?.nombreBombero || user?.nombre || 'SENTINEL ONE').trim();
     const callerName = formatShortPersonName(rawFullName).toUpperCase() || 'SENTINEL ONE';
     const callerReg = String(user?.idRegistro || user?.idRadial || '').trim();
     const callerComp = Number(user?.compania || 1) || 1;
     const doorLogId = `SOL-${nowTs}`;
 
-    // Disparar puente nativo iOS inmediatamente (escribe accesos/central, configuracion/porton, solicitudes_puerta y RTDB con resets automáticos)
-    let triggeredNativeIos = false;
+    // Disparar puente nativo iOS/Android inmediatamente (escribe accesos/central, configuracion/porton, solicitudes_puerta y RTDB con resets automáticos y reloj calibrado)
+    let triggeredNativeBridge = false;
     try {
       if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
         window.webkit.messageHandlers.iOSApp.postMessage({
@@ -3546,16 +3557,20 @@ export const useDispatchStore = create((set, get) => ({
           userName: callerName,
           idRegistro: callerReg,
           compania: callerComp,
-          doorLogId
+          doorLogId,
+          accurateTs: nowTs
         });
-        triggeredNativeIos = true;
+        triggeredNativeBridge = true;
+      } else if (typeof window !== 'undefined' && typeof window.AndroidApp?.openDoor === 'function') {
+        window.AndroidApp.openDoor(callerName, callerReg, String(callerComp), doorLogId, String(nowTs));
+        triggeredNativeBridge = true;
       }
     } catch (_) {}
 
     const withLimit = (promise, ms = 3000) =>
       Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-    let wroteSomething = triggeredNativeIos;
+    let wroteSomething = triggeredNativeBridge;
 
     try {
       await withLimit(ensureFirebaseAuth(), 2200).catch(() => {});
@@ -3695,7 +3710,7 @@ export const useDispatchStore = create((set, get) => ({
 
       // Reset automático de puerta a false tras 3.2s para futuras aperturas limpias (igual a SENTINEL LINK)
       setTimeout(() => {
-        const resetTs = Date.now();
+        const resetTs = getAccurateEpochMs();
         try {
           const activeDb = getDb();
           if (activeDb) {

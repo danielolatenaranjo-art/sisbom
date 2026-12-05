@@ -3000,8 +3000,10 @@ class DailyReminderReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        fun postNormalStateReminder(context: Context, notifId: Int) {
+        fun postNormalStateReminder(context: Context, notifId: Int, currentEstado: String) {
             try {
+                val cleanEstado = currentEstado.trim().uppercase(Locale.ROOT)
+                if (cleanEstado != "0-8" && cleanEstado != "0-9") return
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val channelId = "sisbom_recordatorio_estado_normal_v4"
                 val defaultSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
@@ -3031,8 +3033,26 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     context, notifId, openIntent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
+                val isCurrently08 = (cleanEstado == "0-8")
                 val title = "Actualizar Estado 🚨"
-                val body = "Recuerda actualizar tu estado (0-8 o 0-9) en la app."
+                val body = if (isCurrently08) {
+                    "Te encuentras en 0-8 (No Disponible). ¿Deseas cambiar a 0-9?"
+                } else {
+                    "Te encuentras en 0-9 (Disponible). Recuerda pasar a 0-8 si no estás disponible."
+                }
+                val actionStr = if (isCurrently08) "ACTION_SET_STATUS_09" else "ACTION_SET_STATUS_08"
+                val actionLabel = if (isCurrently08) "CAMBIAR A 0-9" else "CAMBIAR A 0-8"
+                val statusActionIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    setPackage(context.packageName)
+                    action = actionStr
+                    putExtra("NOTIF_ID", notifId)
+                }
+                val statusActionPi = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 70,
+                    statusActionIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
                 val builder = NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.drawable.logo)
                     .setContentTitle(title)
@@ -3043,6 +3063,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     .setSound(defaultSoundUri)
                     .setAutoCancel(true)
                     .setContentIntent(pi)
+                    .addAction(
+                        if (isCurrently08) android.R.drawable.checkbox_on_background else android.R.drawable.ic_menu_close_clear_cancel,
+                        actionLabel,
+                        statusActionPi
+                    )
                 nm.notify(notifId, builder.build())
             } catch (_: Exception) {}
         }
@@ -3050,16 +3075,16 @@ class DailyReminderReceiver : BroadcastReceiver() {
         fun postSilentNight2200Push(context: Context) {
             try {
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                val channelId = "sisbom_recordatorio_nocturno_silent_v4"
+                val channelId = "sisbom_recordatorio_nocturno_silent_v5"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val existing = nm.getNotificationChannel(channelId)
                     if (existing == null) {
                         val ch = NotificationChannel(
                             channelId,
                             "Recordatorio Nocturno 22:00 (Silencioso)",
-                            NotificationManager.IMPORTANCE_LOW
+                            NotificationManager.IMPORTANCE_DEFAULT
                         ).apply {
-                            description = "Mensaje nocturno de disponibilidad sin sonido ni vibración"
+                            description = "Mensaje nocturno de disponibilidad sin sonido ni vibración con botón rápido 0-9"
                             setSound(null, null)
                             enableVibration(false)
                             setShowBadge(false)
@@ -3074,19 +3099,35 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     context, 2200, openIntent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
+                val set09Intent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    setPackage(context.packageName)
+                    action = "ACTION_SET_STATUS_09"
+                    putExtra("NOTIF_ID", 2200)
+                }
+                val set09Pi = PendingIntent.getBroadcast(
+                    context,
+                    2270,
+                    set09Intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
                 val title = "Recordatorio de Disponibilidad"
-                val body = "¿Pasarás la noche en la comuna? Recuerda actualizar tu estado a 0-9 si estás disponible para emergencias."
+                val body = "¿Pasarás la noche en la comuna? Puedes ponerte disponible para emergencias."
                 val builder = NotificationCompat.Builder(context, channelId)
                     .setSmallIcon(R.drawable.logo)
                     .setContentTitle(title)
                     .setContentText(body)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                    .setSilent(true)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setSound(null)
                     .setVibrate(null)
+                    .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setContentIntent(pi)
+                    .addAction(
+                        android.R.drawable.checkbox_on_background,
+                        "CAMBIAR A 0-9",
+                        set09Pi
+                    )
                 nm.notify(2200, builder.build())
             } catch (_: Exception) {}
         }
@@ -3145,40 +3186,59 @@ class DailyReminderReceiver : BroadcastReceiver() {
             return
         }
 
-        // En 0-8 Absoluto (Modo Avión) no se envía ningún recordatorio ni push
+        // En 0-8 Absoluto (Modo Avión) o Bombero Honorario no se envía ningún recordatorio
         if (prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)) return
         if (userId.isNullOrBlank()) return
+        val userRango = (prefs.getString("USER_RANGO", "") ?: "").trim()
+        if (userRango.equals("BOMBERO HONORARIO", ignoreCase = true)) return
 
         val reminderCode = intent.getIntExtra("REMINDER_CODE", 0)
-        if (reminderCode == 101 || reminderCode == 102) {
-            // 08:00 y 18:30 -> Sonido normal de teléfono + notificación push
-            postNormalStateReminder(context, reminderCode)
-            return
+        if (reminderCode != 101 && reminderCode != 102 && reminderCode != 103) return
+
+        val pendingResult = goAsync()
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val deliverForState = { rawEstado: String, rawEspecial: String ->
+            if (finished.compareAndSet(false, true)) {
+                try {
+                    val est = rawEstado.trim().uppercase(Locale.ROOT)
+                    val esp = rawEspecial.trim()
+                    if (esp.isEmpty() && (est == "0-8" || est == "0-9")) {
+                        if (reminderCode == 101 || reminderCode == 102) {
+                            postNormalStateReminder(appCtx, reminderCode, est)
+                        } else if (reminderCode == 103 && est == "0-8") {
+                            postSilentNight2200Push(appCtx)
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { pendingResult.finish() } catch (_: Throwable) {}
+                }
+            }
         }
 
-        if (reminderCode == 103) {
-            // 22:00 -> Si está en 0-8, enviar mensaje nocturno silencioso (sin sonido ni vibración)
-            val db = MainActivity.getActiveFirestore(context)
+        val cachedEst = prefs.getString("USER_ESTADO", "0-8") ?: "0-8"
+        val cachedEsp = prefs.getString("USER_ESTADO_ESPECIAL", "") ?: ""
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            deliverForState(cachedEst, cachedEsp)
+        }, 3500L)
+
+        MainActivity.ensureAuthenticatedFirestore(appCtx) { db ->
             db.collection("personal").document(userId).get()
                 .addOnSuccessListener { doc ->
-                    try {
-                        val estado = if (doc != null && doc.exists()) {
-                            doc.safeString("estado", "0-8").ifEmpty { "0-8" }
-                        } else {
-                            prefs.getString("USER_ESTADO", "0-8") ?: "0-8"
-                        }
-                        val estadoEspecial = if (doc != null && doc.exists()) doc.safeString("estadoEspecial") else ""
-                        if (estado == "0-8" && estadoEspecial.isEmpty()) {
-                            postSilentNight2200Push(context)
-                        }
-                    } catch (_: Exception) {}
+                    val est = if (doc != null && doc.exists()) {
+                        doc.safeString("estado", cachedEst).ifEmpty { cachedEst }
+                    } else {
+                        cachedEst
+                    }
+                    val esp = if (doc != null && doc.exists()) doc.safeString("estadoEspecial") else cachedEsp
+                    prefs.edit()
+                        .putString("USER_ESTADO", est.trim().uppercase(Locale.ROOT))
+                        .putString("USER_ESTADO_ESPECIAL", esp)
+                        .apply()
+                    deliverForState(est, esp)
                 }
                 .addOnFailureListener {
-                    val cachedEstado = prefs.getString("USER_ESTADO", "0-8") ?: "0-8"
-                    val cachedEspecial = prefs.getString("USER_ESTADO_ESPECIAL", "") ?: ""
-                    if (cachedEstado == "0-8" && cachedEspecial.isEmpty()) {
-                        postSilentNight2200Push(context)
-                    }
+                    deliverForState(cachedEst, cachedEsp)
                 }
         }
         } catch (t: Throwable) {
@@ -3325,27 +3385,120 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 )
                 notificationManager.cancel(notifId)
             }
+            "ACTION_SET_STATUS_09", "ACTION_SET_STATUS_08" -> {
+                val targetStatus = if (action == "ACTION_SET_STATUS_09") "0-9" else "0-8"
+                notificationManager.cancel(notifId)
+                val appCtx = context.applicationContext
+                val pendingResult = goAsync()
+                Thread {
+                    try {
+                        val accurateNow = MainActivity.resolveAccurateEpochMsBlocking()
+                        val userName = (prefs.getString("USER_NOMBRE", "BOMBERO") ?: "BOMBERO").trim().uppercase(Locale.ROOT)
+                        val editor = prefs.edit()
+                            .putString("USER_ESTADO", targetStatus)
+                            .putBoolean("IS_UNAVAILABLE", targetStatus != "0-9")
+                            .putString("USER_ESTADO_ESPECIAL", "")
+                            .putString("LAST_SELF_STATUS_CHANGE", targetStatus)
+                            .putLong("LAST_SELF_STATUS_TIME", accurateNow)
+                        if (targetStatus == "0-9") {
+                            editor.putBoolean("MODO_AVION", false)
+                        } else {
+                            editor.putString("USER_EN_SERVICIO", "0")
+                            SoundPlayer.stop(appCtx)
+                        }
+                        for (storageKey in arrayOf("fire_user", "WEBSTORAGE_@sentinel_one_v3_user_session")) {
+                            val rawJson = prefs.getString(storageKey, null)
+                            if (!rawJson.isNullOrBlank()) {
+                                try {
+                                    val j = JSONObject(rawJson)
+                                    j.put("estado", targetStatus)
+                                    j.put("estadoEspecial", "")
+                                    if (targetStatus == "0-8") j.put("enServicio", "0")
+                                    j.put("_metaTimestamp", accurateNow)
+                                    editor.putString(storageKey, j.toString())
+                                } catch (_: Exception) {}
+                            }
+                        }
+                        editor.apply()
+
+                        MainActivity.notifyWebViewStatusChange(targetStatus, accurateNow)
+                        DispatchForegroundService.evaluateLocationTrackingNow(appCtx)
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            try {
+                                val label = if (targetStatus == "0-9") "0-9 (Disponible)" else "0-8 (No Disponible)"
+                                Toast.makeText(appCtx, "Estado actualizado a $label", Toast.LENGTH_SHORT).show()
+                            } catch (_: Exception) {}
+                        }
+
+                        val latch = java.util.concurrent.CountDownLatch(1)
+                        MainActivity.ensureAuthenticatedFirestore(appCtx) { authedDb ->
+                            val personUpdate = hashMapOf<String, Any>(
+                                "estado" to targetStatus,
+                                "licenciaMedica" to "",
+                                "fechaSuspensionFin" to "",
+                                "permiso" to 0,
+                                "cds" to 0,
+                                "_changedByCentral" to false,
+                                "_metaTimestamp" to accurateNow,
+                                "_fieldTimestamps" to mapOf("estado" to accurateNow)
+                            )
+                            if (targetStatus == "0-8") {
+                                personUpdate["enServicio"] = "0"
+                            }
+                            val histDoc = hashMapOf<String, Any>(
+                                "idRegistro" to userId,
+                                "nombreBombero" to userName,
+                                "estado" to targetStatus,
+                                "motivo" to "CAMBIO DESDE NOTIFICACIÓN",
+                                "origen" to "BOMBERO",
+                                "timestamp" to accurateNow,
+                                "fechaStr" to sdfFecha.format(Date(accurateNow)),
+                                "horaStr" to sdfHora.format(Date(accurateNow)),
+                                "_metaTimestamp" to accurateNow
+                            )
+                            authedDb.collection("personal").document(userId)
+                                .collection("estados").document(accurateNow.toString())
+                                .set(histDoc, SetOptions.merge())
+                            if (targetStatus == "0-8") {
+                                try {
+                                    MainActivity.getActiveRtdb(appCtx)?.getReference("telemetria/bomberos/$userId")?.removeValue()
+                                } catch (_: Throwable) {}
+                            }
+                            authedDb.collection("personal").document(userId)
+                                .set(personUpdate, SetOptions.merge())
+                                .addOnCompleteListener { latch.countDown() }
+                        }
+                        latch.await(5500, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { pendingResult.finish() } catch (_: Throwable) {}
+                    }
+                }.start()
+            }
             "ACTION_OPEN_DOOR" -> {
                 val doorRequestId = intent.getStringExtra("DOOR_REQUEST_ID") ?: return
                 SoundPlayer.stop(context)
-                val userName = prefs.getString("USER_NOMBRE", "Operador Central") ?: "Operador Central"
-                db.collection("solicitudes_puerta").document(doorRequestId).update(
-                    mapOf(
-                        "estado" to "APROBADA",
-                        "autorizadoPorId" to userId,
-                        "autorizadoPorNombre" to userName,
-                        "horaAutorizacion" to sdfHora.format(Date(now))
-                    )
-                )
-                db.collection("configuracion").document("porton").set(
-                    mapOf(
-                        "comando" to "ABRIR",
-                        "timestamp" to FieldValue.serverTimestamp(),
-                        "autorizadoPor" to userName
-                    ),
-                    SetOptions.merge()
-                )
                 notificationManager.cancel(notifId)
+                val appCtx = context.applicationContext
+                val pendingResult = goAsync()
+                val userName = prefs.getString("USER_NOMBRE", "Operador Central") ?: "Operador Central"
+                val userComp = prefs.getString("USER_COMPANIA", "1") ?: "1"
+                Thread {
+                    try {
+                        MainActivity.executeAuthenticatedDoorOpenBlocking(
+                            appCtx,
+                            userName,
+                            userId,
+                            userComp,
+                            null,
+                            doorRequestId,
+                            null
+                        )
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { pendingResult.finish() } catch (_: Throwable) {}
+                    }
+                }.start()
             }
         }
         } catch (t: Throwable) {
@@ -3430,6 +3583,176 @@ class MainActivity : ComponentActivity() {
         private var activeWebView: WebView? = null
         @Volatile
         private var lastNativeDispatchesMsgJson: String? = null
+
+        @Volatile
+        private var cachedNetworkClockOffsetMs: Long = 0L
+        @Volatile
+        private var hasCalibratedNetworkClock: Boolean = false
+
+        fun resolveAccurateEpochMsBlocking(): Long {
+            if (!hasCalibratedNetworkClock) {
+                try {
+                    val conn = (URL("https://www.googleapis.com/generate_204").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "HEAD"
+                        connectTimeout = 1300
+                        readTimeout = 1300
+                        instanceFollowRedirects = false
+                    }
+                    conn.connect()
+                    val srvDate = conn.date
+                    conn.disconnect()
+                    if (srvDate > 1_700_000_000_000L) {
+                        val diff = srvDate - System.currentTimeMillis()
+                        cachedNetworkClockOffsetMs = if (kotlin.math.abs(diff) > 4000L) diff else 0L
+                        hasCalibratedNetworkClock = true
+                    }
+                } catch (_: Throwable) {}
+            }
+            return System.currentTimeMillis() + (if (hasCalibratedNetworkClock) cachedNetworkClockOffsetMs else 0L)
+        }
+
+        fun ensureAuthenticatedFirestore(context: Context, onReady: (FirebaseFirestore) -> Unit) {
+            val appCtx = context.applicationContext
+            initializeDynamicFirebase(appCtx)
+            val db = getActiveFirestore(appCtx)
+            val auth = getActiveAuth(appCtx)
+            val cur = auth.currentUser
+            if (cur != null && !cur.isAnonymous) {
+                onReady(db)
+                return
+            }
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val savedId = (prefs.getString("WEBSTORAGE_authUserId", null) ?: prefs.getString("USER_ID", null) ?: "").trim()
+            val savedPass = (prefs.getString("WEBSTORAGE_authPasswordSecure", null) ?: "").trim()
+            val tryV304Fallback = {
+                auth.signInWithEmailAndPassword("v304.app@sisbom.com", "SentinelOne_V304_Auth!2026")
+                    .addOnCompleteListener { onReady(db) }
+            }
+            if (savedId.isNotEmpty() && savedPass.isNotEmpty()) {
+                val email = if (savedId.contains("@")) savedId else "$savedId@sisbom.com"
+                val securePass = if (savedPass.endsWith("_secure_sisbom")) savedPass else "${savedPass}_secure_sisbom"
+                auth.signInWithEmailAndPassword(email, securePass)
+                    .addOnSuccessListener { onReady(db) }
+                    .addOnFailureListener { tryV304Fallback() }
+            } else {
+                tryV304Fallback()
+            }
+        }
+
+        fun executeAuthenticatedDoorOpenBlocking(
+            context: Context,
+            callerNameRaw: String?,
+            callerRegRaw: String?,
+            callerCompRaw: String?,
+            doorLogIdRaw: String?,
+            requestIdToApprove: String?,
+            explicitAccurateTs: Long?
+        ) {
+            val appCtx = context.applicationContext
+            val nowMs = if (explicitAccurateTs != null && explicitAccurateTs > 1_700_000_000_000L) {
+                explicitAccurateTs
+            } else {
+                resolveAccurateEpochMsBlocking()
+            }
+            val callerName = (callerNameRaw ?: "SENTINEL ONE").trim().ifEmpty { "SENTINEL ONE" }.uppercase(Locale.ROOT)
+            val callerReg = (callerRegRaw ?: "").trim()
+            val compInt = callerCompRaw?.trim()?.toIntOrNull() ?: 1
+            val logId = (doorLogIdRaw ?: "").trim().ifEmpty { "SOL-$nowMs" }
+
+            val latch = java.util.concurrent.CountDownLatch(1)
+            ensureAuthenticatedFirestore(appCtx) { db ->
+                try {
+                    getActiveRtdb(appCtx)?.getReference("hardware/puerta")?.setValue(
+                        mapOf(
+                            "trigger" to true,
+                            "comando" to "ABRIR",
+                            "timestamp" to nowMs,
+                            "solicitante" to callerName
+                        )
+                    )
+                } catch (_: Throwable) {}
+
+                db.collection("configuracion").document("porton").set(
+                    mapOf(
+                        "comando" to "ABRIR",
+                        "timestamp" to nowMs,
+                        "autorizadoPor" to callerName,
+                        "_metaTimestamp" to nowMs
+                    ),
+                    SetOptions.merge()
+                )
+
+                if (!requestIdToApprove.isNullOrBlank()) {
+                    val sdfH = SimpleDateFormat("HH:mm", Locale.getDefault())
+                    db.collection("solicitudes_puerta").document(requestIdToApprove.trim()).set(
+                        mapOf(
+                            "estado" to "APROBADA",
+                            "autorizadoPorId" to callerReg,
+                            "autorizadoPorNombre" to callerName,
+                            "horaAutorizacion" to sdfH.format(Date(nowMs)),
+                            "timestampRespuesta" to nowMs,
+                            "_metaTimestamp" to nowMs
+                        ),
+                        SetOptions.merge()
+                    )
+                } else {
+                    db.collection("solicitudes_puerta").document(logId).set(
+                        mapOf(
+                            "idSolicitud" to logId,
+                            "idRegistro" to callerReg,
+                            "nombreBombero" to callerName,
+                            "compania" to compInt,
+                            "estado" to "abierta",
+                            "timestamp" to nowMs,
+                            "_metaTimestamp" to nowMs
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+
+                db.collection("accesos").document("central").set(
+                    mapOf(
+                        "puerta" to true,
+                        "timestampPuerta" to nowMs,
+                        "solicitantePuerta" to callerName,
+                        "idRegistroPuerta" to callerReg,
+                        "companiaPuerta" to compInt,
+                        "_metaTimestamp" to nowMs
+                    ),
+                    SetOptions.merge()
+                ).addOnCompleteListener {
+                    latch.countDown()
+                }
+
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    try {
+                        val resetMs = System.currentTimeMillis() + (if (hasCalibratedNetworkClock) cachedNetworkClockOffsetMs else 0L)
+                        getActiveFirestore(appCtx).collection("accesos").document("central").set(
+                            mapOf("puerta" to false, "_metaTimestamp" to resetMs),
+                            SetOptions.merge()
+                        )
+                    } catch (_: Throwable) {}
+                }, 3200L)
+            }
+            latch.await(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
+
+        fun notifyWebViewStatusChange(newStatus: String, ts: Long) {
+            val wv = activeWebView ?: return
+            wv.post {
+                try {
+                    val safeSt = JSONObject.quote(newStatus)
+                    val js = """
+                        (function() {
+                            try {
+                                window.dispatchEvent(new CustomEvent('sentinelNativeStatusChange', { detail: { estado: $safeSt, timestamp: $ts } }));
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    wv.evaluateJavascript(js, null)
+                } catch (_: Throwable) {}
+            }
+        }
 
         fun notifyWebViewDispatchResponse(dispatchId: String, declined: Boolean) {
             val wv = activeWebView ?: return
@@ -6256,17 +6579,50 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {}
             }
         }
+
+        @JavascriptInterface
+        fun openDoor(
+            callerName: String?,
+            callerReg: String?,
+            callerComp: String?,
+            doorLogId: String?,
+            accurateTsStr: String?
+        ) {
+            val appCtx = context.applicationContext
+            val tsVal = accurateTsStr?.trim()?.toLongOrNull()
+            Thread {
+                try {
+                    executeAuthenticatedDoorOpenBlocking(
+                        appCtx,
+                        callerName,
+                        callerReg,
+                        callerComp,
+                        doorLogId,
+                        null,
+                        tsVal
+                    )
+                } catch (_: Throwable) {}
+            }.start()
+        }
     }
 
     inner class SentinelAndroidBridge(private val context: Context) {
         @JavascriptInterface
         fun getEdanMonitorStatusJson(): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
             return EdanMonitorBridgeServer.buildStatusJson(context)
         }
 
         @JavascriptInterface
         fun fetchUnitMonitorVitalsJson(explicitHost: String?): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
             return EdanMonitorBridgeServer.fetchMonitorFromNavGatewayJson(context, explicitHost)
+        }
+
+        @JavascriptInterface
+        fun triggerUnitMonitorNibpJson(explicitHost: String?): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
+            return EdanMonitorBridgeServer.triggerNibpMeasurementJson(context, explicitHost)
         }
 
         @JavascriptInterface
@@ -6278,6 +6634,46 @@ class MainActivity : ComponentActivity() {
                     val title = if (jobName.isNullOrBlank()) "SENTINEL_MED_Documento" else jobName
                     val adapter = wv.createPrintDocumentAdapter(title)
                     printManager.print(title, adapter, PrintAttributes.Builder().build())
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun printHtmlDocument(jobName: String?, htmlContent: String?) {
+            if (htmlContent.isNullOrBlank()) {
+                printDocument(jobName)
+                return
+            }
+            runOnUiThread {
+                try {
+                    val printWv = WebView(this@MainActivity)
+                    printWv.settings.javaScriptEnabled = false
+                    printWv.settings.loadsImagesAutomatically = true
+                    val title = if (jobName.isNullOrBlank()) "SENTINEL_MED_Documento" else jobName.trim()
+                    printWv.webViewClient = object : WebViewClient() {
+                        private var printed = false
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            if (printed || view == null) return
+                            printed = true
+                            view.postDelayed({
+                                try {
+                                    val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@postDelayed
+                                    val attrs = PrintAttributes.Builder()
+                                        .setMediaSize(PrintAttributes.MediaSize.NA_LETTER)
+                                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                        .build()
+                                    printManager.print(title, view.createPrintDocumentAdapter(title), attrs)
+                                } catch (_: Exception) {}
+                            }, 180L)
+                        }
+                    }
+                    printWv.loadDataWithBaseURL(
+                        "https://appassets.androidplatform.net/med/",
+                        htmlContent,
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
                 } catch (_: Exception) {}
             }
         }

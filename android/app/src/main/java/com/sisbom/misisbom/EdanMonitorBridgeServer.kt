@@ -12,29 +12,36 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Puente receptor multiparámetro para monitor EDAN iM20 sobre Wi-Fi (SENTINEL ONE modo NAV):
- * 1. Escucha tramas HL7 v2.x (ORU^R01) por MLLP TCP en los puertos 2575 y 5000, respondiendo ACK^R01.
- * 2. Expone lectura instantánea en la red local Wi-Fi de la unidad en HTTP :18740 (/api/monitor/vitals)
- *    para que la tablet con SENTINEL MED conectada al Hotspot capture signos vitales en <20ms.
- * 3. Notifica a NavGpsTrackingService para publicar en tiempo real hacia Firebase RTDB
- *    (telemetria/monitores/{idCarro}), permitiendo supervisión remota en vivo del Departamento Médico.
+ * Puente receptor multiparámetro universal para monitor EDAN iM20 sobre Wi-Fi (SENTINEL ONE modo NAV y MED):
+ * 1. Escucha simultáneamente en todos los puertos EDAN HL7 / XML / CMS:
+ *    2575, 5000, 5510, 5525, 8000, 9000, 9100, 9500 y 9600.
+ * 2. Soporta HL7 v2.x MLLP (0x0B..0x1C), HL7 sin envoltura, HL7-XML (<OBX>), JSON y negociación
+ *    binaria nativa EDAN CMS (0xF8 0x8F con máscara XOR 0xA5 y checksum -sum).
+ * 3. Expone lectura instantánea y telemetría de diagnóstico en vivo en HTTP :18740 (/api/monitor/vitals)
+ *    para SENTINEL MED y publica hacia Firebase RTDB (telemetria/monitores/{idCarro}).
  */
 object EdanMonitorBridgeServer {
     const val HL7_PRIMARY_PORT = 2575
     const val HL7_ALT_PORT = 5000
+    const val EDAN_IM20_HL7_PORT = 9500
+    const val EDAN_IM20_CMS_PORT = 9600
     const val LAN_HTTP_PORT = 18740
 
+    val EDAN_LISTEN_PORTS = intArrayOf(2575, 5000, 5510, 5525, 8000, 9000, 9100, 9500, 9600)
+
     private val running = AtomicBoolean(false)
-    private var hl7Server2575: ServerSocket? = null
-    private var hl7Server5000: ServerSocket? = null
+    private val listenServers = CopyOnWriteArrayList<ServerSocket>()
     private var lanHttpServer: ServerSocket? = null
     private var executor = Executors.newCachedThreadPool()
 
@@ -49,9 +56,20 @@ object EdanMonitorBridgeServer {
     @Volatile private var latestMonitorIp: String = ""
     @Volatile private var latestUpdatedAt: Long = 0L
     @Volatile private var latestNibpAt: Long = 0L
+    @Volatile private var rapidNibpPollUntilMs: Long = 0L
     @Volatile private var activeClientsCount: Int = 0
     @Volatile private var lastRtdbPublishAt: Long = 0L
     @Volatile private var lastRtdbSignature: String = ""
+
+    // Telemetría de diagnóstico en terreno (visible en vivo desde el panel "Red iM20" sin requerir PC)
+    @Volatile private var lastConnectedPort: Int = 0
+    @Volatile private var lastTcpConnectAt: Long = 0L
+    private val tcpConnectCounter = AtomicInteger(0)
+    @Volatile private var lastPacketBytes: Int = 0
+    @Volatile private var lastProtocolHint: String = ""
+    @Volatile private var lastHexPreview: String = ""
+    private val cmsHandshakeAttempt = AtomicInteger(0)
+    @Volatile private var lockedCmsAckVariant: Int = -1
 
     var onVitalsUpdatedListener: ((Map<String, Any>) -> Unit)? = null
 
@@ -62,24 +80,57 @@ object EdanMonitorBridgeServer {
             executor = Executors.newCachedThreadPool()
         }
         val appCtx = context.applicationContext
-        startHl7ServerOnPort(appCtx, HL7_PRIMARY_PORT, isPrimary = true)
-        startHl7ServerOnPort(appCtx, HL7_ALT_PORT, isPrimary = false)
+        for (port in EDAN_LISTEN_PORTS) {
+            startHl7ServerOnPort(appCtx, port)
+        }
         startLanHttpServer(appCtx)
+        startOutboundMonitorPoller(appCtx)
     }
 
     @Synchronized
     fun stop() {
         running.set(false)
-        try { hl7Server2575?.close() } catch (_: Throwable) {}
-        try { hl7Server5000?.close() } catch (_: Throwable) {}
+        for (srv in listenServers) {
+            try { srv.close() } catch (_: Throwable) {}
+        }
+        listenServers.clear()
         try { lanHttpServer?.close() } catch (_: Throwable) {}
-        hl7Server2575 = null
-        hl7Server5000 = null
         lanHttpServer = null
         activeClientsCount = 0
     }
 
-    private fun startHl7ServerOnPort(context: Context, port: Int, isPrimary: Boolean) {
+    private fun buildEdanBinaryFrame(pktType: Int, plainPayload: ByteArray, xorPayload: Boolean = true): ByteArray {
+        val totalLen = 2 + 1 + 2 + plainPayload.size + 1
+        val out = ByteArray(totalLen)
+        out[0] = 0xF8.toByte()
+        out[1] = 0x8F.toByte()
+        out[2] = (pktType and 0xFF).toByte()
+        out[3] = (totalLen and 0xFF).toByte()
+        out[4] = ((totalLen shr 8) and 0xFF).toByte()
+        for (i in plainPayload.indices) {
+            val b = plainPayload[i].toInt() and 0xFF
+            out[5 + i] = (if (xorPayload) (b xor 0xA5) else b).toByte()
+        }
+        var sum = 0
+        for (i in 0 until totalLen - 1) {
+            sum = (sum + (out[i].toInt() and 0xFF)) and 0xFF
+        }
+        out[totalLen - 1] = ((-sum) and 0xFF).toByte()
+        return out
+    }
+
+    private val CMS_ACK_VARIANTS: Array<ByteArray> by lazy {
+        arrayOf(
+            buildEdanBinaryFrame(0x01, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00), xorPayload = true),
+            buildEdanBinaryFrame(0x02, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00), xorPayload = true),
+            buildEdanBinaryFrame(0x02, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x04), xorPayload = true),
+            buildEdanBinaryFrame(0x81, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00), xorPayload = true),
+            buildEdanBinaryFrame(0x01, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x04), xorPayload = true),
+            buildEdanBinaryFrame(0x01, byteArrayOf(0x00), xorPayload = true)
+        )
+    }
+
+    private fun startHl7ServerOnPort(context: Context, port: Int) {
         executor.execute {
             while (running.get()) {
                 var server: ServerSocket? = null
@@ -88,12 +139,13 @@ object EdanMonitorBridgeServer {
                         reuseAddress = true
                         bind(InetSocketAddress("0.0.0.0", port))
                     }
-                    if (isPrimary) hl7Server2575 = server else hl7Server5000 = server
+                    listenServers.add(server)
                     while (running.get() && !server.isClosed) {
                         val client = server.accept()
-                        executor.execute { handleHl7ClientSocket(context, client) }
+                        executor.execute { handleHl7ClientSocket(context, client, port) }
                     }
                 } catch (_: Throwable) {
+                    if (server != null) listenServers.remove(server)
                     try { server?.close() } catch (_: Throwable) {}
                     if (running.get()) {
                         try { Thread.sleep(3000L) } catch (_: InterruptedException) { break }
@@ -103,23 +155,114 @@ object EdanMonitorBridgeServer {
         }
     }
 
-    private fun handleHl7ClientSocket(context: Context, socket: Socket) {
+    private fun toHexPreview(bytes: ByteArray, length: Int): String {
+        val cap = length.coerceAtMost(32).coerceAtMost(bytes.size)
+        if (cap <= 0) return ""
+        val sb = StringBuilder(cap * 2)
+        for (i in 0 until cap) {
+            sb.append(String.format(Locale.US, "%02x", bytes[i].toInt() and 0xFF))
+        }
+        return sb.toString()
+    }
+
+    private fun handleHl7ClientSocket(context: Context, socket: Socket, listenPort: Int) {
         val remoteIp = try { socket.inetAddress?.hostAddress ?: "" } catch (_: Throwable) { "" }
-        if (remoteIp.isNotEmpty()) latestMonitorIp = remoteIp
+        if (remoteIp.isNotEmpty() && remoteIp != "127.0.0.1" && remoteIp != "::1") {
+            latestMonitorIp = remoteIp
+            lastConnectedPort = listenPort
+            lastTcpConnectAt = System.currentTimeMillis()
+        }
+        val connSeq = tcpConnectCounter.incrementAndGet()
         synchronized(this) { activeClientsCount += 1 }
         try {
-            socket.soTimeout = 90_000
             socket.keepAlive = true
+            socket.tcpNoDelay = true
             val input = socket.getInputStream()
             val output = socket.getOutputStream()
             val frameBuf = ByteArrayOutputStream(4096)
             var inMllpFrame = false
             var prevByte = -1
+            var edanBinaryFramesSeen = 0
+            var chosenCmsVariant = -1
+
+            // En el puerto 9500 el monitor iM20 abre el socket y espera hasta 11s:
+            // hacemos un primer sondeo pasivo de 2.8s y, si no habló primero, rotamos sondas suaves sin bloquear HL7 pasivo.
+            socket.soTimeout = if (listenPort == EDAN_IM20_HL7_PORT) 2800 else 90_000
 
             val readChunk = ByteArray(2048)
             while (running.get() && !socket.isClosed) {
-                val n = input.read(readChunk)
+                val n = try {
+                    input.read(readChunk)
+                } catch (_: SocketTimeoutException) {
+                    if (listenPort == EDAN_IM20_HL7_PORT && frameBuf.size() == 0 && !lastProtocolHint.startsWith("HL7")) {
+                        socket.soTimeout = 25_000
+                        if (lastProtocolHint.isEmpty()) {
+                            lastProtocolHint = "TCP_9500_ENLAZADO_ESPERANDO_DATOS"
+                        }
+                        when (connSeq % 4) {
+                            2 -> {
+                                output.write(buildEdanBinaryFrame(0x01, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00), xorPayload = false))
+                                output.flush()
+                            }
+                            3 -> {
+                                output.write(buildEdanBinaryFrame(0x01, byteArrayOf(0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00), xorPayload = true))
+                                output.flush()
+                            }
+                            0 -> {
+                                val tsQry = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date())
+                                val qry = "\u000BMSH|^~\\&|SENTINEL_NAV|HIS|EDAN|IM20|$tsQry||QRY^R02|$connSeq|P|2.6\rQRD|$tsQry|R|I|Q$connSeq|||1^RD|ALL|RES\r\u001C\r"
+                                output.write(qry.toByteArray(Charsets.UTF_8))
+                                output.flush()
+                            }
+                        }
+                        continue
+                    }
+                    break
+                }
                 if (n < 0) break
+                if (n == 0) continue
+
+                socket.soTimeout = 90_000
+                lastPacketBytes = n
+                lastHexPreview = toHexPreview(readChunk, n)
+
+                // Caso A: Trama binaria nativa EDAN CMS / Gateway (cabecera mágica 0xF8 0x8F en puerto 9600/9500/5510/5525)
+                if (!inMllpFrame && frameBuf.size() == 0 && n >= 6 &&
+                    (readChunk[0].toInt() and 0xFF) == 0xF8 &&
+                    (readChunk[1].toInt() and 0xFF) == 0x8F
+                ) {
+                    edanBinaryFramesSeen += 1
+                    lastProtocolHint = "EDAN_CMS_F88F_P$listenPort"
+                    val pktType = readChunk[2].toInt() and 0xFF
+                    val declLen = (readChunk[3].toInt() and 0xFF) or ((readChunk[4].toInt() and 0xFF) shl 8)
+                    val safeEnd = declLen.coerceAtMost(n)
+                    if (edanBinaryFramesSeen == 1 && pktType == 0x01) {
+                        val vIdx = if (lockedCmsAckVariant >= 0) {
+                            lockedCmsAckVariant
+                        } else {
+                            (cmsHandshakeAttempt.getAndIncrement() and 0x7FFFFFFF) % CMS_ACK_VARIANTS.size
+                        }
+                        chosenCmsVariant = vIdx
+                        output.write(CMS_ACK_VARIANTS[vIdx])
+                        output.flush()
+                    } else if (edanBinaryFramesSeen >= 2 || safeEnd > 13) {
+                        if (chosenCmsVariant >= 0 && lockedCmsAckVariant < 0) {
+                            lockedCmsAckVariant = chosenCmsVariant
+                        }
+                        if (safeEnd > 6) {
+                            val decBytes = ByteArray(safeEnd - 6)
+                            for (k in 5 until safeEnd - 1) {
+                                decBytes[k - 5] = ((readChunk[k].toInt() and 0xFF) xor 0xA5).toByte()
+                            }
+                            val decText = String(decBytes, Charsets.ISO_8859_1)
+                            if (decText.contains("MSH|") || decText.contains("<OBX") || decText.contains("{")) {
+                                processHl7OrJsonPayload(context, decText, remoteIp)
+                            }
+                        }
+                    }
+                    continue
+                }
+
                 for (i in 0 until n) {
                     val b = readChunk[i].toInt() and 0xFF
                     if (b == 0x0B) {
@@ -135,6 +278,7 @@ object EdanMonitorBridgeServer {
                         frameBuf.reset()
                         inMllpFrame = false
                         if (rawMsg.isNotBlank()) {
+                            lastProtocolHint = "HL7_MLLP_P$listenPort"
                             val ackBytes = processHl7OrJsonPayload(context, rawMsg, remoteIp)
                             if (ackBytes != null) {
                                 output.write(ackBytes)
@@ -151,14 +295,27 @@ object EdanMonitorBridgeServer {
                     frameBuf.write(b)
                     prevByte = b
 
-                    // Soporte adicional si el monitor envía HL7 sin envoltura 0x0B/0x1C o JSON por línea
-                    if (!inMllpFrame && frameBuf.size() > 24 && (b == 0x0A || b == 0x0D)) {
+                    // Soporte adicional si el monitor envía HL7 sin envoltura 0x0B/0x1C, HL7-XML o JSON
+                    if (!inMllpFrame && frameBuf.size() > 24 && (b == 0x0A || b == 0x0D || b == '>'.code)) {
                         val currentStr = frameBuf.toString("UTF-8")
-                        if (currentStr.trimStart().startsWith("{") && currentStr.trimEnd().endsWith("}")) {
+                        val trimmedCur = currentStr.trim()
+                        if (trimmedCur.startsWith("{") && trimmedCur.endsWith("}")) {
                             frameBuf.reset()
-                            processHl7OrJsonPayload(context, currentStr, remoteIp)
-                        } else if (currentStr.contains("MSH|") && currentStr.contains("OBX|") && currentStr.endsWith("\r\n\r\n")) {
+                            lastProtocolHint = "JSON_P$listenPort"
+                            processHl7OrJsonPayload(context, trimmedCur, remoteIp)
+                        } else if (trimmedCur.contains("</ORU_R01>") || trimmedCur.contains("</HL7Message>")) {
                             frameBuf.reset()
+                            lastProtocolHint = "HL7_XML_P$listenPort"
+                            val ack = processHl7OrJsonPayload(context, currentStr, remoteIp)
+                            if (ack != null) {
+                                output.write(ack)
+                                output.flush()
+                            }
+                        } else if (currentStr.contains("MSH|") && currentStr.contains("OBX|") &&
+                            (currentStr.endsWith("\r\n\r\n") || (i == n - 1 && input.available() == 0))
+                        ) {
+                            frameBuf.reset()
+                            lastProtocolHint = "HL7_RAW_P$listenPort"
                             val ack = processHl7OrJsonPayload(context, currentStr, remoteIp)
                             if (ack != null) {
                                 output.write(ack)
@@ -196,6 +353,7 @@ object EdanMonitorBridgeServer {
             try {
                 val obj = JSONObject(trimmed)
                 var nibpChanged = false
+                var explicitPamJson = false
                 sanitizeRange(obj.optString("fc", obj.optString("hr", "")), 15.0, 300.0, 0)?.let { latestFc = it }
                 sanitizeRange(obj.optString("fr", obj.optString("rr", "")), 2.0, 120.0, 0)?.let { latestFr = it }
                 sanitizeRange(obj.optString("satO2", obj.optString("spo2", "")), 10.0, 100.0, 0)?.let { latestSatO2 = it }
@@ -207,7 +365,13 @@ object EdanMonitorBridgeServer {
                     if (it != latestPaDiast) nibpChanged = true
                     latestPaDiast = it
                 }
-                sanitizeRange(obj.optString("pam", obj.optString("map", "")), 15.0, 260.0, 0)?.let { latestPam = it }
+                sanitizeRange(obj.optString("pam", obj.optString("map", "")), 15.0, 260.0, 0)?.let {
+                    latestPam = it
+                    explicitPamJson = true
+                }
+                if (!explicitPamJson && latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty() && (nibpChanged || latestPam.isEmpty())) {
+                    computeMeanArterialPressure(latestPaSist, latestPaDiast)?.let { latestPam = it }
+                }
                 sanitizeRange(obj.optString("temp", ""), 24.0, 45.0, 1)?.let { latestTemp = it }
                 if (nibpChanged) latestNibpAt = now
                 if (remoteIp.isNotEmpty()) latestMonitorIp = remoteIp
@@ -217,8 +381,35 @@ object EdanMonitorBridgeServer {
             return null
         }
 
+        // Caso HL7-XML (<OBX> ... <OBX.3> ... <OBX.5> ... <OBX.6>) nativo del EDAN iM20 en puerto 9100
+        val normalizedInput = if (trimmed.contains("<OBX") && trimmed.contains("</OBX>")) {
+            val xmlAsPipe = StringBuilder("MSH|^~\\&|EDAN|IM20|SENTINEL|BOMBEROS|||ORU^R01|1|P|2.6\r")
+            val obxBlocks = Regex("<OBX>[\\s\\S]*?</OBX>", RegexOption.IGNORE_CASE).findAll(trimmed)
+            for (m in obxBlocks) {
+                val blk = m.value
+                val ceId = Regex("<(?:CE\\.1|CWE\\.1)>([^<]+)<", RegexOption.IGNORE_CASE)
+                    .find(blk)?.groupValues?.getOrElse(1) { "" }?.trim() ?: ""
+                val rawObx3 = Regex("<OBX\\.3>([\\s\\S]*?)</OBX\\.3>", RegexOption.IGNORE_CASE)
+                    .find(blk)?.groupValues?.getOrElse(1) { "" }
+                    ?.replace(Regex("<[^>]+>"), " ")?.trim() ?: ""
+                val idVal = ceId.ifEmpty { rawObx3 }
+                val labelVal = Regex("<(?:CE\\.2|CWE\\.2)>([^<]+)<", RegexOption.IGNORE_CASE)
+                    .find(blk)?.groupValues?.getOrElse(1) { "" }?.trim() ?: ""
+                val obsVal = Regex("<OBX\\.5>([^<]+)<", RegexOption.IGNORE_CASE)
+                    .find(blk)?.groupValues?.getOrElse(1) { "" }?.trim() ?: ""
+                val unitVal = Regex("<OBX\\.6>([^<]+)<", RegexOption.IGNORE_CASE)
+                    .find(blk)?.groupValues?.getOrElse(1) { "" }?.trim() ?: ""
+                if (idVal.isNotEmpty() && obsVal.isNotEmpty()) {
+                    xmlAsPipe.append("OBX|1|NM|$idVal^$labelVal||$obsVal|$unitVal|||||F\r")
+                }
+            }
+            xmlAsPipe.toString()
+        } else {
+            trimmed
+        }
+
         // Caso estándar EDAN iM20: HL7 v2.x (ORU^R01)
-        val segments = trimmed.split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+        val segments = normalizedInput.split('\r', '\n').map { it.trim() }.filter { it.isNotEmpty() }
         if (segments.isEmpty()) return null
 
         var msgControlId = "1"
@@ -227,6 +418,7 @@ object EdanMonitorBridgeServer {
         var sendingFacility = "IM20"
         var parsedAny = false
         var nibpUpdatedInFrame = false
+        var explicitPamInFrame = false
 
         for (seg in segments) {
             if (seg.startsWith("MSH|")) {
@@ -241,7 +433,7 @@ object EdanMonitorBridgeServer {
                 val idComposite = fields.getOrElse(3) { "" }
                 val rawValue = fields.getOrElse(5) { "" }.trim()
                 val rawUnits = fields.getOrElse(6) { "" }.trim().uppercase(Locale.ROOT)
-                if (rawValue.isEmpty() || rawValue == "---" || rawValue == "--" || rawValue == "-100") continue
+                if (rawValue.isEmpty() || rawValue.startsWith("-") || rawValue == "---" || rawValue == "--") continue
 
                 val idParts = idComposite.split("^").map { it.trim().uppercase(Locale.ROOT) }
                 val code = idParts.getOrElse(0) { "" }
@@ -261,7 +453,10 @@ object EdanMonitorBridgeServer {
                             latestPaDiast = it
                         }
                         if (slashMatch.groupValues.size > 3 && slashMatch.groupValues[3].isNotEmpty()) {
-                            sanitizeRange(slashMatch.groupValues[3], 15.0, 260.0, 0)?.let { latestPam = it }
+                            sanitizeRange(slashMatch.groupValues[3], 15.0, 260.0, 0)?.let {
+                                latestPam = it
+                                explicitPamInFrame = true
+                            }
                         }
                         parsedAny = true
                         continue
@@ -300,9 +495,9 @@ object EdanMonitorBridgeServer {
                     }
 
                     // P/A Sistólica (NIBP / IBP SYS)
-                    code in setOf("150021", "150301", "150017", "8480-6", "NIBP_SYS", "NIBP-S", "NSYS", "SYS", "IBP_SYS", "ART_SYS") ||
+                    code in setOf("150021", "150301", "150017", "8480-6", "NIBP_SYS", "NIBP-S", "NIBPSYS", "NBP_SYS", "NBP-S", "NBPS", "NSYS", "SYS", "CUFF_SYS", "IBP_SYS", "ART_SYS") ||
                         label in setOf("NIBP_SYS", "NIBP-S", "NSYS", "SYS", "MDC_PRESS_CUFF_SYS", "MDC_PRESS_BLD_NONINV_SYS") ||
-                        (combinedKey.contains("PRESS") && combinedKey.contains("SYS")) -> {
+                        ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && combinedKey.contains("SYS")) -> {
                         sanitizeRange(rawValue, 25.0, 320.0, 0)?.let {
                             if (it != latestPaSist) nibpUpdatedInFrame = true
                             latestPaSist = it
@@ -311,9 +506,9 @@ object EdanMonitorBridgeServer {
                     }
 
                     // P/A Diastólica (NIBP / IBP DIA)
-                    code in setOf("150022", "150302", "150018", "8462-4", "NIBP_DIA", "NIBP-D", "NDIA", "DIA", "IBP_DIA", "ART_DIA") ||
+                    code in setOf("150022", "150302", "150018", "8462-4", "NIBP_DIA", "NIBP-D", "NIBPDIA", "NBP_DIA", "NBP-D", "NBPD", "NDIA", "DIA", "CUFF_DIA", "IBP_DIA", "ART_DIA") ||
                         label in setOf("NIBP_DIA", "NIBP-D", "NDIA", "DIA", "MDC_PRESS_CUFF_DIA", "MDC_PRESS_BLD_NONINV_DIA") ||
-                        (combinedKey.contains("PRESS") && combinedKey.contains("DIA")) -> {
+                        ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && combinedKey.contains("DIA")) -> {
                         sanitizeRange(rawValue, 10.0, 240.0, 0)?.let {
                             if (it != latestPaDiast) nibpUpdatedInFrame = true
                             latestPaDiast = it
@@ -321,20 +516,21 @@ object EdanMonitorBridgeServer {
                         }
                     }
 
-                    // Presión Arterial Media (MAP)
-                    code in setOf("150023", "150303", "150019", "8478-0", "NIBP_MAP", "NIBP-M", "NMAP", "MAP", "MEAN") ||
-                        label in setOf("NIBP_MAP", "NIBP-M", "MAP", "MEAN", "MDC_PRESS_CUFF_MEAN", "MDC_PRESS_BLD_NONINV_MEAN") ||
-                        (combinedKey.contains("PRESS") && combinedKey.contains("MEAN")) -> {
+                    // Presión Arterial Media (PAM / MAP)
+                    code in setOf("150023", "150303", "150019", "8478-0", "NIBP_MAP", "NIBP-M", "NIBPMAP", "NIBP_MEAN", "NBP_MAP", "NBP-M", "NBPM", "NBP_MEAN", "NMAP", "MAP", "PAM", "MEAN", "CUFF_MAP", "IBP_MAP", "ART_MAP") ||
+                        label in setOf("NIBP_MAP", "NIBP-M", "MAP", "PAM", "MEAN", "MDC_PRESS_CUFF_MEAN", "MDC_PRESS_BLD_NONINV_MEAN") ||
+                        ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && (combinedKey.contains("MEAN") || combinedKey.contains("MAP") || combinedKey.contains("PAM"))) -> {
                         sanitizeRange(rawValue, 15.0, 260.0, 0)?.let {
                             latestPam = it
+                            explicitPamInFrame = true
                             parsedAny = true
                         }
                     }
 
-                    // Temperatura Corporal (T1 / T2 / TEMP)
-                    code in setOf("150344", "188420", "8310-5", "TEMP", "TEMP1", "TEMP2", "T1", "T2") ||
-                        label in setOf("TEMP", "TEMP1", "TEMP2", "T1", "T2", "MDC_TEMP", "MDC_TEMP_BODY", "MDC_TEMP_SKIN") ||
-                        (combinedKey.contains("TEMP") && !combinedKey.contains("DIFF")) -> {
+                    // Temperatura Corporal (T1 / T2 / Trect / Tskin / TEMP, excluyendo TD diferencial)
+                    (code in setOf("150344", "188420", "8310-5", "TEMP", "TEMP1", "TEMP2", "TEMP_1", "TEMP_2", "T1", "T2", "TRECT", "TSKIN", "TCORE", "TBODY") ||
+                        label in setOf("TEMP", "TEMP1", "TEMP2", "T1", "T2", "TRECT", "TSKIN", "MDC_TEMP", "MDC_TEMP_BODY", "MDC_TEMP_SKIN") ||
+                        ((combinedKey.contains("TEMP") || combinedKey.contains("TRECT") || combinedKey.contains("TSKIN")) && !combinedKey.contains("DIFF"))) && code != "TD" -> {
                         val numVal = rawValue.replace(',', '.').toDoubleOrNull()
                         if (numVal != null) {
                             val celsius = if (rawUnits.contains("F") || numVal > 75.0) (numVal - 32.0) * 5.0 / 9.0 else numVal
@@ -359,6 +555,9 @@ object EdanMonitorBridgeServer {
         }
 
         if (parsedAny) {
+            if (!explicitPamInFrame && latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty() && (nibpUpdatedInFrame || latestPam.isEmpty())) {
+                computeMeanArterialPressure(latestPaSist, latestPaDiast)?.let { latestPam = it }
+            }
             if (remoteIp.isNotEmpty()) latestMonitorIp = remoteIp
             if (nibpUpdatedInFrame) latestNibpAt = now
             latestUpdatedAt = now
@@ -417,12 +616,27 @@ object EdanMonitorBridgeServer {
             if (method == "OPTIONS") {
                 val resp = "HTTP/1.1 204 No Content\r\n" +
                     "Access-Control-Allow-Origin: *\r\n" +
-                    "Access-Control-Allow-Methods: GET, OPTIONS\r\n" +
+                    "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
                     "Access-Control-Allow-Headers: Content-Type, Accept\r\n" +
                     "Access-Control-Allow-Private-Network: true\r\n" +
                     "Content-Length: 0\r\n\r\n"
                 socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
                 socket.getOutputStream().flush()
+                return
+            }
+
+            if (path == "/api/monitor/nibp" || path == "/nibp") {
+                val bodyBytes = triggerLocalMonitorNibp(context).toByteArray(Charsets.UTF_8)
+                val header = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/json; charset=utf-8\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Access-Control-Allow-Private-Network: true\r\n" +
+                    "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n\r\n"
+                val out = socket.getOutputStream()
+                out.write(header.toByteArray(Charsets.UTF_8))
+                out.write(bodyBytes)
+                out.flush()
                 return
             }
 
@@ -447,6 +661,260 @@ object EdanMonitorBridgeServer {
         } finally {
             try { socket.close() } catch (_: Throwable) {}
         }
+    }
+
+    private fun collectCandidateMonitorIps(context: Context): LinkedHashSet<String> {
+        val candidateIps = linkedSetOf<String>()
+        if (latestMonitorIp.isNotBlank() && latestMonitorIp != "127.0.0.1") {
+            candidateIps.add(latestMonitorIp)
+        }
+        val ownIp = resolveLocalHotspotOrLanIp()
+        val gwIp = resolveConnectedWifiGatewayIp(context)
+        val baseIp = ownIp.ifEmpty { gwIp }
+        val lastDot = baseIp.lastIndexOf('.')
+        if (lastDot > 0) {
+            val prefix = baseIp.substring(0, lastDot)
+            val static50 = "$prefix.50"
+            if (static50 != ownIp && static50 != gwIp) candidateIps.add(static50)
+        }
+        // Autodescubrimiento de vecinos ARP por si el monitor usa DHCP en otra IP de la subred
+        try {
+            java.io.File("/proc/net/arp").forEachLine { line ->
+                val cols = line.trim().split(Regex("\\s+"))
+                val ip = cols.getOrElse(0) { "" }
+                if ((ip.startsWith("10.") || ip.startsWith("192.168.") || ip.startsWith("172.")) &&
+                    ip != ownIp && ip != gwIp
+                ) {
+                    candidateIps.add(ip)
+                }
+            }
+        } catch (_: Throwable) {}
+        return candidateIps
+    }
+
+    private fun startOutboundMonitorPoller(context: Context) {
+        val outboundPorts = intArrayOf(9100, 2575, 5000, 8000, 9500)
+        executor.execute {
+            var firstCycle = true
+            while (running.get()) {
+                val isRapidWatch = System.currentTimeMillis() < rapidNibpPollUntilMs
+                try {
+                    Thread.sleep(if (firstCycle) 1200L else if (isRapidWatch) 1300L else 3500L)
+                    firstCycle = false
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (!running.get()) break
+                val now = System.currentTimeMillis()
+                val minFreshGap = if (now < rapidNibpPollUntilMs) 950L else 2800L
+                if (latestUpdatedAt > 0L && (now - latestUpdatedAt) <= minFreshGap) continue
+
+                val candidateIps = collectCandidateMonitorIps(context)
+                var gotAny = false
+
+                // Vía rápida prioritaria: puerto 9100 nativo HL7-XML del EDAN iM20 (~150-250ms)
+                for (targetIp in candidateIps) {
+                    if (!running.get()) break
+                    if (probeMonitorServerPortOnce(context, targetIp, 9100)) {
+                        gotAny = true
+                        break
+                    }
+                }
+                if (gotAny) continue
+
+                for (targetIp in candidateIps) {
+                    if (!running.get()) break
+                    for (port in outboundPorts) {
+                        if (port == 9100 || !running.get()) continue
+                        if (probeMonitorServerPortOnce(context, targetIp, port)) {
+                            gotAny = true
+                            break
+                        }
+                    }
+                    if (gotAny) break
+                }
+            }
+        }
+    }
+
+    private fun probeMonitorServerPortOnce(context: Context, targetIp: String, port: Int): Boolean {
+        val sock = Socket()
+        return try {
+            sock.connect(InetSocketAddress(targetIp, port), 320)
+            sock.tcpNoDelay = true
+            sock.soTimeout = 1600
+            latestMonitorIp = targetIp
+            lastConnectedPort = port
+            lastTcpConnectAt = System.currentTimeMillis()
+            tcpConnectCounter.incrementAndGet()
+
+            val input = sock.getInputStream()
+            val output = sock.getOutputStream()
+            val outBuf = ByteArrayOutputStream(2048)
+            val chunk = ByteArray(2048)
+
+            while (outBuf.size() < 65_536) {
+                val r = try {
+                    input.read(chunk)
+                } catch (_: SocketTimeoutException) {
+                    if (outBuf.size() == 0) {
+                        val ts = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date())
+                        val qry = "\u000BMSH|^~\\&|SENTINEL_NAV|HIS|EDAN|IM20|$ts||QRY^R02|1|P|2.6\rQRD|$ts|R|I|Q1|||1^RD|ALL|RES\r\u001C\r"
+                        output.write(qry.toByteArray(Charsets.UTF_8))
+                        output.flush()
+                        sock.soTimeout = 1400
+                        try { input.read(chunk) } catch (_: SocketTimeoutException) { -1 }
+                    } else {
+                        -1
+                    }
+                }
+                if (r <= 0) break
+                outBuf.write(chunk, 0, r)
+                val partialStr = outBuf.toString("UTF-8")
+                if (partialStr.contains("</ORU_R01>") || partialStr.contains("</HL7Message>") || partialStr.contains("\u001C")) {
+                    break
+                }
+                sock.soTimeout = 450
+            }
+
+            val allBytes = outBuf.toByteArray()
+            if (allBytes.isNotEmpty()) {
+                lastPacketBytes = allBytes.size
+                lastHexPreview = toHexPreview(allBytes, allBytes.size)
+                lastProtocolHint = if (port == 9100) "HL7_XML_9100" else "MONITOR_SRV_P$port"
+                val raw = String(allBytes, Charsets.UTF_8)
+                    .replace("\u000B", "")
+                    .replace("\u001C", "")
+                val ack = processHl7OrJsonPayload(context, raw, targetIp)
+                if (ack != null && port != 9100) {
+                    try {
+                        output.write(ack)
+                        output.flush()
+                    } catch (_: Throwable) {}
+                }
+                true
+            } else {
+                if (lastProtocolHint.isEmpty()) {
+                    lastProtocolHint = "MONITOR_SRV_ABIERTO_P$port"
+                }
+                false
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try { sock.close() } catch (_: Throwable) {}
+        }
+    }
+
+    private fun computeMeanArterialPressure(paSistStr: String, paDiastStr: String): String? {
+        val s = paSistStr.trim().replace(',', '.').toDoubleOrNull() ?: return null
+        val d = paDiastStr.trim().replace(',', '.').toDoubleOrNull() ?: return null
+        if (!s.isFinite() || !d.isFinite() || s < 25.0 || s > 320.0 || d < 10.0 || d > 240.0 || s < d) return null
+        return kotlin.math.round((s + 2.0 * d) / 3.0).toInt().toString()
+    }
+
+    private fun sendNibpOrderToMonitorIp(context: Context, targetIp: String): Boolean {
+        var reachedAny = false
+        val ts = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date())
+        val hl7Order = "\u000BMSH|^~\\&|SENTINEL|BOMBEROS|EDAN|IM20|$ts||OMG^O19|NIBP$ts|P|2.6\r" +
+            "ORC|NW|NIBP$ts|||||||${ts}\r" +
+            "OBR|1|NIBP$ts||150020^MDC_PRESS_CUFF^MDC|||${ts}\r\u001C\r"
+        val xmlOrder = "<NIBP_CONTROL><ACTION>START</ACTION></NIBP_CONTROL>\r\n"
+        val cmsNibpCmd = buildEdanBinaryFrame(0x10, byteArrayOf(0x01, 0x01, 0x00, 0x01), xorPayload = true)
+
+        for (port in intArrayOf(9100, 9500, 9600, 2575, 5000)) {
+            val sock = Socket()
+            try {
+                sock.connect(InetSocketAddress(targetIp, port), 260)
+                sock.tcpNoDelay = true
+                sock.soTimeout = 750
+                reachedAny = true
+                val out = sock.getOutputStream()
+                val inp = sock.getInputStream()
+                when (port) {
+                    9600 -> out.write(cmsNibpCmd)
+                    9100 -> {
+                        out.write(hl7Order.toByteArray(Charsets.UTF_8))
+                        out.write(xmlOrder.toByteArray(Charsets.UTF_8))
+                    }
+                    else -> out.write(hl7Order.toByteArray(Charsets.UTF_8))
+                }
+                out.flush()
+                val buf = ByteArray(4096)
+                val r = try { inp.read(buf) } catch (_: SocketTimeoutException) { -1 }
+                if (r > 0) {
+                    val raw = String(buf, 0, r, Charsets.UTF_8).replace("\u000B", "").replace("\u001C", "")
+                    processHl7OrJsonPayload(context, raw, targetIp)
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { sock.close() } catch (_: Throwable) {}
+            }
+        }
+        return reachedAny
+    }
+
+    private fun triggerLocalMonitorNibp(context: Context): String {
+        val now = System.currentTimeMillis()
+        rapidNibpPollUntilMs = now + 65_000L
+        var monitorReached = false
+        for (monIp in collectCandidateMonitorIps(context)) {
+            if (sendNibpOrderToMonitorIp(context, monIp)) {
+                monitorReached = true
+            }
+            if (probeMonitorServerPortOnce(context, monIp, 9100)) {
+                monitorReached = true
+            }
+        }
+        val map = buildStatusMap(context)
+        val obj = JSONObject()
+        obj.put("ok", true)
+        obj.put("triggeredAt", now)
+        obj.put("rapidPollActive", true)
+        obj.put("monitorReached", monitorReached)
+        for ((k, v) in map) {
+            obj.put(k, v)
+        }
+        return obj.toString()
+    }
+
+    fun triggerNibpMeasurementJson(context: Context, explicitHost: String? = null): String {
+        val now = System.currentTimeMillis()
+        rapidNibpPollUntilMs = now + 65_000L
+        val ownIp = resolveLocalHotspotOrLanIp()
+        val gwIp = resolveConnectedWifiGatewayIp(context)
+        val candidates = linkedSetOf<String>()
+        if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
+        if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
+        if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
+
+        var gatewayResp: JSONObject? = null
+        for (host in candidates) {
+            if (host.isBlank()) continue
+            try {
+                val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/nibp")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 700
+                    readTimeout = 1200
+                    requestMethod = "POST"
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode in 200..299) {
+                    val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    if (txt.trim().startsWith("{")) {
+                        gatewayResp = JSONObject(txt)
+                        gatewayResp.put("gatewayReached", true)
+                        break
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+
+        val localStr = triggerLocalMonitorNibp(context)
+        if (gatewayResp != null && gatewayResp.optBoolean("conectado", false)) {
+            return gatewayResp.toString()
+        }
+        return localStr
     }
 
     private fun sanitizeRange(raw: String?, min: Double, max: Double, decimals: Int): String? {
@@ -532,8 +1000,9 @@ object EdanMonitorBridgeServer {
     }
 
     fun fetchMonitorFromNavGatewayJson(context: Context, explicitHost: String? = null): String {
-        // 1. Si este propio dispositivo recibió datos directos del EDAN iM20 hace <= 45s, devolverlos de inmediato
         val now = System.currentTimeMillis()
+        val ownIp = resolveLocalHotspotOrLanIp()
+        // 1. Si este propio dispositivo recibió datos directos del EDAN iM20 hace <= 45s, devolverlos de inmediato
         if (latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L) {
             return buildStatusJson(context)
         }
@@ -542,31 +1011,72 @@ object EdanMonitorBridgeServer {
         val candidates = linkedSetOf<String>()
         if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
         val gwIp = resolveConnectedWifiGatewayIp(context)
-        if (gwIp.isNotEmpty()) candidates.add(gwIp)
-        candidates.add("192.168.43.1")
+        if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
+        if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
 
+        var fallbackRemoteJson: JSONObject? = null
         for (host in candidates) {
             if (host.isBlank()) continue
             try {
                 val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/vitals")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 900
-                    readTimeout = 1200
+                    connectTimeout = 700
+                    readTimeout = 950
                     requestMethod = "GET"
                     setRequestProperty("Accept", "application/json")
                 }
                 if (conn.responseCode in 200..299) {
                     val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                     if (text.trim().startsWith("{")) {
-                        return text
+                        val remoteJson = JSONObject(text)
+                        remoteJson.put("localMedIp", ownIp)
+                        if (remoteJson.optBoolean("conectado", false)) {
+                            return remoteJson.toString()
+                        }
+                        fallbackRemoteJson = remoteJson
                     }
                 }
             } catch (_: Throwable) {}
         }
 
+        // 3. Si la tablet NAV aún no reporta signos activos, consultar directamente el puerto 9100 del monitor EDAN iM20 en la subred
+        for (monIp in collectCandidateMonitorIps(context)) {
+            if (probeMonitorServerPortOnce(context, monIp, 9100) && latestUpdatedAt > 0L) {
+                return buildStatusJson(context)
+            }
+        }
+
+        if (fallbackRemoteJson != null) {
+            val remoteTcpTs = fallbackRemoteJson.optLong("lastTcpConnectAt", 0L)
+            if (lastTcpConnectAt > remoteTcpTs && (now - lastTcpConnectAt) <= 35_000L) {
+                fallbackRemoteJson.put("tcpLinkAlive", true)
+                fallbackRemoteJson.put("monitorIp", latestMonitorIp)
+                fallbackRemoteJson.put("lastConnectedPort", lastConnectedPort)
+                fallbackRemoteJson.put("lastTcpConnectAt", lastTcpConnectAt)
+                fallbackRemoteJson.put("tcpConnectCount", tcpConnectCounter.get())
+                fallbackRemoteJson.put("lastPacketBytes", lastPacketBytes)
+                fallbackRemoteJson.put("lastProtocolHint", lastProtocolHint)
+                fallbackRemoteJson.put("lastHexPreview", lastHexPreview)
+            }
+            return fallbackRemoteJson.toString()
+        }
+
+        val localTcpAlive = activeClientsCount > 0 || (lastTcpConnectAt > 0L && (now - lastTcpConnectAt) <= 35_000L)
         return JSONObject()
-            .put("ok", false)
+            .put("ok", localTcpAlive)
             .put("conectado", false)
+            .put("tcpLinkAlive", localTcpAlive)
+            .put("monitorIp", latestMonitorIp)
+            .put("navGatewayIp", gwIp.ifEmpty { ownIp })
+            .put("localMedIp", ownIp)
+            .put("tcpPort", HL7_PRIMARY_PORT)
+            .put("lastConnectedPort", lastConnectedPort)
+            .put("lastTcpConnectAt", lastTcpConnectAt)
+            .put("tcpConnectCount", tcpConnectCounter.get())
+            .put("listeningPorts", EDAN_LISTEN_PORTS.joinToString(","))
+            .put("lastPacketBytes", lastPacketBytes)
+            .put("lastProtocolHint", lastProtocolHint)
+            .put("lastHexPreview", lastHexPreview)
             .put("gatewayProbado", gwIp)
             .toString()
     }
@@ -575,15 +1085,29 @@ object EdanMonitorBridgeServer {
         val prefs = context.getSharedPreferences("SisBomCarPrefs", Context.MODE_PRIVATE)
         val unitId = (prefs.getString("selected_unit_id", "") ?: "").trim().uppercase(Locale.ROOT)
         val now = System.currentTimeMillis()
-        val isConnected = activeClientsCount > 0 || (latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L)
+        val hasFreshVitals = latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L
+        val tcpLinkAlive = activeClientsCount > 0 || (lastTcpConnectAt > 0L && (now - lastTcpConnectAt) <= 35_000L)
+        val ownIp = resolveLocalHotspotOrLanIp()
+        val gwIp = resolveConnectedWifiGatewayIp(context)
         return hashMapOf(
             "idCarro" to unitId,
             "modelo" to "EDAN iM20",
-            "conectado" to isConnected,
+            "conectado" to hasFreshVitals,
+            "tcpLinkAlive" to tcpLinkAlive,
             "monitorIp" to latestMonitorIp,
-            "navGatewayIp" to resolveLocalHotspotOrLanIp(),
+            "navGatewayIp" to ownIp.ifEmpty { gwIp },
+            "localMedIp" to ownIp,
             "tcpPort" to HL7_PRIMARY_PORT,
             "tcpAltPort" to HL7_ALT_PORT,
+            "edanHl7Port" to EDAN_IM20_HL7_PORT,
+            "edanCmsPort" to EDAN_IM20_CMS_PORT,
+            "listeningPorts" to EDAN_LISTEN_PORTS.joinToString(","),
+            "lastConnectedPort" to lastConnectedPort,
+            "lastTcpConnectAt" to lastTcpConnectAt,
+            "tcpConnectCount" to tcpConnectCounter.get(),
+            "lastPacketBytes" to lastPacketBytes,
+            "lastProtocolHint" to lastProtocolHint,
+            "lastHexPreview" to lastHexPreview,
             "lanHttpPort" to LAN_HTTP_PORT,
             "fc" to latestFc,
             "fr" to latestFr,
@@ -611,7 +1135,7 @@ object EdanMonitorBridgeServer {
 
     private fun publishUpdateIfNeeded(context: Context, force: Boolean) {
         val now = System.currentTimeMillis()
-        val sig = "$latestFc|$latestFr|$latestPaSist|$latestPaDiast|$latestSatO2|$latestTemp"
+        val sig = "$latestFc|$latestFr|$latestPaSist|$latestPaDiast|$latestPam|$latestSatO2|$latestTemp"
         if (!force && (now - lastRtdbPublishAt) < 1500L && sig == lastRtdbSignature) {
             return
         }

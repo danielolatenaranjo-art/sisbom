@@ -3112,12 +3112,17 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
       rawEvaEntry !== undefined && rawEvaEntry !== null && rawEvaEntry !== ''
         ? Math.min(10, Math.max(0, parseInt(String(rawEvaEntry), 10) || 0))
         : null;
+    const paSistNum = Number(entry?.paSistolica ?? 0) || null;
+    const paDiastNum = Number(entry?.paDiastolica ?? 0) || null;
+    const pamExplicit = Number(entry?.pam ?? entry?.paMedia ?? 0) || null;
+    const pamNum = pamExplicit || calculateMeanArterialPressure(paSistNum, paDiastNum);
     return {
       hora: String(entry?.hora ?? '').trim(),
       fc: Number(entry?.fc ?? 0) || null,
       fr: Number(entry?.fr ?? 0) || null,
-      paSistolica: Number(entry?.paSistolica ?? 0) || null,
-      paDiastolica: Number(entry?.paDiastolica ?? 0) || null,
+      paSistolica: paSistNum,
+      paDiastolica: paDiastNum,
+      pam: pamNum,
       spo2: Number(entry?.spo2 ?? 0) || null,
       temperatura: Number(entry?.temperatura ?? 0) || null,
       hgt: Number(entry?.hgt ?? entry?.glucemia ?? 0) || null,
@@ -3133,6 +3138,7 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
         v.fr ||
         v.paSistolica ||
         v.paDiastolica ||
+        v.pam ||
         v.spo2 ||
         v.temperatura ||
         v.hgt ||
@@ -3152,6 +3158,7 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
           fr: svRaw.fr ?? raw.fr,
           paSistolica: svRaw.paSistolica ?? raw.paSistolica,
           paDiastolica: svRaw.paDiastolica ?? raw.paDiastolica,
+          pam: svRaw.pam ?? raw.pam ?? svRaw.paMedia ?? raw.paMedia,
           spo2: svRaw.spo2 ?? raw.spo2,
           temperatura: svRaw.temperatura ?? raw.temperatura,
           hgt: svRaw.hgt ?? raw.glucemia,
@@ -3279,6 +3286,7 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
   const fr = summaryVital.fr;
   const paSistolica = summaryVital.paSistolica;
   const paDiastolica = summaryVital.paDiastolica;
+  const pam = summaryVital.pam;
   const spo2 = summaryVital.spo2;
   const temperatura = summaryVital.temperatura;
   const hgt = summaryVital.hgt;
@@ -3408,6 +3416,7 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
     fr,
     paSistolica,
     paDiastolica,
+    pam,
     spo2,
     temperatura,
     glucemia: hgt,
@@ -3418,6 +3427,7 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
       fr,
       paSistolica,
       paDiastolica,
+      pam,
       spo2,
       temperatura,
       hgt,
@@ -3506,6 +3516,10 @@ export function buildCanonicalRehabCheckDoc(raw = {}) {
     faseControl,
     paSistolica: Number(raw.paSistolica ?? 0) || null,
     paDiastolica: Number(raw.paDiastolica ?? 0) || null,
+    pam:
+      Number(raw.pam ?? raw.paMedia ?? 0) ||
+      calculateMeanArterialPressure(raw.paSistolica, raw.paDiastolica) ||
+      null,
     fc: Number(raw.fc ?? 0) || null,
     fr: Number(raw.fr ?? 0) || null,
     spo2: Number(raw.spo2 ?? 0) || null,
@@ -6026,10 +6040,18 @@ export function extractIdentifiedPersonnelFromSalida(unitOrBitDoc, personnelList
 /**
  * Verifica si un bombero (`user`) figura identificado como Conductor, OBAC o Tripulante
  * en alguna salida `bitacora` actualmente abierta (sin `6-10` ni `6-8`).
+ * Soporta `options` opcionales retrocompatibles (`{ finalizedServiceIdsSet, activeServiceIdsSet, vehiclesList }`)
+ * para descartar bitácoras huérfanas cuyo despacho padre ya fue finalizado o cuyo carro ya retornó a `"0"`.
  */
-export function isFirefighterIdentifiedInOpenSalida(user = null, bitacorasMapOrList = null) {
+export function isFirefighterIdentifiedInOpenSalida(user = null, bitacorasMapOrList = null, options = {}) {
   const emptyResult = { active: false, idServicio: '', idSalida: '', carro: '' };
   if (!user || typeof user !== 'object' || !bitacorasMapOrList) return emptyResult;
+
+  const finalizedSet = options?.finalizedServiceIdsSet instanceof Set ? options.finalizedServiceIdsSet : null;
+  const activeSet = options?.activeServiceIdsSet instanceof Set ? options.activeServiceIdsSet : null;
+  const vehiclesList = Array.isArray(options?.vehiclesList) ? options.vehiclesList : null;
+  const nowMs = Date.now();
+  const MAX_UNCONFIRMED_ORPHAN_AGE_MS = 18 * 60 * 60 * 1000;
 
   const myRegId = String(user.idRegistro ?? user.id ?? '').trim();
   const myRadial = String(user.idRadial ?? user.codigoRadial ?? '').trim().toUpperCase();
@@ -6062,10 +6084,49 @@ export function isFirefighterIdentifiedInOpenSalida(user = null, bitacorasMapOrL
     if (found || !b || typeof b !== 'object') return;
     if (isBitacoraSalidaReturnedOrClosed(b)) return;
     // Ignorar borradores sin hora de salida 6-0
-    const has60 =
-      Number(b?.tiempos?.h60 ?? b?.h60 ?? b?.epoch60 ?? 0) > 0 ||
-      Boolean(String(b?.hora60 || b?.departureTime || '').trim());
+    const ts60 = Number(b?.tiempos?.h60 ?? b?.h60 ?? b?.epoch60 ?? 0) || 0;
+    const has60 = ts60 > 0 || Boolean(String(b?.hora60 || b?.departureTime || '').trim());
     if (!has60) return;
+
+    const rawParentSvc = String(b.idServicio || b.idDespacho || '').trim();
+    const upperParentSvc = rawParentSvc.toUpperCase();
+    const isDispatchPattern = /^\d{4}-\d+$/.test(upperParentSvc);
+
+    // 1. Si el despacho padre ya fue finalizado o no figura entre los despachos activos, esta bitácora es huérfana
+    if (upperParentSvc) {
+      if (finalizedSet && finalizedSet.has(upperParentSvc)) return;
+      if (isDispatchPattern && activeSet && !activeSet.has(upperParentSvc)) return;
+    }
+
+    const lastActivityTs = Math.max(
+      ts60,
+      Number(b?.tiempos?.h63 ?? b?.h63 ?? 0) || 0,
+      Number(b?.tiempos?.h69 ?? b?.h69 ?? 0) || 0,
+      Number(b?.tiempos?.h615 ?? b?.h615 ?? 0) || 0,
+      Number(b?._metaTimestamp || 0) || 0
+    );
+
+    // 2. Si el carro ya figura disponible en cuartel (`enServicio === "0"`) con timestamp posterior (o fuera de ventana de vuelo de 90s), no reinyectar servicio
+    const carro = String(b.carro || b.idCarro || '').trim().toUpperCase();
+    const carroNorm = carro.replace(/-/g, '');
+    if (vehiclesList && carroNorm) {
+      const vDoc = vehiclesList.find(
+        (v) => String(v?.idCarro || v?.id || '').replace(/-/g, '').trim().toUpperCase() === carroNorm
+      );
+      if (vDoc) {
+        const vServ = String(vDoc.enServicio ?? '0').trim().toUpperCase();
+        const vMeta = Number(vDoc._metaTimestamp || 0) || 0;
+        if ((!vServ || vServ === '0' || vServ === '0-9') && ((vMeta > 0 && lastActivityTs > 0 && vMeta > lastActivityTs) || (lastActivityTs > 0 && (nowMs - lastActivityTs) > 90000))) {
+          return;
+        }
+      }
+    }
+
+    // 3. Salvaguarda universal contra bitácoras huérfanas antiguas (>18h sin actividad y sin despacho activo vivo)
+    const isConfirmedLiveDispatch = Boolean(upperParentSvc && activeSet && activeSet.has(upperParentSvc));
+    if (!isConfirmedLiveDispatch && lastActivityTs > 0 && (nowMs - lastActivityTs) > MAX_UNCONFIRMED_ORPHAN_AGE_MS) {
+      return;
+    }
 
     const candidates = [
       b.conductorObj,
@@ -6081,7 +6142,6 @@ export function isFirefighterIdentifiedInOpenSalida(user = null, bitacorasMapOrL
     if (candidates.some(matchesMe)) {
       const idSalida = String(b.idSalida || b.ID || b.id || '').trim();
       const idServicio = String(b.idServicio || b.idDespacho || b.clave || idSalida).trim();
-      const carro = String(b.carro || b.idCarro || '').trim().toUpperCase();
       found = {
         active: true,
         idServicio: idServicio || idSalida,
@@ -6284,6 +6344,20 @@ export function formatSupport1012Key(supportSubKey = '') {
 // ============================================================================
 // TELEMETRÍA DE MONITOR MULTIPARÁMETRO (EDAN iM20 — LAN WI-FI NAV + RTDB)
 // ============================================================================
+/**
+ * Calcula la Presión Arterial Media (PAM / MAP en mmHg) a partir de PAS y PAD:
+ * PAM = round((PAS + 2 * PAD) / 3)
+ */
+export function calculateMeanArterialPressure(paSist, paDiast) {
+  if (paSist === null || paSist === undefined || paSist === '') return null;
+  if (paDiast === null || paDiast === undefined || paDiast === '') return null;
+  const s = Number(String(paSist).replace(',', '.').trim());
+  const d = Number(String(paDiast).replace(',', '.').trim());
+  if (!Number.isFinite(s) || !Number.isFinite(d)) return null;
+  if (s < 25 || s > 320 || d < 10 || d > 240 || s < d) return null;
+  return Math.round((s + 2 * d) / 3);
+}
+
 function sanitizeVitalMetricRange(val, min, max, decimals = 0) {
   if (val === null || val === undefined || val === '') return '';
   const str = String(val).replace(',', '.').trim();
@@ -6304,16 +6378,20 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
   const fr = sanitizeVitalMetricRange(src.fr ?? src.rr ?? src.resp, 2, 120, 0);
   const paSist = sanitizeVitalMetricRange(src.paSist ?? src.nibpSys ?? src.sys, 25, 320, 0);
   const paDiast = sanitizeVitalMetricRange(src.paDiast ?? src.nibpDia ?? src.dia, 10, 240, 0);
-  const pam = sanitizeVitalMetricRange(src.pam ?? src.nibpMap ?? src.map, 15, 260, 0);
+  const explicitPam = sanitizeVitalMetricRange(src.pam ?? src.nibpMap ?? src.map, 15, 260, 0);
+  const computedPam = !explicitPam && paSist && paDiast ? calculateMeanArterialPressure(paSist, paDiast) : null;
+  const pam = explicitPam || (computedPam ? String(computedPam) : '');
   const satO2 = sanitizeVitalMetricRange(src.satO2 ?? src.spo2, 10, 100, 0);
   const temp = sanitizeVitalMetricRange(src.temp ?? src.temperatura ?? src.t1, 24, 45, 1);
   const etco2 = sanitizeVitalMetricRange(src.etco2, 1, 150, 0);
 
   const updatedAt = Number(src.updatedAt || src.timestamp || 0) || 0;
   const lastNibpAt = Number(src.lastNibpAt || 0) || 0;
+  const solicitudNibpAt = Number(src.solicitudNibpAt || 0) || 0;
+  const solicitudNibpPor = String(src.solicitudNibpPor || '').trim();
   const now = Date.now();
   const isFresh = updatedAt > 0 && now - updatedAt <= 45_000;
-  const hasAnyVital = Boolean(fc || fr || paSist || paDiast || satO2 || temp);
+  const hasAnyVital = Boolean(fc || fr || paSist || paDiast || pam || satO2 || temp);
 
   return {
     idCarro: cleanUnit,
@@ -6334,6 +6412,8 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
     etco2,
     updatedAt,
     lastNibpAt,
+    solicitudNibpAt,
+    solicitudNibpPor,
     origen: String(src.origen || 'RTDB').trim()
   };
 }

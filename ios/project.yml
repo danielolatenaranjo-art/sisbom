@@ -54,8 +54,8 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: "SENTINEL ONE"
-        CFBundleShortVersionString: "3.3.2"
-        CFBundleVersion: "3044"
+        CFBundleShortVersionString: "3.3.4"
+        CFBundleVersion: "3046"
         UILaunchStoryboardName: LaunchScreen
         UILaunchScreen: {}
         UIRequiresFullScreen: true

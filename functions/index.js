@@ -840,32 +840,81 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
             candidateValues.add(`+${tailNum}`);
           }
         }
-        const tokens = Array.from(candidateValues).filter(Boolean).slice(0, 10);
-        if (tokens.length > 0) {
-          const persSnap = await db.collection("personal").where("enServicio", "in", tokens).get();
-          if (!persSnap.empty) {
-            const batch = db.batch();
-            const freedIds = [];
-            persSnap.forEach((pDoc) => {
-              freedIds.push(pDoc.id);
-              batch.update(pDoc.ref, {
+
+        // 1. Cerrar cualquier `bitacora` huérfana de este despacho que haya quedado sin `tiempos.h68`
+        //    y recolectar también `idSalida` como candidato de liberación en `personal.enServicio`
+        try {
+          const bitSnap = await db.collection("bitacora").where("idServicio", "==", dispatchId).get();
+          if (!bitSnap.empty) {
+            const bitBatch = db.batch();
+            let bitUpdates = 0;
+            bitSnap.forEach((bDoc) => {
+              const bData = bDoc.data() || {};
+              if (bDoc.id) candidateValues.add(String(bDoc.id).trim());
+              const h68 = Number((bData.tiempos && bData.tiempos.h68) || bData.h68 || 0);
+              const h610 = Number((bData.tiempos && bData.tiempos.h610) || bData.h610 || 0);
+              if (!(h68 > 0)) {
+                bitBatch.update(bDoc.ref, {
+                  "tiempos.h610": h610 > 0 ? h610 : closeNowMs,
+                  "tiempos.h68": closeNowMs,
+                  estadoMovil: "en cuartel",
+                  _metaTimestamp: closeNowMs
+                });
+                bitUpdates += 1;
+              }
+            });
+            if (bitUpdates > 0) {
+              await bitBatch.commit();
+              console.log(`[Dispatch Closed Cleanup] Cerradas ${bitUpdates} bitácoras huérfanas de ${dispatchId}`);
+            }
+          }
+        } catch (bitErr) {
+          console.warn(`[Dispatch Closed Bitacora Warning] ${dispatchId}:`, bitErr?.message || bitErr);
+        }
+
+        // 2. Si el despacho tenía `operadorFinal` o `finalizadoAt` pero `estado` seguía en `activa`, normalizar `estado: "finalizado"`
+        const rawEstAfter = String(after.estado || "").trim().toLowerCase();
+        if (rawEstAfter === "activa" || rawEstAfter === "activo" || rawEstAfter === "pre-despacho" || rawEstAfter === "en curso") {
+          await event.data.after.ref.update({
+            estado: "finalizado",
+            _allowFinalizedEdit: closeNowMs,
+            _metaTimestamp: closeNowMs
+          }).catch(() => {});
+        }
+
+        // 3. Liberar `enServicio = "0"` en `personal` (en bloques de hasta 10 valores para Firestore `in`)
+        const allTokens = Array.from(candidateValues).filter(Boolean);
+        const freedIdsSet = new Set();
+        const persBatch = db.batch();
+        for (let i = 0; i < allTokens.length; i += 10) {
+          const chunk = allTokens.slice(i, i + 10);
+          if (chunk.length === 0) continue;
+          const persSnap = await db.collection("personal").where("enServicio", "in", chunk).get();
+          persSnap.forEach((pDoc) => {
+            if (!freedIdsSet.has(pDoc.id)) {
+              freedIdsSet.add(pDoc.id);
+              persBatch.update(pDoc.ref, {
                 enServicio: "0",
                 "_fieldTimestamps.enServicio": closeNowMs,
                 _metaTimestamp: closeNowMs
               });
-            });
-            await batch.commit();
-            try {
-              const rtdb = admin.database();
-              await Promise.all(
-                freedIds.map((uid) => rtdb.ref(`telemetria/bomberos/${uid}`).remove().catch(() => {}))
-              );
-            } catch (_) {}
-            console.log(
-              `[Dispatch Closed Cleanup] Liberados ${freedIds.length} bomberos (ASISTIR / NO ASISTO) de ${dispatchId}:`,
-              freedIds.join(", ")
+            }
+          });
+        }
+
+        const freedIds = Array.from(freedIdsSet);
+        if (freedIds.length > 0) {
+          await persBatch.commit();
+          try {
+            const rtdb = admin.database();
+            await Promise.all(
+              freedIds.map((uid) => rtdb.ref(`telemetria/bomberos/${uid}`).remove().catch(() => {}))
             );
-          }
+          } catch (_) {}
+          console.log(
+            `[Dispatch Closed Cleanup] Liberados ${freedIds.length} bomberos (ASISTIR / NO ASISTO / TRIPULACIÓN) de ${dispatchId}:`,
+            freedIds.join(", ")
+          );
         }
       } catch (cleanupErr) {
         console.warn(`[Dispatch Closed Cleanup Warning] ${dispatchId}:`, cleanupErr?.message || cleanupErr);

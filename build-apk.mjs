@@ -207,7 +207,7 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL ONE V.3.3.2');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL ONE V.3.3.4');
   console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW)');
   console.log('====================================================');
 

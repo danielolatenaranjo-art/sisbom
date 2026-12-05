@@ -1617,4 +1617,26 @@ if (typeof window !== 'undefined' && !window.__SENTINEL_FCM_EVENT_BOUND__) {
       useAuthStore.getState().syncFcmToken(window.__SENTINEL_FCM_TOKEN__, window.__SENTINEL_APNS_TOKEN__);
     }
   });
+  window.addEventListener('sentinelNativeStatusChange', (ev) => {
+    try {
+      const targetStatus = String(ev?.detail?.estado || '').trim().toUpperCase();
+      if (targetStatus !== '0-9' && targetStatus !== '0-8') return;
+      const ts = Number(ev?.detail?.timestamp || Date.now());
+      const curUser = useAuthStore.getState().user;
+      if (!curUser) return;
+      const nextUser = {
+        ...curUser,
+        estado: targetStatus,
+        estadoEspecial: '',
+        ...(targetStatus === '0-8' ? { enServicio: '0' } : {}),
+        _metaTimestamp: ts
+      };
+      useAuthStore.setState({ user: nextUser });
+      const serialized = JSON.stringify(nextUser);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(USER_SESSION_KEY, serialized);
+      }
+      AsyncStorage.setItem(USER_SESSION_KEY, serialized).catch(() => {});
+    } catch (_) {}
+  });
 }

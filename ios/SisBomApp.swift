@@ -1789,6 +1789,7 @@ final class IOSRealtimeService {
 
                 if !newEst.isEmpty && newEst != oldEst {
                     defaults.set(newEst, forKey: "USER_ESTADO")
+                    AppDelegate.scheduleDailyReminders()
                     IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                     IOSLocationService.shared.updateStandbyKeepAlive()
 
@@ -2300,20 +2301,71 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    static func triggerNativeDoorOpen(requestId: String? = nil, customUserName: String? = nil) {
+    static var cachedServerClockOffsetMs: Int64 = 0
+    static var hasCalibratedServerClock: Bool = false
+
+    static func resolveAccurateEpochMs(explicitTs: Int64? = nil, completion: @escaping (Int64) -> Void) {
+        if let exp = explicitTs, exp > 1_700_000_000_000 {
+            let diff = exp - Int64(Date().timeIntervalSince1970 * 1000)
+            cachedServerClockOffsetMs = abs(diff) > 4000 ? diff : 0
+            hasCalibratedServerClock = true
+            completion(exp)
+            return
+        }
+        if hasCalibratedServerClock {
+            completion(Int64(Date().timeIntervalSince1970 * 1000) + cachedServerClockOffsetMs)
+            return
+        }
+        guard let url = URL(string: "https://www.googleapis.com/generate_204") else {
+            completion(Int64(Date().timeIntervalSince1970 * 1000))
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.timeoutInterval = 1.4
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            if let httpResp = resp as? HTTPURLResponse,
+               let dateStr = httpResp.value(forHTTPHeaderField: "Date") {
+                let fmt = DateFormatter()
+                fmt.locale = Locale(identifier: "en_US_POSIX")
+                fmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                if let srvDate = fmt.date(from: dateStr) {
+                    let srvMs = Int64(srvDate.timeIntervalSince1970 * 1000)
+                    let diff = srvMs - Int64(Date().timeIntervalSince1970 * 1000)
+                    cachedServerClockOffsetMs = abs(diff) > 4000 ? diff : 0
+                    hasCalibratedServerClock = true
+                }
+            }
+            let finalMs = Int64(Date().timeIntervalSince1970 * 1000) + (hasCalibratedServerClock ? cachedServerClockOffsetMs : 0)
+            completion(finalMs)
+        }.resume()
+    }
+
+    static func triggerNativeDoorOpen(
+        requestId: String? = nil,
+        customUserName: String? = nil,
+        customUserReg: String? = nil,
+        customCompania: Int? = nil,
+        explicitAccurateTs: Int64? = nil
+    ) {
         let targetApp = activeFirebaseApp()
-        let writeDoorCommands = {
+        let writeDoorCommands: (Int64) -> Void = { nowMs in
             let defaults = UserDefaults.standard
             let resolvedUser = stringFromAny(customUserName).isEmpty
                 ? stringFromAny(defaults.string(forKey: "USER_NOMBRE"), fallback: "SENTINEL ONE")
                 : stringFromAny(customUserName)
-            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let resolvedReg = stringFromAny(customUserReg).isEmpty
+                ? stringFromAny(defaults.string(forKey: "USER_ID_REGISTRO"), fallback: stringFromAny(defaults.string(forKey: "USER_ID")))
+                : stringFromAny(customUserReg)
+            let resolvedComp = customCompania ?? Int(stringFromAny(defaults.string(forKey: "USER_COMPANIA"), fallback: "1")) ?? 1
             let db = activeFirestore()
 
             db.collection("accesos").document("central").setData([
                 "puerta": true,
                 "timestampPuerta": nowMs,
                 "solicitantePuerta": resolvedUser,
+                "idRegistroPuerta": resolvedReg,
+                "companiaPuerta": resolvedComp,
                 "_metaTimestamp": nowMs
             ], merge: true)
 
@@ -2334,12 +2386,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 ], merge: true)
             } else {
                 let logId = "SOL-\(nowMs)"
-                let userReg = stringFromAny(defaults.string(forKey: "USER_ID_REGISTRO"))
                 db.collection("solicitudes_puerta").document(logId).setData([
                     "idSolicitud": logId,
-                    "idRegistro": userReg,
+                    "idRegistro": resolvedReg,
                     "nombreBombero": resolvedUser.uppercased(),
-                    "compania": 1,
+                    "compania": resolvedComp,
                     "estado": "abierta",
                     "timestamp": nowMs,
                     "_metaTimestamp": nowMs
@@ -2357,7 +2408,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             }
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
-                let resetMs = Int64(Date().timeIntervalSince1970 * 1000)
+                let resetMs = Int64(Date().timeIntervalSince1970 * 1000) + (hasCalibratedServerClock ? cachedServerClockOffsetMs : 0)
                 activeFirestore().collection("accesos").document("central").setData([
                     "puerta": false,
                     "_metaTimestamp": resetMs
@@ -2365,16 +2416,18 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             }
         }
 
-        if let app = targetApp {
-            authenticateNativeApp(app) {
-                writeDoorCommands()
-            }
-        } else if let tenantDict = resolveStoredTenantConfig() {
-            configureDynamicFirebase(configDict: tenantDict)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if let retryApp = activeFirebaseApp() {
-                    authenticateNativeApp(retryApp) {
-                        writeDoorCommands()
+        resolveAccurateEpochMs(explicitTs: explicitAccurateTs) { calibratedMs in
+            if let app = targetApp {
+                authenticateNativeApp(app) {
+                    writeDoorCommands(calibratedMs)
+                }
+            } else if let tenantDict = resolveStoredTenantConfig() {
+                configureDynamicFirebase(configDict: tenantDict)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if let retryApp = activeFirebaseApp() {
+                        authenticateNativeApp(retryApp) {
+                            writeDoorCommands(calibratedMs)
+                        }
                     }
                 }
             }
@@ -2574,9 +2627,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         ])
 
         let defaults = UserDefaults.standard
-        if defaults.bool(forKey: "MODO_AVION") { return }
+        if defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO") { return }
+        let uid = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if uid.isEmpty { return }
+        let userRango = (defaults.string(forKey: "USER_RANGO") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if userRango == "BOMBERO HONORARIO" { return }
 
-        // 1. 08:00 y 18:30 -> Recordatorio cambio de estado con sonido normal
+        let userEstado = (defaults.string(forKey: "USER_ESTADO") ?? "0-8").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let estadoEspecial = (defaults.string(forKey: "USER_ESTADO_ESPECIAL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !estadoEspecial.isEmpty || (userEstado != "0-8" && userEstado != "0-9") { return }
+
+        let isCurrently08 = (userEstado == "0-8")
+
+        // 1. 08:00 y 18:30 -> Recordatorio cambio de estado con sonido normal + botón directo 0-9 / 0-8
         let normalTimes = [
             ("sentinel_reminder_0800", 8, 0),
             ("sentinel_reminder_1830", 18, 30)
@@ -2584,8 +2647,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         for (id, hour, minute) in normalTimes {
             let content = UNMutableNotificationContent()
             content.title = "Actualizar Estado 🚨"
-            content.body = "Recuerda actualizar tu estado (0-8 o 0-9) en la app."
+            content.body = isCurrently08
+                ? "Te encuentras en 0-8 (No Disponible). ¿Deseas cambiar a 0-9?"
+                : "Te encuentras en 0-9 (Disponible). Recuerda pasar a 0-8 si no estás disponible."
             content.sound = .default
+            content.categoryIdentifier = isCurrently08 ? "STATUS_REMINDER_TO_09" : "STATUS_REMINDER_TO_08"
 
             var comps = DateComponents()
             comps.hour = hour
@@ -2595,14 +2661,13 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             center.add(req, withCompletionHandler: nil)
         }
 
-        // 2. 22:00 -> Si está en 0-8, recordatorio nocturno silencioso (sin sonido)
-        let userEstado = (defaults.string(forKey: "USER_ESTADO") ?? "0-8").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let estadoEspecial = (defaults.string(forKey: "USER_ESTADO_ESPECIAL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if userEstado == "0-8" && estadoEspecial.isEmpty {
+        // 2. 22:00 -> Si está en 0-8, recordatorio nocturno silencioso (sin sonido) con botón directo CAMBIAR A 0-9
+        if isCurrently08 {
             let nightContent = UNMutableNotificationContent()
             nightContent.title = "Recordatorio de Disponibilidad"
-            nightContent.body = "¿Pasarás la noche en la comuna? Recuerda actualizar tu estado a 0-9 si estás disponible para emergencias."
+            nightContent.body = "¿Pasarás la noche en la comuna? Puedes ponerte disponible para emergencias."
             nightContent.sound = nil
+            nightContent.categoryIdentifier = "STATUS_REMINDER_TO_09"
 
             var nightComps = DateComponents()
             nightComps.hour = 22
@@ -2610,6 +2675,138 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             let nightTrigger = UNCalendarNotificationTrigger(dateMatching: nightComps, repeats: true)
             let nightReq = UNNotificationRequest(identifier: "sentinel_reminder_2200", content: nightContent, trigger: nightTrigger)
             center.add(nightReq, withCompletionHandler: nil)
+        }
+    }
+
+    static func applyNativeStatusChangeFromNotification(targetStatus: String, completion: @escaping () -> Void) {
+        let cleanStatus = targetStatus.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard cleanStatus == "0-9" || cleanStatus == "0-8" else {
+            completion()
+            return
+        }
+        let defaults = UserDefaults.standard
+        let userId = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !userId.isEmpty else {
+            completion()
+            return
+        }
+        let userName = (defaults.string(forKey: "USER_NOMBRE") ?? "BOMBERO").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+
+        var finished = false
+        let finishOnce: () -> Void = {
+            DispatchQueue.main.async {
+                if !finished {
+                    finished = true
+                    completion()
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.5) {
+            finishOnce()
+        }
+
+        resolveAccurateEpochMs(explicitTs: nil) { nowMs in
+            defaults.set(cleanStatus, forKey: "USER_ESTADO")
+            defaults.set("", forKey: "USER_ESTADO_ESPECIAL")
+            defaults.set(cleanStatus, forKey: "LAST_SELF_STATUS_CHANGE")
+            defaults.set(Double(nowMs), forKey: "LAST_SELF_STATUS_TIME")
+            if cleanStatus == "0-9" {
+                defaults.set(false, forKey: "MODO_AVION")
+            } else {
+                defaults.set("0", forKey: "USER_EN_SERVICIO")
+                IOSSoundPlayer.shared.stop()
+                IOSSoundPlayer.shared.cancelAllRepeats()
+                IOSLocationService.shared.stopTracking()
+            }
+
+            if let rawSess = defaults.string(forKey: "WEBSTORAGE_@sentinel_one_v3_user_session"),
+               let sessData = rawSess.data(using: .utf8),
+               var sessDict = (try? JSONSerialization.jsonObject(with: sessData)) as? [String: Any] {
+                sessDict["estado"] = cleanStatus
+                sessDict["estadoEspecial"] = ""
+                if cleanStatus == "0-8" { sessDict["enServicio"] = "0" }
+                sessDict["_metaTimestamp"] = nowMs
+                if let updatedData = try? JSONSerialization.data(withJSONObject: sessDict),
+                   let updatedStr = String(data: updatedData, encoding: .utf8) {
+                    defaults.set(updatedStr, forKey: "WEBSTORAGE_@sentinel_one_v3_user_session")
+                }
+            }
+
+            DispatchQueue.main.async {
+                SentinelWebBridge.refreshBootUserScript(on: sharedWebView)
+                if let wv = sharedWebView {
+                    let js = """
+                    (function() {
+                        try {
+                            window.dispatchEvent(new CustomEvent('sentinelNativeStatusChange', { detail: { estado: "\(cleanStatus)", timestamp: \(nowMs) } }));
+                        } catch (e) {}
+                    })();
+                    """
+                    wv.evaluateJavaScript(js, completionHandler: nil)
+                }
+                scheduleDailyReminders()
+                IOSSoundPlayer.shared.updateBackgroundKeepAlive()
+                IOSLocationService.shared.updateStandbyKeepAlive()
+            }
+
+            let writeStatusToFirestore: () -> Void = {
+                let db = activeFirestore()
+                var personPatch: [String: Any] = [
+                    "estado": cleanStatus,
+                    "licenciaMedica": "",
+                    "fechaSuspensionFin": "",
+                    "permiso": 0,
+                    "cds": 0,
+                    "_changedByCentral": false,
+                    "_metaTimestamp": nowMs,
+                    "_fieldTimestamps": ["estado": nowMs]
+                ]
+                if cleanStatus == "0-8" {
+                    personPatch["enServicio"] = "0"
+                    if let app = activeFirebaseApp(), let dbUrl = app.options.databaseURL, !dbUrl.isEmpty {
+                        Database.database(app: app, url: dbUrl).reference().child("telemetria/bomberos/\(userId)").removeValue()
+                    }
+                }
+                let dt = Date(timeIntervalSince1970: Double(nowMs) / 1000.0)
+                let fDate = DateFormatter()
+                fDate.dateFormat = "dd/MM/yyyy"
+                let fTime = DateFormatter()
+                fTime.dateFormat = "HH:mm"
+                let histPatch: [String: Any] = [
+                    "idRegistro": userId,
+                    "nombreBombero": userName,
+                    "estado": cleanStatus,
+                    "motivo": "CAMBIO DESDE NOTIFICACIÓN",
+                    "origen": "BOMBERO",
+                    "timestamp": nowMs,
+                    "fechaStr": fDate.string(from: dt),
+                    "horaStr": fTime.string(from: dt),
+                    "_metaTimestamp": nowMs
+                ]
+                db.collection("personal").document(userId).collection("estados").document("\(nowMs)").setData(histPatch, merge: true)
+                db.collection("personal").document(userId).setData(personPatch, merge: true) { _ in
+                    finishOnce()
+                }
+            }
+
+            if let app = activeFirebaseApp() {
+                authenticateNativeApp(app) {
+                    writeStatusToFirestore()
+                }
+            } else if let tenantDict = resolveStoredTenantConfig() {
+                configureDynamicFirebase(configDict: tenantDict)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    if let retryApp = activeFirebaseApp() {
+                        authenticateNativeApp(retryApp) {
+                            writeStatusToFirestore()
+                        }
+                    } else {
+                        finishOnce()
+                    }
+                }
+            } else {
+                finishOnce()
+            }
         }
     }
 
@@ -2669,11 +2866,37 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             options: []
         )
 
+        let set09Action = UNNotificationAction(
+            identifier: "ACTION_SET_STATUS_09",
+            title: "CAMBIAR A 0-9",
+            options: []
+        )
+        let reminderTo09Category = UNNotificationCategory(
+            identifier: "STATUS_REMINDER_TO_09",
+            actions: [set09Action],
+            intentIdentifiers: [],
+            options: []
+        )
+
+        let set08Action = UNNotificationAction(
+            identifier: "ACTION_SET_STATUS_08",
+            title: "CAMBIAR A 0-8",
+            options: []
+        )
+        let reminderTo08Category = UNNotificationCategory(
+            identifier: "STATUS_REMINDER_TO_08",
+            actions: [set08Action],
+            intentIdentifiers: [],
+            options: []
+        )
+
         UNUserNotificationCenter.current().setNotificationCategories([
             dispatchCategory,
             doorCategory,
             chatCategory,
-            generalAlertCategory
+            generalAlertCategory,
+            reminderTo09Category,
+            reminderTo08Category
         ])
     }
 
@@ -3042,6 +3265,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             let newStatus = ((userInfo["newStatus"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             if !newStatus.isEmpty {
                 defaults.set(newStatus, forKey: "USER_ESTADO")
+                Self.scheduleDailyReminders()
                 if newStatus != "0-9" {
                     IOSSoundPlayer.shared.cancelAllRepeats()
                 }
@@ -3267,6 +3491,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             let newStatus = ((userInfo["newStatus"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             if !newStatus.isEmpty {
                 defaults.set(newStatus, forKey: "USER_ESTADO")
+                Self.scheduleDailyReminders()
                 if newStatus != "0-9" {
                     IOSSoundPlayer.shared.cancelAllRepeats()
                 }
@@ -3498,6 +3723,16 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 ], merge: true)
                 Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: false)
             }
+        case "ACTION_SET_STATUS_09":
+            Self.applyNativeStatusChangeFromNotification(targetStatus: "0-9") {
+                completionHandler()
+            }
+            return
+        case "ACTION_SET_STATUS_08":
+            Self.applyNativeStatusChangeFromNotification(targetStatus: "0-8") {
+                completionHandler()
+            }
+            return
         case "ACTION_OPEN_DOOR":
             Self.triggerNativeDoorOpen(requestId: payloadId)
         default:
@@ -3816,9 +4051,15 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             }
             let reqId = AppDelegate.stringFromAny(dict["requestId"])
             let uName = AppDelegate.stringFromAny(dict["userName"])
+            let uReg = AppDelegate.stringFromAny(dict["idRegistro"])
+            let uComp = (dict["compania"] as? Int) ?? Int(AppDelegate.stringFromAny(dict["compania"]))
+            let accTs = (dict["accurateTs"] as? Int64) ?? Int64(AppDelegate.stringFromAny(dict["accurateTs"]))
             AppDelegate.triggerNativeDoorOpen(
                 requestId: reqId.isEmpty ? nil : reqId,
-                customUserName: uName.isEmpty ? nil : uName
+                customUserName: uName.isEmpty ? nil : uName,
+                customUserReg: uReg.isEmpty ? nil : uReg,
+                customCompania: uComp,
+                explicitAccurateTs: accTs
             )
         case "requestDoorBell":
             DispatchQueue.main.async {
@@ -3967,6 +4208,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                     }
                 }
                 Self.refreshBootUserScript(on: AppDelegate.sharedWebView)
+                AppDelegate.scheduleDailyReminders()
                 IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                 IOSLocationService.shared.updateStandbyKeepAlive()
             }
@@ -4140,19 +4382,190 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             }
         case "printDocument":
             let jobTitle = AppDelegate.stringFromAny(dict["title"], fallback: "SENTINEL_MED_Documento")
+            let htmlContent = AppDelegate.stringFromAny(dict["htmlContent"])
             DispatchQueue.main.async {
-                guard let wv = AppDelegate.sharedWebView else { return }
-                let printInfo = UIPrintInfo(dictionary: nil)
-                printInfo.jobName = jobTitle
-                printInfo.outputType = .general
-                let printController = UIPrintInteractionController.shared
-                printController.printInfo = printInfo
-                printController.printFormatter = wv.viewPrintFormatter()
-                printController.present(animated: true, completionHandler: nil)
+                if !htmlContent.isEmpty {
+                    SentinelPdfExportController.exportAndPresent(title: jobTitle, htmlContent: htmlContent)
+                } else {
+                    guard let wv = AppDelegate.sharedWebView else { return }
+                    let printInfo = UIPrintInfo(dictionary: nil)
+                    printInfo.jobName = jobTitle
+                    printInfo.outputType = .general
+                    let printController = UIPrintInteractionController.shared
+                    printController.printInfo = printInfo
+                    printController.printFormatter = wv.viewPrintFormatter()
+                    printController.present(animated: true, completionHandler: nil)
+                }
             }
         default:
             break
         }
+    }
+}
+
+final class SentinelPdfExportController: NSObject, WKNavigationDelegate {
+    private static var activeExporter: SentinelPdfExportController?
+    private var renderWebView: WKWebView?
+    private var documentTitle: String = "SENTINEL_MED_Documento"
+    private var didFinishLoad: Bool = false
+
+    static func exportAndPresent(title: String, htmlContent: String) {
+        activeExporter?.cleanup()
+        let exporter = SentinelPdfExportController()
+        exporter.documentTitle = title
+        activeExporter = exporter
+        exporter.start(htmlContent: htmlContent)
+    }
+
+    private static func findKeyWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let keyWin = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
+            return keyWin
+        }
+        return scenes.flatMap({ $0.windows }).first
+    }
+
+    private static func topMostViewController() -> UIViewController? {
+        guard var top = findKeyWindow()?.rootViewController else { return nil }
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        return top
+    }
+
+    private func cleanup() {
+        renderWebView?.navigationDelegate = nil
+        renderWebView?.removeFromSuperview()
+        renderWebView = nil
+    }
+
+    private func start(htmlContent: String) {
+        let cfg = WKWebViewConfiguration()
+        let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 794, height: 1028), configuration: cfg)
+        wv.navigationDelegate = self
+        wv.isOpaque = true
+        wv.backgroundColor = .white
+        wv.scrollView.backgroundColor = .white
+        wv.isUserInteractionEnabled = false
+        if let keyWin = Self.findKeyWindow() {
+            // Insertar detrás de la vista principal para que WebKit rasterice el 100% de celdas/tablas/fondos sin parpadeo visual
+            keyWin.insertSubview(wv, at: 0)
+        }
+        self.renderWebView = wv
+        wv.loadHTMLString(htmlContent, baseURL: URL(string: "https://sistemasentinel.cl/"))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !didFinishLoad else { return }
+        didFinishLoad = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            self?.measureAndCapturePdf(webView: webView)
+        }
+    }
+
+    private func measureAndCapturePdf(webView: WKWebView) {
+        let heightJs = "Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0)"
+        webView.evaluateJavaScript(heightJs) { [weak self] val, _ in
+            guard let self = self else { return }
+            let rawHeight: Double
+            if let d = val as? Double {
+                rawHeight = d
+            } else if let n = val as? NSNumber {
+                rawHeight = n.doubleValue
+            } else {
+                rawHeight = 1028.0
+            }
+            let totalHeight = max(650.0, CGFloat(rawHeight) + 20.0)
+            webView.frame = CGRect(x: 0, y: 0, width: 794.0, height: totalHeight)
+            webView.setNeedsLayout()
+            webView.layoutIfNeeded()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.captureLetterSlices(webView: webView, totalHeight: totalHeight)
+            }
+        }
+    }
+
+    private func captureLetterSlices(webView: WKWebView, totalHeight: CGFloat) {
+        let sliceHeight: CGFloat = 1027.5
+        let pageCount = max(1, Int(ceil((totalHeight - 8.0) / sliceHeight)))
+        var slices: [Data] = []
+
+        func nextSlice(_ idx: Int) {
+            if idx >= pageCount {
+                self.presentGeneratedPdf(slices: slices)
+                return
+            }
+            let pdfCfg = WKPDFConfiguration()
+            pdfCfg.rect = CGRect(x: 0, y: CGFloat(idx) * sliceHeight, width: 794.0, height: sliceHeight)
+            webView.createPDF(configuration: pdfCfg) { result in
+                if case .success(let data) = result, !data.isEmpty {
+                    slices.append(data)
+                }
+                nextSlice(idx + 1)
+            }
+        }
+
+        nextSlice(0)
+    }
+
+    private func presentGeneratedPdf(slices: [Data]) {
+        cleanup()
+        guard !slices.isEmpty else {
+            Self.activeExporter = nil
+            return
+        }
+
+        let letterBounds = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let renderer = UIGraphicsPDFRenderer(bounds: letterBounds)
+        let combinedData = renderer.pdfData { ctx in
+            for sliceData in slices {
+                guard let provider = CGDataProvider(data: sliceData as CFData),
+                      let doc = CGPDFDocument(provider),
+                      let page = doc.page(at: 1) else { continue }
+                ctx.beginPage()
+                let cg = ctx.cgContext
+                cg.saveGState()
+                let box = page.getBoxRect(.mediaBox)
+                let sx = letterBounds.width / max(1.0, box.width)
+                let sy = letterBounds.height / max(1.0, box.height)
+                cg.translateBy(x: 0, y: letterBounds.height)
+                cg.scaleBy(x: sx, y: -sy)
+                cg.translateBy(x: -box.origin.x, y: -box.origin.y)
+                cg.drawPDFPage(page)
+                cg.restoreGState()
+            }
+        }
+
+        let finalPdfData = combinedData.isEmpty ? slices[0] : combinedData
+        let sanitizedName = documentTitle
+            .replacingOccurrences(of: "[^A-Za-z0-9_-]", with: "_", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        let fileName = (sanitizedName.isEmpty ? "SENTINEL_MED_Documento" : sanitizedName) + ".pdf"
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+
+        do {
+            try finalPdfData.write(to: fileUrl, options: .atomic)
+        } catch {
+            Self.activeExporter = nil
+            return
+        }
+
+        guard let topVC = Self.topMostViewController() else {
+            Self.activeExporter = nil
+            return
+        }
+
+        let activityVC = UIActivityViewController(activityItems: [fileUrl], applicationActivities: nil)
+        if let pop = activityVC.popoverPresentationController {
+            pop.sourceView = topVC.view
+            pop.sourceRect = CGRect(x: topVC.view.bounds.midX, y: 64, width: 1, height: 1)
+            pop.permittedArrowDirections = .any
+        }
+        activityVC.completionWithItemsHandler = { _, _, _, _ in
+            Self.activeExporter = nil
+        }
+        topVC.present(activityVC, animated: true, completion: nil)
     }
 }
 

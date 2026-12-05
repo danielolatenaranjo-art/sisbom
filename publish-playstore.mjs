@@ -121,7 +121,7 @@ function resolveAabPath() {
 export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
-  releaseNotes = 'SENTINEL ONE V3.3.2: Visualización conjunta del ciclo de asistencia en curso y el ciclo anterior durante la semana electoral (1 al 8 de diciembre, con estado VOTA / CARGO e historial por ciclo), sincronización Delta de asistencias y optimización extrema de lecturas y consumo de red.'
+  releaseNotes = 'SENTINEL ONE V3.3.4: Botones rápidos de cambio de estado (0-9 / 0-8) en recordatorios diarios (08:00, 18:30 y 22:00), tarjeta ampliada del monitor multiparámetro EDAN iM20 en SENTINEL NAV, registro de PAM y botón Tomar Presión en SENTINEL MED, y apertura IoT de portón con reloj calibrado.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -205,7 +205,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.2 (${versionCode})`,
+        name: `3.3.4 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

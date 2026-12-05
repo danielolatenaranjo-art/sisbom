@@ -13,7 +13,7 @@ import {
   inMemoryPersistence,
   signInWithEmailAndPassword
 } from 'firebase/auth';
-import { getDatabase } from 'firebase/database';
+import { getDatabase, ref as rtdbRef, onValue as rtdbOnValue } from 'firebase/database';
 
 export const CENTRAL_FIREBASE_CONFIG = {
   projectId: "sisbom-central",
@@ -23,7 +23,7 @@ export const CENTRAL_FIREBASE_CONFIG = {
   messagingSenderId: "432594591351"
 };
 
-export const APP_VERSION = "3.3.2";
+export const APP_VERSION = "3.3.4";
 const V304_AUTH_EMAIL = "v304.app@sisbom.com";
 const V304_AUTH_PASS = "SentinelOne_V304_Auth!2026";
 
@@ -36,6 +36,77 @@ let auth = null;
 let rtdb = null;
 let authPromise = null;
 let lastAuthVerifyTs = 0;
+let serverClockOffsetMs = 0;
+let hasCalibratedServerClock = false;
+let rtdbClockSubscribed = false;
+
+function calibrateServerClockFromEpochMs(serverEpochMs) {
+  const num = Number(serverEpochMs);
+  if (!Number.isFinite(num) || num < 1700000000000) return;
+  const diff = Math.round(num - Date.now());
+  serverClockOffsetMs = Math.abs(diff) > 4000 ? diff : 0;
+  hasCalibratedServerClock = true;
+}
+
+function calibrateServerClockFromFreshJwt(jwtToken) {
+  try {
+    if (!jwtToken || typeof jwtToken !== 'string') return;
+    const parts = jwtToken.split('.');
+    if (parts.length < 2) return;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const jsonStr = typeof atob === 'function' ? atob(padded) : '';
+    if (!jsonStr) return;
+    const payload = JSON.parse(jsonStr);
+    const iatSec = Number(payload?.iat || 0);
+    if (iatSec > 1700000000) {
+      calibrateServerClockFromEpochMs(iatSec * 1000);
+    }
+  } catch (_) {}
+}
+
+function calibrateServerClockFromResponse(res) {
+  try {
+    const dateHdr = res?.headers?.get?.('date');
+    if (dateHdr) {
+      const parsed = Date.parse(dateHdr);
+      if (Number.isFinite(parsed) && parsed > 1700000000000) {
+        calibrateServerClockFromEpochMs(parsed);
+      }
+    }
+  } catch (_) {}
+}
+
+export function getAccurateEpochMs() {
+  return Date.now() + (hasCalibratedServerClock ? serverClockOffsetMs : 0);
+}
+
+export async function ensureAccurateEpochMs() {
+  if (hasCalibratedServerClock) {
+    return getAccurateEpochMs();
+  }
+  try {
+    getRtdb();
+  } catch (_) {}
+  if (hasCalibratedServerClock) {
+    return getAccurateEpochMs();
+  }
+  try {
+    const currentAuth = auth || getAuthInstance();
+    if (currentAuth?.currentUser) {
+      const freshTok = await withTimeout(currentAuth.currentUser.getIdToken(true), 1600, null);
+      if (freshTok) {
+        calibrateServerClockFromFreshJwt(freshTok);
+      }
+    } else {
+      const cfg = resolveCachedTenantConfig();
+      if (cfg?.apiKey) {
+        await withTimeout(getFirebaseAuthToken(cfg.apiKey, null, null, true), 1800, null);
+      }
+    }
+  } catch (_) {}
+  return getAccurateEpochMs();
+}
 
 function withTimeout(promise, ms = 5000, fallbackValue = null) {
   return Promise.race([
@@ -46,15 +117,23 @@ function withTimeout(promise, ms = 5000, fallbackValue = null) {
 
 function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
   if (typeof AbortController === 'undefined') {
-    return fetch(url, options);
+    return fetch(url, options).then((res) => {
+      calibrateServerClockFromResponse(res);
+      return res;
+    });
   }
   const controller = new AbortController();
   const timer = setTimeout(() => {
     try { controller.abort(); } catch (_) {}
   }, timeoutMs);
-  return fetch(url, { ...options, signal: controller.signal }).finally(() => {
-    clearTimeout(timer);
-  });
+  return fetch(url, { ...options, signal: controller.signal })
+    .then((res) => {
+      calibrateServerClockFromResponse(res);
+      return res;
+    })
+    .finally(() => {
+      clearTimeout(timer);
+    });
 }
 
 function resolveCachedTenantConfig() {
@@ -202,6 +281,7 @@ export async function ensureFirebaseAuth(customAuth = null, customEmail = null, 
           null
         );
         if (refreshedTok) {
+          calibrateServerClockFromFreshJwt(refreshedTok);
           lastAuthVerifyTs = now;
           const apiKey = currentAuth.app?.options?.apiKey;
           if (apiKey) {
@@ -309,6 +389,7 @@ export async function reinitFirebaseWithConfig(newConfig) {
     db = getOrInitFirestore(app);
     auth = getOrInitAuth(app);
     rtdb = null;
+    rtdbClockSubscribed = false;
     ensureFirebaseAuth(auth);
     console.log(`🔥 [Firebase] Inicializado para proyecto: ${newConfig.projectId}`);
     return { app, db, auth, rtdb: getRtdb() };
@@ -348,6 +429,18 @@ export function getRtdb() {
       } catch (e) {
         console.warn('⚠️ [Firebase RTDB] No se pudo inicializar Realtime Database:', e.message);
       }
+    }
+    if (rtdb && !rtdbClockSubscribed) {
+      rtdbClockSubscribed = true;
+      try {
+        rtdbOnValue(rtdbRef(rtdb, '.info/serverTimeOffset'), (snap) => {
+          const offset = Number(snap?.val());
+          if (Number.isFinite(offset)) {
+            serverClockOffsetMs = Math.abs(offset) > 4000 ? Math.round(offset) : 0;
+            hasCalibratedServerClock = true;
+          }
+        });
+      } catch (_) {}
     }
   }
   return rtdb;
@@ -428,6 +521,7 @@ export async function getFirebaseAuthToken(apiKey, email = null, password = null
 
         if (res && res.ok) {
           const data = await res.json();
+          calibrateServerClockFromFreshJwt(data.idToken);
           const expiresInSec = parseInt(data.expiresIn || '3600', 10);
           cachedAuthTokensByKey.set(apiKey, {
             token: data.idToken,
@@ -450,6 +544,7 @@ export async function getFirebaseAuthToken(apiKey, email = null, password = null
         );
         if (v304Res && v304Res.ok) {
           const v304Data = await v304Res.json();
+          calibrateServerClockFromFreshJwt(v304Data.idToken);
           const expiresInSec = parseInt(v304Data.expiresIn || '3600', 10);
           cachedAuthTokensByKey.set(apiKey, {
             token: v304Data.idToken,

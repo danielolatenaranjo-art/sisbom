@@ -38,7 +38,8 @@ import {
   parseBitacoraIdParts,
   buildCanonicalEvacuarMap,
   buildCanonicalOutboundCallOrderDoc,
-  normalizePatientMonitorTelemetry
+  normalizePatientMonitorTelemetry,
+  extractIdentifiedPersonnelFromSalida
 } from './sentinelCore';
 
 // ============================================================================
@@ -1052,8 +1053,10 @@ export async function generateNextCanonicalBitacoraId(
 
   if (typeof localStorage !== 'undefined') {
     try {
-      localStorage.setItem(`${storageKeyPrefix}_${targetYear}`, String(nextSeq));
-      localStorage.setItem(`sentinel_nav_last_bitacora_seq_${targetYear}`, String(nextSeq));
+      const prevMain = parseInt(localStorage.getItem(`${storageKeyPrefix}_${targetYear}`) || '0', 10) || 0;
+      const prevNav = parseInt(localStorage.getItem(`sentinel_nav_last_bitacora_seq_${targetYear}`) || '0', 10) || 0;
+      localStorage.setItem(`${storageKeyPrefix}_${targetYear}`, String(Math.max(prevMain, nextSeq)));
+      localStorage.setItem(`sentinel_nav_last_bitacora_seq_${targetYear}`, String(Math.max(prevNav, nextSeq)));
     } catch (_) {}
   }
 
@@ -1322,12 +1325,13 @@ export function doesEnServicioMatchDispatch(rawEnServicio, dispatchId) {
 export async function releasePersonnelEnServicioForClosedDispatch(
   db,
   dispatchId,
-  { rtdb = null, localPersonnelList = null } = {}
+  { rtdb = null, localPersonnelList = null, closeOrphanBitacoras = true } = {}
 ) {
   const rawId = String(dispatchId || '').trim();
   if (!db || !rawId) return { ok: false, releasedIds: [] };
 
   const targetDocIds = new Set();
+  const nowMs = Date.now();
 
   if (Array.isArray(localPersonnelList)) {
     localPersonnelList.forEach((p) => {
@@ -1337,6 +1341,41 @@ export async function releasePersonnelEnServicioForClosedDispatch(
         if (docId) targetDocIds.add(docId);
       }
     });
+  }
+
+  // Cerrar cualquier bitácora huérfana de este despacho que haya quedado sin `tiempos.h68` y liberar a su dotación
+  if (closeOrphanBitacoras) {
+    try {
+      const bitSnap = await getDocs(query(collection(db, 'bitacora'), where('idServicio', '==', rawId)));
+      const orphanCloseTasks = [];
+      bitSnap.forEach((bDoc) => {
+        const bData = bDoc.data() || {};
+        const h68 = Number(bData?.tiempos?.h68 ?? bData?.h68 ?? 0);
+        const h610 = Number(bData?.tiempos?.h610 ?? bData?.h610 ?? 0);
+        if (!(h68 > 0)) {
+          orphanCloseTasks.push(
+            updateDoc(doc(db, 'bitacora', bDoc.id), {
+              'tiempos.h610': h610 > 0 ? h610 : nowMs,
+              'tiempos.h68': nowMs,
+              estadoMovil: 'en cuartel',
+              _metaTimestamp: nowMs
+            }).catch(() => {})
+          );
+        }
+        if (Array.isArray(localPersonnelList) && localPersonnelList.length > 0) {
+          extractIdentifiedPersonnelFromSalida(bData, localPersonnelList).forEach((pDoc) => {
+            const pId = String(pDoc?.idRegistro || pDoc?.id || '').trim();
+            const pServ = String(pDoc?.enServicio ?? '0').trim();
+            if (pId && pServ && (doesEnServicioMatchDispatch(pServ, rawId) || pServ === bDoc.id)) {
+              targetDocIds.add(pId);
+            }
+          });
+        }
+      });
+      if (orphanCloseTasks.length > 0) {
+        await Promise.all(orphanCloseTasks);
+      }
+    } catch (_) {}
   }
 
   const candidateValues = new Set([rawId, `+${rawId}`, `-${rawId}`]);
@@ -1367,7 +1406,6 @@ export async function releasePersonnelEnServicioForClosedDispatch(
     return { ok: true, releasedIds: [] };
   }
 
-  const nowMs = Date.now();
   await Promise.all(
     ids.map(async (docId) => {
       try {

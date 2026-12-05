@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.2"
-TARGET_BUILD_NUMBER = "3043"
+TARGET_VERSION = "3.3.4"
+TARGET_BUILD_NUMBER = "3045"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL ONE V.3.3.2:\n"
-    "- Visualización conjunta del ciclo anual de asistencia en curso y el ciclo anterior del 1 al 8 de diciembre (con indicadores de habilitación e historial por ciclo).\n"
-    "- Sincronización incremental de asistencias y optimización profunda de consumo de red y batería.\n"
-    "- Mejoras de estabilidad en tiempo real en módulos operativos integrados."
+    "SENTINEL ONE V.3.3.4:\n"
+    "- Botones directos para cambiar entre 0-9 (Disponible) y 0-8 (No Disponible) desde las notificaciones de las 08:00, 18:30 y 22:00.\n"
+    "- Tarjeta ampliada del monitor de signos vitales en SENTINEL NAV y soporte de PAM + botón Tomar Presión en el módulo médico.\n"
+    "- Mejoras de sincronización horaria en apertura remota de portón y estabilidad general."
 )
 
 PROMOTIONAL_TEXT_ES = (
