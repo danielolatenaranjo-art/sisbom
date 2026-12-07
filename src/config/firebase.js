@@ -23,7 +23,7 @@ export const CENTRAL_FIREBASE_CONFIG = {
   messagingSenderId: "432594591351"
 };
 
-export const APP_VERSION = "3.3.7";
+export const APP_VERSION = "3.3.8";
 const V304_AUTH_EMAIL = "v304.app@sisbom.com";
 const V304_AUTH_PASS = "SentinelOne_V304_Auth!2026";
 

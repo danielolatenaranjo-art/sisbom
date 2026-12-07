@@ -5159,8 +5159,13 @@ class MainActivity : ComponentActivity() {
                         super.onPageFinished(view, url)
                         val hwId = getHardwareDeviceId(this@MainActivity)
                         val fcmTok = getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE).getString("FCM_TOKEN", "") ?: ""
+                        val appVer = try {
+                            packageManager.getPackageInfo(packageName, 0).versionName ?: "3.3.8"
+                        } catch (_: Exception) {
+                            "3.3.8"
+                        }
                         view?.evaluateJavascript(
-                            "try { window.__SENTINEL_HW_DEVICE_ID__ = '$hwId'; if ('$fcmTok') window.__SENTINEL_FCM_TOKEN__ = '$fcmTok'; } catch(e) {}",
+                            "try { window.__SENTINEL_PLATFORM__ = 'android'; window.__SENTINEL_APP_VERSION__ = '$appVer'; window.__SENTINEL_HW_DEVICE_ID__ = '$hwId'; if ('$fcmTok') window.__SENTINEL_FCM_TOKEN__ = '$fcmTok'; } catch(e) {}",
                             null
                         )
                         injectSafeAreaCssInsetsToWebView()

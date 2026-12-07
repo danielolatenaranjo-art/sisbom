@@ -1,11 +1,11 @@
 import React, { useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, Platform } from 'react-native';
-import { FileText, X } from 'lucide-react-native';
+import { FileText, X, Edit3 } from 'lucide-react-native';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { ProgressiveBlurEdge } from '../common/ProgressiveBlurEdge';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 
-export const OrdenDetailModal = ({ visible, orden: rawOrden, onClose }) => {
+export const OrdenDetailModal = ({ visible, orden: rawOrden, canEdit = false, onEdit = null, onClose }) => {
   const { clientName, nombreMostrar, comuna, logoUrl } = useLicenseStore();
   const lastOrdenRef = useRef(rawOrden);
   if (rawOrden) {
@@ -56,14 +56,27 @@ export const OrdenDetailModal = ({ visible, orden: rawOrden, onClose }) => {
             </View>
           </View>
 
-          <TouchableOpacity
-            onPress={onClose}
-            style={styles.roundCloseBtn}
-            activeOpacity={0.75}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <X size={20} color="#ffffff" />
-          </TouchableOpacity>
+          <View style={styles.topBarActions}>
+            {canEdit && typeof onEdit === 'function' ? (
+              <TouchableOpacity
+                onPress={onEdit}
+                style={styles.roundEditBtn}
+                activeOpacity={0.75}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              >
+                <Edit3 size={17} color="#60A5FA" />
+              </TouchableOpacity>
+            ) : null}
+
+            <TouchableOpacity
+              onPress={onClose}
+              style={styles.roundCloseBtn}
+              activeOpacity={0.75}
+              hitSlop={{ top: 12, bottom: 12, left: 8, right: 12 }}
+            >
+              <X size={20} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Hoja de Documento Oficial Blanco: pasa limpia por detrás de la barra superior translúcida */}
@@ -253,6 +266,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#94a3b8',
     marginTop: 2
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0
+  },
+  roundEditBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(37, 99, 235, 0.20)',
+    borderWidth: 1,
+    borderColor: 'rgba(96, 165, 250, 0.45)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0
   },
   roundCloseBtn: {
     width: 38,

@@ -4057,11 +4057,13 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = currentSafeInsets()
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.8"
 
         let bootJs = """
         (function() {
             try {
                 window.__SENTINEL_PLATFORM__ = 'ios';
+                window.__SENTINEL_APP_VERSION__ = "\(appVer)";
                 window.__SENTINEL_HW_DEVICE_ID__ = "\(hwId)";
                 window.__SENTINEL_APNS_TOKEN__ = "\(apnsHex)";
                 window.__SENTINEL_KEYCHAIN_LAST_SESSION__ = "\(lastSessionStr)";
@@ -4892,11 +4894,13 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = SentinelWebBridge.currentSafeInsets()
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.8"
 
         let bootJs = """
         (function() {
             try {
                 window.__SENTINEL_PLATFORM__ = 'ios';
+                window.__SENTINEL_APP_VERSION__ = "\(appVer)";
                 window.__SENTINEL_HW_DEVICE_ID__ = "\(hwId)";
                 window.__SENTINEL_APNS_TOKEN__ = "\(apnsHex)";
                 window.__SENTINEL_KEYCHAIN_LAST_SESSION__ = "\(lastSessionStr)";

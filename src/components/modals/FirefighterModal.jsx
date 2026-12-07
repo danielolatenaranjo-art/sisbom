@@ -12,7 +12,11 @@ import { X, MessageCircle, PhoneCall } from "lucide-react-native";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useLicenseStore } from "../../store/useLicenseStore";
 import { useDispatchStore } from "../../store/useDispatchStore";
-import { hasCommanderPrivileges } from "../../shared/sentinelCore";
+import {
+  hasCommanderPrivileges,
+  resolvePersonnelAppVersionInfo,
+} from "../../shared/sentinelCore";
+import { SENTINEL_ONE_VERSION } from "../../config/version";
 import { AnimatedBlurModal } from "../common/AnimatedBlurModal";
 
 // Formato de Teléfono Chileno: +56 9 XXXX XXXX
@@ -116,6 +120,10 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
   const is09 = est === "0-9";
   const pillTheme = getStatusPillColors(est);
   const phoneFormatted = formatChileanPhone(bombero.telefono);
+  const appVerInfo = resolvePersonnelAppVersionInfo(
+    bombero,
+    SENTINEL_ONE_VERSION,
+  );
 
   const myRadial = String(user?.idRadial || "").trim();
   const radialNum = parseInt(myRadial.replace(/\D/g, ""), 10) || 0;
@@ -249,7 +257,7 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
                 />
               </View>
 
-              <View style={{ flex: 1, marginHorizontal: 12 }}>
+              <View style={{ flex: 1, minWidth: 0, marginHorizontal: 12 }}>
                 <View style={styles.nameRow}>
                   <View
                     style={[
@@ -351,6 +359,43 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
               </TouchableOpacity>
             </View>
 
+            {/* Versión de SENTINEL ONE instalada en el Teléfono */}
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>APP EN TELÉFONO:</Text>
+              <View
+                style={[
+                  styles.statusPill,
+                  {
+                    backgroundColor: !appVerInfo.hasApp
+                      ? "rgba(100, 116, 139, 0.16)"
+                      : appVerInfo.isLatest
+                        ? "rgba(16, 185, 129, 0.16)"
+                        : "rgba(245, 158, 11, 0.18)",
+                    borderColor: !appVerInfo.hasApp
+                      ? "rgba(148, 163, 184, 0.40)"
+                      : appVerInfo.isLatest
+                        ? "rgba(52, 211, 153, 0.55)"
+                        : "rgba(251, 191, 36, 0.55)",
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.statusPillText,
+                    {
+                      color: !appVerInfo.hasApp
+                        ? "#94a3b8"
+                        : appVerInfo.isLatest
+                          ? "#34d399"
+                          : "#fbbf24",
+                    },
+                  ]}
+                >
+                  {appVerInfo.badgeText}
+                </Text>
+              </View>
+            </View>
+
             {/* Panel de Gestión de Estado para Comandancia / Capitán / Operador (Incluye SUSPENDIDO, 6 botones de igual tamaño) */}
             {canManageStatus ? (
               <View style={styles.adminStatusSection}>
@@ -449,8 +494,6 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.18)",
     ...(typeof window !== "undefined"
       ? {
-          backdropFilter: "blur(28px) saturate(185%)",
-          WebkitBackdropFilter: "blur(28px) saturate(185%)",
           boxShadow: "0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
         }
       : {}),
@@ -526,6 +569,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
+    flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(255,255,255,0.06)",

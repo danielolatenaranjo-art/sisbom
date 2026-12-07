@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { 
   View, 
   Text, 
@@ -24,10 +25,13 @@ import {
   CheckCircle, 
   AlertCircle,
   HeartPulse,
-  Compass
+  Compass,
+  Sparkles
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
+import { SENTINEL_ONE_VERSION_DISPLAY } from '../../config/version';
+import { triggerClickSpark } from '../reactbits/ReactBitsKit';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
 import {
@@ -40,11 +44,50 @@ import {
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(320, SCREEN_WIDTH * 0.82);
 
+let drawerKeyframesInjected = false;
+function ensureDrawerKeyframes() {
+  if (drawerKeyframesInjected || typeof document === 'undefined') return;
+  drawerKeyframesInjected = true;
+  try {
+    const styleEl = document.createElement('style');
+    styleEl.id = 'sentinel-profile-drawer-keyframes';
+    styleEl.textContent = `
+      @keyframes sentinelDrawerBackdropIn {
+        0% { opacity: 0.62; }
+        100% { opacity: 1; }
+      }
+      @keyframes sentinelDrawerBackdropOut {
+        0% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes sentinelDrawerSlideIn {
+        0% { transform: translate3d(-100%, 0, 0); }
+        100% { transform: translate3d(0, 0, 0); }
+      }
+      @keyframes sentinelDrawerSlideOut {
+        0% { transform: translate3d(0, 0, 0); }
+        100% { transform: translate3d(-100%, 0, 0); }
+      }
+      [data-sentinel-drawer="in"] {
+        pointer-events: auto;
+        animation: sentinelDrawerSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      [data-sentinel-drawer="out"] {
+        pointer-events: none;
+        animation: sentinelDrawerSlideOut 175ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+    `;
+    document.head.appendChild(styleEl);
+  } catch (_) {}
+}
+
 export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuidedTour }) => {
   const { 
     user, 
     isDarkMode, 
-    setDarkMode, 
+    setDarkMode,
+    isPinkMode = false,
+    setPinkMode,
     isAirplaneMode, 
     setAirplaneMode, 
     changePassword,
@@ -61,11 +104,21 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     firefightersList
   } = useDispatchStore();
 
+  const isWeb = Platform.OS === 'web' || typeof document !== 'undefined';
+  if (isWeb) {
+    ensureDrawerKeyframes();
+  }
+
   const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
-  const [isRendered, setIsRendered] = useState(visible);
-  const [isBackdropBlurred, setIsBackdropBlurred] = useState(false);
+  const [keepMountedForExit, setKeepMountedForExit] = useState(false);
+  const [isWebClosing, setIsWebClosing] = useState(false);
+  const prevVisibleRef = useRef(Boolean(visible));
   const isClosingRef = useRef(false);
+  const closeTimerRef = useRef(null);
+
+  const isClosingNow = isWebClosing || (!visible && (prevVisibleRef.current || keepMountedForExit));
+  const shouldRenderDrawer = Boolean(visible || isClosingNow);
 
   const [showPasswordChange, setShowPasswordChange] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
@@ -74,88 +127,132 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
   const [passError, setPassError] = useState('');
   const [passSuccess, setPassSuccess] = useState('');
   const [isDoorOpening, setIsDoorOpening] = useState(false);
+  const pinkHoldTimerRef = useRef(null);
+  const pinkHoldTriggeredRef = useRef(false);
+  const lastThemePressEvtRef = useRef(null);
 
   useEffect(() => {
+    return () => {
+      if (pinkHoldTimerRef.current) {
+        clearTimeout(pinkHoldTimerRef.current);
+        pinkHoldTimerRef.current = null;
+      }
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
     if (visible) {
       isClosingRef.current = false;
-      setIsRendered(true);
-      setIsBackdropBlurred(false);
-      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.requestAnimationFrame) {
-        window.requestAnimationFrame(() => {
-          window.requestAnimationFrame(() => {
-            if (!isClosingRef.current) setIsBackdropBlurred(true);
-          });
+      prevVisibleRef.current = true;
+      setIsWebClosing(false);
+      setKeepMountedForExit(true);
+      if (!isWeb) {
+        slideAnim.stopAnimation();
+        fadeAnim.stopAnimation();
+        slideAnim.setValue(-DRAWER_WIDTH);
+        fadeAnim.setValue(0);
+        Animated.parallel([
+          Animated.timing(slideAnim, {
+            toValue: 0,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true
+          }),
+          Animated.timing(fadeAnim, {
+            toValue: 1,
+            duration: 240,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true
+          })
+        ]).start();
+      }
+    } else if (prevVisibleRef.current || keepMountedForExit) {
+      prevVisibleRef.current = false;
+      isClosingRef.current = true;
+      if (!isWeb) {
+        slideAnim.stopAnimation();
+        fadeAnim.stopAnimation();
+        Animated.parallel([
+          Animated.timing(slideAnim, {
+            toValue: -DRAWER_WIDTH,
+            duration: 200,
+            easing: Easing.inOut(Easing.cubic),
+            useNativeDriver: true
+          }),
+          Animated.timing(fadeAnim, {
+            toValue: 0,
+            duration: 200,
+            easing: Easing.inOut(Easing.cubic),
+            useNativeDriver: true
+          })
+        ]).start(() => {
+          isClosingRef.current = false;
+          setKeepMountedForExit(false);
         });
       } else {
-        setIsBackdropBlurred(true);
+        setIsWebClosing(true);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          isClosingRef.current = false;
+          setIsWebClosing(false);
+          setKeepMountedForExit(false);
+        }, 180);
       }
-      slideAnim.stopAnimation();
-      fadeAnim.stopAnimation();
-      slideAnim.setValue(-DRAWER_WIDTH);
-      fadeAnim.setValue(0);
-      Animated.parallel([
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 280,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true
-        }),
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 280,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true
-        })
-      ]).start();
-    } else if (isRendered && !isClosingRef.current) {
-      isClosingRef.current = true;
-      setIsBackdropBlurred(false);
-      slideAnim.stopAnimation();
-      fadeAnim.stopAnimation();
-      Animated.parallel([
-        Animated.timing(slideAnim, {
-          toValue: -DRAWER_WIDTH,
-          duration: 260,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true
-        }),
-        Animated.timing(fadeAnim, {
-          toValue: 0,
-          duration: 260,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true
-        })
-      ]).start(() => {
-        isClosingRef.current = false;
-        setIsRendered(false);
-      });
     }
   }, [visible]);
 
-  const handleAnimatedClose = () => {
+  const runAnimatedCloseWithCallback = (afterCloseCb) => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
-    setIsBackdropBlurred(false);
+    if (isWeb) {
+      setIsWebClosing(true);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        isClosingRef.current = false;
+        prevVisibleRef.current = false;
+        setIsWebClosing(false);
+        setKeepMountedForExit(false);
+        if (onClose) onClose();
+        if (afterCloseCb) afterCloseCb();
+      }, 175);
+      return;
+    }
     slideAnim.stopAnimation();
     fadeAnim.stopAnimation();
     Animated.parallel([
       Animated.timing(slideAnim, {
         toValue: -DRAWER_WIDTH,
-        duration: 260,
+        duration: 200,
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: true
       }),
       Animated.timing(fadeAnim, {
         toValue: 0,
-        duration: 260,
+        duration: 200,
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: true
       })
     ]).start(() => {
       isClosingRef.current = false;
-      setIsRendered(false);
+      prevVisibleRef.current = false;
+      setKeepMountedForExit(false);
       if (onClose) onClose();
+      if (afterCloseCb) afterCloseCb();
     });
+  };
+
+  const handleAnimatedClose = () => {
+    runAnimatedCloseWithCallback(null);
   };
 
   const liveUser = useMemo(() => {
@@ -225,7 +322,19 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     }, 1500);
   };
 
-  if (!isRendered) return null;
+  useLayoutEffect(() => {
+    if (!isWeb || !shouldRenderDrawer || typeof window === 'undefined') return undefined;
+    window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ =
+      Number(window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ || 0) + 1;
+    return () => {
+      window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ = Math.max(
+        0,
+        Number(window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ || 1) - 1
+      );
+    };
+  }, [isWeb, shouldRenderDrawer]);
+
+  if (!shouldRenderDrawer) return null;
 
   const displayName = liveUser?.nombreBombero || user?.nombreBombero || user?.nombre || 'BOMBERO';
   const displayCargo = liveUser?.cargo || user?.cargo || 'Voluntario';
@@ -272,73 +381,48 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     nombreMostrar || clientName || 'CUERPO DE BOMBEROS'
   );
 
-  const unifiedBtnSurface = isDarkMode
+  const unifiedBtnSurface = isPinkMode
     ? {
-        backgroundColor: 'rgba(15, 23, 42, 0.44)',
-        borderColor: 'rgba(255, 255, 255, 0.16)'
+        backgroundColor: 'rgba(88, 18, 62, 0.48)',
+        borderColor: 'rgba(244, 114, 182, 0.36)'
       }
-    : {
-        backgroundColor: 'rgba(255, 255, 255, 0.62)',
-        borderColor: 'rgba(15, 23, 42, 0.14)'
-      };
+    : isDarkMode
+      ? {
+          backgroundColor: 'rgba(15, 23, 42, 0.44)',
+          borderColor: 'rgba(255, 255, 255, 0.16)'
+        }
+      : {
+          backgroundColor: 'rgba(255, 255, 255, 0.62)',
+          borderColor: 'rgba(15, 23, 42, 0.14)'
+        };
 
-  const unifiedPrimaryText = isDarkMode ? '#F8FAFC' : '#0F172A';
-  const unifiedMutedText = isDarkMode ? '#CBD5E1' : '#475569';
+  const unifiedPrimaryText = isPinkMode ? '#FDF2F8' : isDarkMode ? '#F8FAFC' : '#0F172A';
+  const unifiedMutedText = isPinkMode ? '#F9A8D4' : isDarkMode ? '#CBD5E1' : '#475569';
 
-  return (
-    <Modal visible={isRendered} transparent animationType="none" onRequestClose={handleAnimatedClose}>
-      <View style={styles.overlayContainer}>
-        {/* Backdrop translúcido con desenfoque progresivo real (sin contenedor opacidad intermedia) */}
-        {Platform.OS === 'web' ? (
-          <div
-            onClick={handleAnimatedClose}
-            style={{
-              position: 'fixed',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: 0,
-              zIndex: 0,
-              backgroundColor: isBackdropBlurred
-                ? isDarkMode
-                  ? 'rgba(4, 7, 15, 0.56)'
-                  : 'rgba(15, 23, 42, 0.34)'
-                : 'rgba(4, 7, 15, 0)',
-              backdropFilter: isBackdropBlurred
-                ? 'blur(16px) saturate(165%)'
-                : 'blur(0px) saturate(100%)',
-              WebkitBackdropFilter: isBackdropBlurred
-                ? 'blur(16px) saturate(165%)'
-                : 'blur(0px) saturate(100%)',
-              transition:
-                'backdrop-filter 270ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter 270ms cubic-bezier(0.22, 1, 0.36, 1), background-color 270ms cubic-bezier(0.22, 1, 0.36, 1)',
-              willChange: 'backdrop-filter, background-color'
-            }}
-          />
-        ) : (
-          <TouchableWithoutFeedback onPress={handleAnimatedClose}>
-            <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
-          </TouchableWithoutFeedback>
-        )}
-
-        {/* Contenedor del Drawer con desenfoque Liquid Glass real */}
-        <Animated.View
-          style={[
-            styles.drawerPanel,
-            {
-              zIndex: 2,
-              backgroundColor: isDarkMode ? 'rgba(10, 15, 26, 0.50)' : 'rgba(248, 250, 252, 0.72)',
-              borderRightColor: isDarkMode ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.12)',
-              ...(Platform.OS === 'web'
-                ? {
-                    backdropFilter: 'blur(34px) saturate(205%)',
-                    WebkitBackdropFilter: 'blur(34px) saturate(205%)'
-                  }
-                : {}),
-              transform: [{ translateX: slideAnim }]
-            }
-          ]}
-        >
+  const drawerPanelElement = (
+      <Animated.View
+        dataSet={{
+          rbTheme: '1',
+          ...(isWeb ? { sentinelDrawer: isClosingNow ? 'out' : 'in' } : {})
+        }}
+        style={[
+          styles.drawerPanel,
+          {
+            zIndex: 2,
+            backgroundColor: isPinkMode
+              ? 'rgba(42, 8, 30, 0.72)'
+              : isDarkMode
+                ? 'rgba(10, 15, 26, 0.68)'
+                : 'rgba(248, 250, 252, 0.84)',
+            borderRightColor: isPinkMode
+              ? 'rgba(244, 114, 182, 0.42)'
+              : isDarkMode
+                ? 'rgba(255, 255, 255, 0.18)'
+                : 'rgba(15, 23, 42, 0.12)',
+            ...(isWeb ? null : { transform: [{ translateX: slideAnim }] })
+          }
+        ]}
+      >
           <ScrollView 
             style={styles.scrollBody} 
             contentContainerStyle={styles.scrollContent} 
@@ -349,7 +433,13 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
               <Text
                 style={[
                   styles.corpsHeaderTitle,
-                  { color: isDarkMode ? 'rgba(248, 250, 252, 0.85)' : '#334155' }
+                  {
+                    color: isPinkMode
+                      ? 'rgba(252, 231, 243, 0.90)'
+                      : isDarkMode
+                        ? 'rgba(248, 250, 252, 0.85)'
+                        : '#334155'
+                  }
                 ]}
                 numberOfLines={1}
               >
@@ -407,12 +497,12 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
               {/* SECCIÓN 1: IDENTIFICACIÓN OFICIAL (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
               <Text style={[styles.sectionTitle, { marginTop: 0 }]}>IDENTIFICACIÓN OFICIAL</Text>
               <View style={styles.twoColRow}>
-                <View style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
+                <View dataSet={{ rbTheme: '1' }} style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
                   <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>REGISTRO</Text>
                   <Text style={[styles.idInlineValue, { color: unifiedPrimaryText }]}>{idReg}</Text>
                 </View>
 
-                <View style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
+                <View dataSet={{ rbTheme: '1' }} style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
                   <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>ID RADIAL</Text>
                   <Text style={[styles.idInlineValue, { color: '#EF4444' }]}>{idRad}</Text>
                 </View>
@@ -422,19 +512,70 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
               <Text style={styles.sectionTitle}>MODO VISUAL Y NOTIFICACIONES</Text>
               <View style={styles.twoColRow}>
                 <TouchableOpacity
+                  dataSet={{ rbTheme: '1' }}
                   style={[
                     styles.unifiedBtn,
                     styles.halfBtn,
-                    unifiedBtnSurface
+                    isPinkMode
+                      ? {
+                          backgroundColor: 'rgba(236, 72, 153, 0.28)',
+                          borderColor: 'rgba(244, 114, 182, 0.72)'
+                        }
+                      : unifiedBtnSurface
                   ]}
-                  onPress={() => {
+                  onPressIn={(e) => {
+                    lastThemePressEvtRef.current = {
+                      clientX: e?.nativeEvent?.pageX || e?.clientX || 110,
+                      clientY: e?.nativeEvent?.pageY || e?.clientY || 320
+                    };
+                    pinkHoldTriggeredRef.current = false;
+                    if (pinkHoldTimerRef.current) {
+                      clearTimeout(pinkHoldTimerRef.current);
+                      pinkHoldTimerRef.current = null;
+                    }
+                    // Easter Egg: mantener presionado 5 segundos en Modo Oscuro activa Modo Rosado
+                    if (isDarkMode && !isPinkMode && typeof setPinkMode === 'function') {
+                      pinkHoldTimerRef.current = setTimeout(() => {
+                        pinkHoldTimerRef.current = null;
+                        pinkHoldTriggeredRef.current = true;
+                        triggerHaptic('success');
+                        triggerClickSpark(lastThemePressEvtRef.current, '#F472B6');
+                        setPinkMode(true);
+                      }, 5000);
+                    }
+                  }}
+                  onPressOut={() => {
+                    if (pinkHoldTimerRef.current) {
+                      clearTimeout(pinkHoldTimerRef.current);
+                      pinkHoldTimerRef.current = null;
+                    }
+                  }}
+                  onPress={(e) => {
+                    if (pinkHoldTriggeredRef.current) {
+                      pinkHoldTriggeredRef.current = false;
+                      return;
+                    }
                     triggerHaptic('medium');
+                    if (isPinkMode && typeof setPinkMode === 'function') {
+                      triggerClickSpark(e, '#60A5FA');
+                      setPinkMode(false);
+                      return;
+                    }
+                    triggerClickSpark(e, isDarkMode ? '#FBBF24' : '#60A5FA');
                     setDarkMode(!isDarkMode);
                   }}
-                  accessibilityLabel={isDarkMode ? 'Modo visual oscuro activo' : 'Modo visual claro activo'}
+                  accessibilityLabel={
+                    isPinkMode
+                      ? 'Modo visual rosado activo'
+                      : isDarkMode
+                        ? 'Modo visual oscuro activo'
+                        : 'Modo visual claro activo'
+                  }
                   activeOpacity={0.8}
                 >
-                  {isDarkMode ? (
+                  {isPinkMode ? (
+                    <Sparkles size={20} color="#F472B6" />
+                  ) : isDarkMode ? (
                     <Moon size={20} color="#60A5FA" />
                   ) : (
                     <Sun size={20} color="#D97706" />
@@ -612,27 +753,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                       ]}
                       onPress={() => {
                         triggerHaptic('medium');
-                        if (isClosingRef.current) return;
-                        isClosingRef.current = true;
-                        slideAnim.stopAnimation();
-                        fadeAnim.stopAnimation();
-                        Animated.parallel([
-                          Animated.timing(slideAnim, {
-                            toValue: -DRAWER_WIDTH,
-                            duration: 220,
-                            easing: Easing.inOut(Easing.cubic),
-                            useNativeDriver: true
-                          }),
-                          Animated.timing(fadeAnim, {
-                            toValue: 0,
-                            duration: 220,
-                            easing: Easing.inOut(Easing.cubic),
-                            useNativeDriver: true
-                          })
-                        ]).start(() => {
-                          isClosingRef.current = false;
-                          setIsRendered(false);
-                          if (onClose) onClose();
+                        runAnimatedCloseWithCallback(() => {
                           if (onOpenSentinelMed) onOpenSentinelMed();
                         });
                       }}
@@ -655,27 +776,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                     style={[styles.unifiedBtn, unifiedBtnSurface]}
                     onPress={() => {
                       triggerHaptic('medium');
-                      if (isClosingRef.current) return;
-                      isClosingRef.current = true;
-                      slideAnim.stopAnimation();
-                      fadeAnim.stopAnimation();
-                      Animated.parallel([
-                        Animated.timing(slideAnim, {
-                          toValue: -DRAWER_WIDTH,
-                          duration: 220,
-                          easing: Easing.inOut(Easing.cubic),
-                          useNativeDriver: true
-                        }),
-                        Animated.timing(fadeAnim, {
-                          toValue: 0,
-                          duration: 220,
-                          easing: Easing.inOut(Easing.cubic),
-                          useNativeDriver: true
-                        })
-                      ]).start(() => {
-                        isClosingRef.current = false;
-                        setIsRendered(false);
-                        if (onClose) onClose();
+                      runAnimatedCloseWithCallback(() => {
                         onStartGuidedTour();
                       });
                     }}
@@ -694,7 +795,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
               ) : null}
             </View>
 
-            {/* FOOTER DE VERSIÓN CON LOGO SENTINEL ONE OFICIAL + V.3.3.7 */}
+            {/* FOOTER DE VERSIÓN CON LOGO SENTINEL ONE OFICIAL + VERSIÓN ACTUAL */}
             <View style={styles.versionFooter}>
               <Image
                 source={
@@ -705,10 +806,68 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                 style={styles.footerLogoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.versionTitle}>V.3.3.7</Text>
+              <Text style={styles.versionTitle}>{SENTINEL_ONE_VERSION_DISPLAY}</Text>
             </View>
           </ScrollView>
-        </Animated.View>
+      </Animated.View>
+  );
+
+  if (isWeb && typeof document !== 'undefined' && document.body) {
+    return createPortal(
+      <>
+        <div
+          data-sentinel-backdrop="drawer"
+          onClick={handleAnimatedClose}
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 9998,
+            backgroundColor: isPinkMode
+              ? 'rgba(18, 4, 15, 0.58)'
+              : isDarkMode
+                ? 'rgba(4, 7, 15, 0.58)'
+                : 'rgba(15, 23, 42, 0.34)',
+            backdropFilter: 'blur(12px) saturate(145%)',
+            WebkitBackdropFilter: 'blur(12px) saturate(145%)',
+            transform: 'none',
+            pointerEvents: isClosingNow ? 'none' : 'auto',
+            animation: isClosingNow
+              ? 'sentinelDrawerBackdropOut 175ms ease both'
+              : 'sentinelDrawerBackdropIn 130ms cubic-bezier(0.22, 1, 0.36, 1) both'
+          }}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            zIndex: 9999,
+            display: 'flex',
+            flexDirection: 'row',
+            pointerEvents: 'none'
+          }}
+        >
+          {drawerPanelElement}
+        </div>
+      </>,
+      document.body
+    );
+  }
+
+  return (
+    <Modal visible={shouldRenderDrawer} transparent animationType="none" onRequestClose={handleAnimatedClose}>
+      <View style={styles.overlayContainer}>
+        <TouchableWithoutFeedback onPress={handleAnimatedClose}>
+          <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
+        </TouchableWithoutFeedback>
+        {drawerPanelElement}
       </View>
     </Modal>
   );
@@ -742,8 +901,6 @@ const styles = StyleSheet.create({
     elevation: 20,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(34px) saturate(205%)',
-          WebkitBackdropFilter: 'blur(34px) saturate(205%)',
           boxShadow: '12px 0 36px rgba(0, 0, 0, 0.48), inset -1px 0 0 rgba(255, 255, 255, 0.14)'
         }
       : {})

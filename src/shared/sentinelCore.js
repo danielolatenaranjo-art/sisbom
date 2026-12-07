@@ -165,6 +165,7 @@ export function parseToEpochMs(val, fallbackHoraStr = '', fallbackFechaStr = '')
   return null;
 }
 
+
 // ============================================================================
 // 2. RESOLUCIÓN CANÓNICA DE COMPAÑÍAS Y UNIDADES (SENTINEL CORE / CAD / ONE)
 // Regla Bomberil Chilena:
@@ -1561,6 +1562,15 @@ export function sanitizeCanonicalPersonnelUpdate(partial = {}) {
   }
   if (partial.deviceId !== undefined || partial.fcmToken !== undefined) {
     clean.deviceId = String(partial.deviceId ?? partial.fcmToken ?? '').trim();
+  }
+  if (partial.platform !== undefined) {
+    clean.platform = String(partial.platform || '').trim().toLowerCase();
+  }
+  if (partial.appPlatform !== undefined) {
+    clean.appPlatform = String(partial.appPlatform || '').trim().toLowerCase();
+  }
+  if (partial.appVersion !== undefined) {
+    clean.appVersion = String(partial.appVersion || '').trim();
   }
   if (partial._changedByCentral !== undefined) {
     clean._changedByCentral = Boolean(partial._changedByCentral);
@@ -5153,6 +5163,7 @@ export function parseDispatchIdParts(rawId, fallbackYear = null) {
   return null;
 }
 
+
 /**
  * Calcula el siguiente correlativo canónico `AAAA-00000` exclusivamente a partir de registros/IDs de `despachos`.
  */
@@ -5234,6 +5245,7 @@ export function parseBitacoraIdParts(rawId, fallbackYear = null) {
 
   return null;
 }
+
 
 /**
  * Ordena registros o IDs de bitácora de mayor a menor según año y correlativo secuencial.
@@ -6284,6 +6296,7 @@ export function matchPersonTokenToPersonnelDoc(rawTokenOrObj, personnelList = []
   return null;
 }
 
+
 /**
  * Extrae todos los bomberos identificados (Conductor, OBAC, Tripulación y Asistentes)
  * desde un objeto `unit`, `bitacora` o `despacho`, emparejándolos contra `personnelList`.
@@ -7105,6 +7118,103 @@ export function parseBirthDayAndMonth(rawVal) {
 
   return null;
 }
+
+/**
+ * Resuelve de forma transversal la plataforma móvil (Android / iOS) y la versión instalada de SENTINEL ONE
+ * en el teléfono de cada voluntario (`personal/{idRegistro}`), reutilizable en SENTINEL ONE y SENTINEL CORE.
+ */
+export function resolvePersonnelAppVersionInfo(person = {}, latestExpectedVersion = '') {
+  if (!person || typeof person !== 'object') {
+    return {
+      hasApp: false,
+      version: '',
+      displayVersion: 'SIN APP',
+      os: '',
+      osLabel: '',
+      isLatest: false,
+      isLegacyUnversioned: false,
+      badgeText: 'SIN APP',
+      shortBadgeText: 'SIN APP'
+    };
+  }
+
+  const rawVer = String(
+    person.appVersion ?? person.versionApp ?? person.oneVersion ?? ''
+  )
+    .trim()
+    .replace(/^[vV]\.?\s*/, '');
+
+  const rawPlat = String(
+    person.appPlatform ?? person.platform ?? ''
+  )
+    .trim()
+    .toLowerCase();
+  const hasApns = /^[0-9a-f]{64}$/i.test(String(person.apnsToken || '').trim());
+  const rawDevId = String(person.deviceId ?? person.fcmToken ?? person.tokenFcm ?? '').trim();
+  const hasPushToken = rawDevId.length >= 20 || hasApns;
+
+  let os = '';
+  let osLabel = '';
+  if (rawPlat === 'ios' || rawPlat === 'iphone' || rawPlat === 'ipad' || (!rawPlat && hasApns)) {
+    os = 'ios';
+    osLabel = 'iOS';
+  } else if (rawPlat === 'android' || (!rawPlat && rawDevId.length >= 20)) {
+    os = 'android';
+    osLabel = 'Android';
+  } else if (rawPlat === 'web') {
+    os = 'web';
+    osLabel = 'Web';
+  }
+
+  const cleanExpected = String(latestExpectedVersion || '')
+    .trim()
+    .replace(/^[vV]\.?\s*/, '');
+
+  if (rawVer) {
+    const displayVersion = `V.${rawVer}`;
+    const isLatest = cleanExpected ? rawVer === cleanExpected : true;
+    const badgeText = osLabel ? `${osLabel} • ${displayVersion}` : displayVersion;
+    return {
+      hasApp: true,
+      version: rawVer,
+      displayVersion,
+      os,
+      osLabel,
+      isLatest,
+      isLegacyUnversioned: false,
+      badgeText,
+      shortBadgeText: osLabel ? `${osLabel} ${displayVersion}` : displayVersion
+    };
+  }
+
+  if (hasPushToken || os) {
+    const fallbackOs = osLabel || 'Móvil';
+    return {
+      hasApp: true,
+      version: '',
+      displayVersion: 'ANT.',
+      os: os || 'mobile',
+      osLabel: fallbackOs,
+      isLatest: false,
+      isLegacyUnversioned: true,
+      badgeText: `${fallbackOs} • S/V (<3.3.8)`,
+      shortBadgeText: `${fallbackOs} (Ant.)`
+    };
+  }
+
+  return {
+    hasApp: false,
+    version: '',
+    displayVersion: 'SIN APP',
+    os: '',
+    osLabel: '',
+    isLatest: false,
+    isLegacyUnversioned: false,
+    badgeText: 'SIN APP',
+    shortBadgeText: 'SIN APP'
+  };
+}
+
 
 
 

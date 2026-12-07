@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 
 export const SentinelBackground = ({
@@ -12,10 +12,15 @@ export const SentinelBackground = ({
 }) => {
   const canvasRef = useRef(null);
   const propsRef = useRef({ stage, theme, windSpeed, particleDensity, lightIntensity, emergencyPulseMode });
+  const syncDrawThemeRef = useRef(null);
   const burstTriggeredRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const prevTheme = propsRef.current.theme;
     propsRef.current = { stage, theme, windSpeed, particleDensity, lightIntensity, emergencyPulseMode };
+    if (prevTheme !== theme && typeof syncDrawThemeRef.current === 'function') {
+      syncDrawThemeRef.current();
+    }
   }, [stage, theme, windSpeed, particleDensity, lightIntensity, emergencyPulseMode]);
 
   useEffect(() => {
@@ -155,15 +160,87 @@ export const SentinelBackground = ({
     let time = 0;
     let fadeStartTime = null;
     let lastHandledStage = 'login';
+    let lastDrawTime = 0;
+    let lastRenderedTheme = propsRef.current.theme;
+    const supportsGpuViewTransition =
+      typeof document !== 'undefined' && typeof document.startViewTransition === 'function';
+    let lightMix = propsRef.current.theme === 'light' ? 1 : 0;
+    let pinkMix = propsRef.current.theme === 'pink' ? 1 : 0;
+    const lerp = (a, b, k) => a + (b - a) * k;
+    const blendRgbTuple = (darkRgb, lightRgb, pinkRgb, lMix, pMix) => {
+      const dMix = Math.max(0, 1 - lMix - pMix);
+      return [
+        Math.round(darkRgb[0] * dMix + lightRgb[0] * lMix + pinkRgb[0] * pMix),
+        Math.round(darkRgb[1] * dMix + lightRgb[1] * lMix + pinkRgb[1] * pMix),
+        Math.round(darkRgb[2] * dMix + lightRgb[2] * lMix + pinkRgb[2] * pMix)
+      ];
+    };
+    const blendRgb = (darkRgb, lightRgb, pinkRgb, lMix, pMix) => {
+      const [r, g, b] = blendRgbTuple(darkRgb, lightRgb, pinkRgb, lMix, pMix);
+      return `rgb(${r}, ${g}, ${b})`;
+    };
 
-    const render = (now) => {
-      if (typeof document !== 'undefined' && document.hidden) {
+    const drawFrame = (now, isSyncThemeFlush = false) => {
+      if (!isSyncThemeFlush && typeof document !== 'undefined' && document.hidden) {
+        animationFrameId = requestAnimationFrame(render);
+        return;
+      }
+      // Congelar redibujo de partículas mientras un modal o drawer con backdrop-filter está abierto:
+      // permite que Skia reutilice la textura desenfocada en caché a 0ms / 120fps sin re-procesar 3.3M px.
+      if (
+        !isSyncThemeFlush &&
+        typeof window !== 'undefined' &&
+        Number(window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ || 0) > 0 &&
+        propsRef.current.theme === lastRenderedTheme
+      ) {
         animationFrameId = requestAnimationFrame(render);
         return;
       }
       const currentStage = propsRef.current.stage;
-      const isLightTheme = propsRef.current.theme === 'light';
+      const targetTheme = propsRef.current.theme;
+      const targetLight = targetTheme === 'light' ? 1 : 0;
+      const targetPink = targetTheme === 'pink' ? 1 : 0;
+      const themeJustChanged = isSyncThemeFlush || targetTheme !== lastRenderedTheme;
       const currentEmergencyMode = propsRef.current.emergencyPulseMode;
+
+      if (supportsGpuViewTransition && themeJustChanged) {
+        lightMix = targetLight;
+        pinkMix = targetPink;
+      }
+
+      const isHighFpsPhase =
+        themeJustChanged ||
+        currentStage !== lastHandledStage ||
+        currentStage === 'wind-gust' ||
+        currentStage === 'particles-fade' ||
+        currentStage === 'logout-emerge-login' ||
+        currentEmergencyMode === 'siren' ||
+        Math.abs(targetLight - lightMix) > 0.004 ||
+        Math.abs(targetPink - pinkMix) > 0.004;
+
+      // En reposo sobre pantallas de 90/120Hz limitar a ~30fps para reducir 75% la invalidación de backdrop-filter
+      const minFrameInterval = isHighFpsPhase ? 15 : 32;
+      const elapsedSinceLastDraw = lastDrawTime > 0 ? now - lastDrawTime : 16.67;
+      if (!themeJustChanged && lastDrawTime > 0 && elapsedSinceLastDraw < minFrameInterval) {
+        if (!isSyncThemeFlush) {
+          animationFrameId = requestAnimationFrame(render);
+        }
+        return;
+      }
+      lastRenderedTheme = targetTheme;
+      lastDrawTime = now;
+      const dtScale = isSyncThemeFlush ? 0 : Math.min(2.4, Math.max(0.6, elapsedSinceLastDraw / 16.67));
+      const blendRate = 1 - Math.pow(1 - 0.14, Math.max(0.6, dtScale));
+
+      if (!supportsGpuViewTransition) {
+        lightMix = Math.abs(targetLight - lightMix) < 0.004 ? targetLight : lerp(lightMix, targetLight, blendRate);
+        pinkMix = Math.abs(targetPink - pinkMix) < 0.004 ? targetPink : lerp(pinkMix, targetPink, blendRate);
+      } else {
+        lightMix = targetLight;
+        pinkMix = targetPink;
+      }
+      const isLightTheme = lightMix > 0.52;
+      const isPinkTheme = pinkMix > 0.35;
       const currentLightIntensity = propsRef.current.lightIntensity;
       const baseWindSpeed = propsRef.current.windSpeed;
 
@@ -188,11 +265,13 @@ export const SentinelBackground = ({
       if (currentStage === 'cad' || currentStage === 'logout-fade-cad') {
         ctx.fillStyle = isLightTheme ? '#F8FAFC' : '#060911';
         ctx.fillRect(0, 0, width, height);
-        animationFrameId = requestAnimationFrame(render);
+        if (!isSyncThemeFlush) {
+          animationFrameId = requestAnimationFrame(render);
+        }
         return;
       }
 
-      time += 0.016;
+      time += 0.016 * dtScale;
 
       let globalFadeAlpha = 1.0;
       if (currentStage === 'particles-fade' && fadeStartTime) {
@@ -205,13 +284,12 @@ export const SentinelBackground = ({
         globalFadeAlpha = 0;
       }
 
-      // Base del cielo / atmósfera (Modo Oscuro #060911 vs Modo Claro Táctico #F8FAFC -> #E2E8F0)
-      if (isLightTheme) {
+      // Base del cielo / atmósfera con transición gradual continua (Oscuro #060911 <-> Claro #F8FAFC <-> Rosado #1D0617)
+      if (lightMix > 0.01 || pinkMix > 0.01) {
         const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
-        skyGrad.addColorStop(0, '#F8FAFC');
-        skyGrad.addColorStop(0.28, '#F8FAFC');
-        skyGrad.addColorStop(0.68, '#F1F5F9');
-        skyGrad.addColorStop(1, '#E2E8F0');
+        skyGrad.addColorStop(0, blendRgb([6, 9, 17], [248, 250, 252], [29, 6, 23], lightMix, pinkMix));
+        skyGrad.addColorStop(0.55, blendRgb([6, 9, 17], [241, 245, 249], [42, 9, 32], lightMix, pinkMix));
+        skyGrad.addColorStop(1, blendRgb([6, 9, 17], [226, 232, 240], [24, 5, 20], lightMix, pinkMix));
         ctx.fillStyle = skyGrad;
         ctx.fillRect(0, 0, width, height);
       } else {
@@ -220,7 +298,9 @@ export const SentinelBackground = ({
       }
 
       if (globalFadeAlpha <= 0.001) {
-        animationFrameId = requestAnimationFrame(render);
+        if (!isSyncThemeFlush) {
+          animationFrameId = requestAnimationFrame(render);
+        }
         return;
       }
 
@@ -244,13 +324,24 @@ export const SentinelBackground = ({
           redY,
           Math.max(width, height) * 0.58
         );
-        const redAlpha = (isLightTheme ? 0.14 : 0.19) * effectiveLightIntensity * redPulse;
-        redGrad.addColorStop(0, `rgba(220, 38, 38, ${redAlpha})`);
-        redGrad.addColorStop(1, isLightTheme ? 'rgba(248, 250, 252, 0)' : 'rgba(6, 9, 17, 0)');
+        const [skyMidR, skyMidG, skyMidB] = blendRgbTuple(
+          [6, 9, 17],
+          [248, 250, 252],
+          [32, 7, 26],
+          lightMix,
+          pinkMix
+        );
+        const skyZeroStop = `rgba(${skyMidR}, ${skyMidG}, ${skyMidB}, 0)`;
+        const redAlpha = (0.17 - lightMix * 0.04 + pinkMix * 0.06) * effectiveLightIntensity * redPulse;
+        const rCol = Math.round(lerp(220, 236, pinkMix));
+        const gCol = Math.round(lerp(38, 72, pinkMix));
+        const bCol = Math.round(lerp(38, 153, pinkMix));
+        redGrad.addColorStop(0, `rgba(${rCol}, ${gCol}, ${bCol}, ${redAlpha})`);
+        redGrad.addColorStop(1, skyZeroStop);
         ctx.fillStyle = redGrad;
         ctx.fillRect(0, 0, width, height);
 
-        // 2. Luz Ambiental Azul Volumétrica
+        // 2. Luz Ambiental Azul / Violeta Sakura Volumétrica
         const bluePulse =
           currentEmergencyMode === 'siren'
             ? (Math.sin(t * 2.2 + Math.PI) + 1) * 0.5
@@ -265,9 +356,12 @@ export const SentinelBackground = ({
           blueY,
           Math.max(width, height) * 0.58
         );
-        const blueAlpha = (isLightTheme ? 0.12 : 0.18) * effectiveLightIntensity * bluePulse;
-        blueGrad.addColorStop(0, `rgba(37, 99, 235, ${blueAlpha})`);
-        blueGrad.addColorStop(1, isLightTheme ? 'rgba(248, 250, 252, 0)' : 'rgba(6, 9, 17, 0)');
+        const blueAlpha = (0.16 - lightMix * 0.05 + pinkMix * 0.05) * effectiveLightIntensity * bluePulse;
+        const bR = Math.round(lerp(37, 192, pinkMix));
+        const bG = Math.round(lerp(99, 132, pinkMix));
+        const bB = Math.round(lerp(235, 252, pinkMix));
+        blueGrad.addColorStop(0, `rgba(${bR}, ${bG}, ${bB}, ${blueAlpha})`);
+        blueGrad.addColorStop(1, skyZeroStop);
         ctx.fillStyle = blueGrad;
         ctx.fillRect(0, 0, width, height);
 
@@ -332,10 +426,10 @@ export const SentinelBackground = ({
           Math.sin(p.flickerPhase * 0.25 + p.turbulenceOffset) * (isGusting ? 0.65 : 0.14);
         const currentVy = p.vy - (isGusting ? Math.abs(globalWind) * 0.22 : 0.04);
 
-        p.x += currentVx;
-        p.y += currentVy;
-        p.flickerPhase += p.flickerSpeed;
-        p.rotation += p.rotationSpeed;
+        p.x += currentVx * dtScale;
+        p.y += currentVy * dtScale;
+        p.flickerPhase += p.flickerSpeed * dtScale;
+        p.rotation += p.rotationSpeed * dtScale;
 
         if (p.y < -40 || p.x > width + 40 || p.x < -40 || p.y > height + 40) {
           if (allowEdgeRespawn) {
@@ -414,9 +508,12 @@ export const SentinelBackground = ({
           const baseA = Math.max(0, Math.min(1, p.baseAlpha * flicker * globalFadeAlpha));
 
           if (p.isSpark) {
+            const sparkGlow = isPinkTheme ? 'rgba(244, 114, 182, 0.88)' : p.colorScheme.glow;
+            const sparkMid = isPinkTheme ? '#EC4899' : p.colorScheme.mid;
+            const sparkCore = isPinkTheme ? '#FCE7F3' : p.colorScheme.core;
             if (isGusting && (p.isBurst || windMultiplier > 2)) {
               ctx.globalAlpha = baseA;
-              ctx.strokeStyle = p.colorScheme.glow;
+              ctx.strokeStyle = sparkGlow;
               ctx.lineWidth = Math.max(1, p.size * 0.85);
               ctx.beginPath();
               ctx.moveTo(p.x, p.y);
@@ -425,13 +522,13 @@ export const SentinelBackground = ({
             }
 
             ctx.globalAlpha = baseA * 0.24;
-            ctx.fillStyle = p.colorScheme.mid;
+            ctx.fillStyle = sparkMid;
             ctx.beginPath();
             ctx.arc(p.x, p.y, p.size * 2.6, 0, Math.PI * 2);
             ctx.fill();
 
             ctx.globalAlpha = baseA;
-            ctx.fillStyle = p.colorScheme.core;
+            ctx.fillStyle = sparkCore;
             ctx.beginPath();
             ctx.arc(p.x, p.y, p.size * 0.75, 0, Math.PI * 2);
             ctx.fill();
@@ -439,7 +536,7 @@ export const SentinelBackground = ({
             ctx.globalAlpha = baseA;
             ctx.translate(p.x, p.y);
             ctx.rotate(p.rotation);
-            ctx.fillStyle = '#475569';
+            ctx.fillStyle = isPinkTheme ? '#9D174D' : '#475569';
             ctx.beginPath();
             ctx.ellipse(0, 0, p.size, p.size * p.aspectRatio, 0, 0, Math.PI * 2);
             ctx.fill();
@@ -448,12 +545,21 @@ export const SentinelBackground = ({
         ctx.restore();
       });
 
-      animationFrameId = requestAnimationFrame(render);
+      if (!isSyncThemeFlush) {
+        animationFrameId = requestAnimationFrame(render);
+      }
+    };
+
+    const render = (now) => drawFrame(now, false);
+    syncDrawThemeRef.current = () => {
+      const nowTs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      drawFrame(nowTs, true);
     };
 
     animationFrameId = requestAnimationFrame(render);
 
     return () => {
+      syncDrawThemeRef.current = null;
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(animationFrameId);
     };
@@ -463,7 +569,14 @@ export const SentinelBackground = ({
     <View
       style={[
         styles.container,
-        { backgroundColor: theme === 'light' ? '#F8FAFC' : '#060911' }
+        {
+          backgroundColor:
+            theme === 'light'
+              ? '#F8FAFC'
+              : theme === 'pink'
+                ? '#1D0617'
+                : '#060911'
+        }
       ]}
     >
       {Platform.OS === 'web' ? (

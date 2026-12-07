@@ -55,8 +55,8 @@ targets:
       properties:
         CFBundleName: "SENTINEL"
         CFBundleDisplayName: "SENTINEL"
-        CFBundleShortVersionString: "3.3.7"
-        CFBundleVersion: "3048"
+        CFBundleShortVersionString: "3.3.8"
+        CFBundleVersion: "3056"
         UILaunchStoryboardName: LaunchScreen
         UILaunchScreen: {}
         UIRequiresFullScreen: true

@@ -1858,6 +1858,11 @@ export const useDispatchStore = create((set, get) => ({
         fechaSuspensionFin: rawData.fechaSuspensionFin || '',
         permiso: rawData.permiso ?? 0,
         cds: rawData.cds ?? 0,
+        deviceId: String(rawData.deviceId ?? rawData.fcmToken ?? rawData.tokenFcm ?? '').trim(),
+        apnsToken: String(rawData.apnsToken ?? '').trim(),
+        platform: String(rawData.platform ?? '').trim().toLowerCase(),
+        appPlatform: String(rawData.appPlatform ?? rawData.platform ?? '').trim().toLowerCase(),
+        appVersion: String(rawData.appVersion ?? rawData.versionApp ?? '').trim(),
         _metaTimestamp: Number(rawData._metaTimestamp || rawData.updatedAt || 0) || 0,
         _fieldTimestamps: rawData._fieldTimestamps && typeof rawData._fieldTimestamps === 'object' ? rawData._fieldTimestamps : {}
       };
@@ -2165,6 +2170,7 @@ export const useDispatchStore = create((set, get) => ({
         'compania', 'estado', 'enServicio', 'conductor', 'activo', 'ACTIVO', 'Activo',
         'puerta', 'Puerta', 'modoAdmin', 'ModoAdmin', 'personalMedico', 'PersonalMedico', 'personal_medico',
         'telefono', 'licenciaMedica',
+        'deviceId', 'fcmToken', 'apnsToken', 'platform', 'appPlatform', 'appVersion',
         'fechaSuspensionFin', 'permiso', 'cds', '_metaTimestamp', '_fieldTimestamps'
       ].map((f) => `mask.fieldPaths=${f}`).join('&');
 
@@ -4363,6 +4369,85 @@ export const useDispatchStore = create((set, get) => ({
     }
   },
 
+  // 8B. Editar Orden del Día existente (100% sincronizado con handleSaveOrden en SENTINEL CAD AlertasView.jsx)
+  updateOrder: async (orderId, params = {}) => {
+    const targetId = String(orderId || params.idAlerta || params.id || '').trim();
+    if (!targetId) return { success: false, error: 'ID de Orden inválido.' };
+
+    const user = useAuthStore.getState().user;
+    const nowTs = Date.now();
+    const existing =
+      (get().allAlertsList || []).find(
+        (a) => String(a.idAlerta || a.id) === targetId
+      ) || {};
+
+    const numero = String(
+      params.numeroOrden ?? params.numero ?? existing.numeroOrden ?? ''
+    )
+      .trim()
+      .toUpperCase();
+    const fecha = String(
+      params.fechaOrden ?? params.fecha ?? existing.fechaOrden ?? getLocalDateString()
+    )
+      .replace(/^'+/, '')
+      .trim();
+    const cuerpo = String(
+      params.cuerpo ?? params.mensaje ?? existing.mensajeAlerta ?? ''
+    ).trim();
+    const firmaNombre = String(
+      params.firmaNombre || existing.firmaNombre || user?.nombreBombero || 'COMANDANTE'
+    )
+      .trim()
+      .toUpperCase();
+    const firmaCargo = String(
+      params.firmaCargo || existing.firmaCargo || user?.cargo || 'COMANDANTE'
+    )
+      .trim()
+      .toUpperCase();
+    const razonAlerta = `ORDEN DEL DÍA N° ${numero}`;
+
+    const firestoreUpdates = {
+      numeroOrden: numero,
+      fechaOrden: `'${fecha}`,
+      fechaAlerta: `'${fecha}`,
+      mensajeAlerta: cuerpo,
+      firmaNombre,
+      firmaCargo,
+      razonAlerta,
+      _metaTimestamp: nowTs
+    };
+
+    const updatedOrder = normalizeAlertDoc(targetId, {
+      ...existing,
+      ...firestoreUpdates,
+      idAlerta: targetId,
+      tipo: 'orden',
+      _metaTimestamp: nowTs
+    });
+
+    markLocalWrite('alertas', targetId, nowTs);
+
+    const nextAll = (get().allAlertsList || []).map((a) =>
+      String(a.idAlerta || a.id) === targetId ? updatedOrder : a
+    );
+    set(splitAlertsAndOrders(nextAll, get().activeChatAlert));
+
+    const isBypass = useLicenseStore.getState().isBypassMode;
+    const isReadOnly = useLicenseStore.getState().isReadOnly;
+    if (isBypass || isReadOnly) {
+      return { success: true, order: updatedOrder };
+    }
+
+    try {
+      const db = getDb();
+      await ensureFirebaseAuth();
+      await updateDoc(doc(db, 'alertas', targetId), firestoreUpdates);
+      return { success: true, order: updatedOrder };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
+
   // 9. Publicar Alerta / Canal de Chat (100% compatible con alertas.html y TabScreens.kt)
   publishAlert: async (params = {}) => {
     const user = useAuthStore.getState().user;
@@ -4470,6 +4555,142 @@ export const useDispatchStore = create((set, get) => ({
       await ensureFirebaseAuth();
       await setDoc(doc(db, 'alertas', idAlerta), firestorePayload);
       return { success: true, alert: newAlert };
+    } catch (e) {
+      return { success: false, error: e.message };
+    }
+  },
+
+  // 9B. Editar Alerta o Conversación existente (100% sincronizado con handleSaveAlert en SENTINEL CAD AlertasView.jsx)
+  updateAlert: async (alertId, params = {}) => {
+    const targetId = String(alertId || params.idAlerta || params.id || '').trim();
+    if (!targetId) return { success: false, error: 'ID de Alerta inválido.' };
+
+    const user = useAuthStore.getState().user;
+    const nowTs = Date.now();
+    const existing =
+      (get().allAlertsList || []).find(
+        (a) => String(a.idAlerta || a.id) === targetId
+      ) || {};
+
+    const myReg = String(user?.idRegistro || user?.idRadial || '1').trim();
+    const dateStr = getLocalDateString();
+    const timeStr = getLocalTimeString();
+
+    const duracionClean = String(params.duracion ?? existing.duracion ?? 'i')
+      .replace(/^'+/, '')
+      .trim();
+    const isChat = duracionClean.toUpperCase() === 'C';
+    const rawMsg = String(params.mensaje ?? params.cuerpo ?? existing.mensajeAlerta ?? '').trim();
+
+    let finalMsg = rawMsg;
+    if (isChat) {
+      if (/^\d{2}-\d{2}-\d{4}\/\d{2}:\d{2}\/.*?:/.test(rawMsg)) {
+        finalMsg = rawMsg;
+      } else {
+        const existingRaw = String(existing.mensajeAlerta || '').trim();
+        const existingParts = existingRaw
+          .split('|')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const firstMatch =
+          existingParts.length > 0
+            ? existingParts[0].match(/^(\d{2}-\d{2}-\d{4})\/(\d{2}:\d{2})\/(.*?):\s*([\s\S]*)$/)
+            : null;
+        if (firstMatch) {
+          const updatedFirst = `${firstMatch[1]}/${firstMatch[2]}/${firstMatch[3]}: ${rawMsg.replace(/\|/g, ' ')}`;
+          const mergedParts = [updatedFirst, ...existingParts.slice(1)];
+          finalMsg = mergedParts.map((p) => `${p} |`).join(' ');
+        } else {
+          finalMsg = `${dateStr}/${timeStr}/${myReg}: ${rawMsg.replace(/\|/g, ' ')} |`;
+        }
+      }
+    }
+
+    // Resolver destinatarios (idRadial -> idRegistro permanente)
+    const rawAQuien = String(params.aQuien ?? params.aQuienAlerta ?? existing.aQuienAlerta ?? 'TC').trim();
+    let finalAQuien = 'TC';
+    if (rawAQuien.toUpperCase() !== 'TC' && rawAQuien !== '') {
+      const personnel = get().firefightersList || [];
+      const tokens = rawAQuien
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const resolvedRegs = [];
+      tokens.forEach((tok) => {
+        const byReg = personnel.find((p) => String(p.idRegistro).trim() === tok);
+        if (byReg && byReg.idRegistro) {
+          const r = String(byReg.idRegistro).trim();
+          if (!resolvedRegs.includes(r)) resolvedRegs.push(r);
+          return;
+        }
+        const byRad = personnel.find(
+          (p) =>
+            String(p.idRadial).trim().toUpperCase() === tok.toUpperCase() ||
+            parseInt(String(p.idRadial).trim(), 10) === parseInt(tok, 10)
+        );
+        if (byRad && byRad.idRegistro) {
+          const r = String(byRad.idRegistro).trim();
+          if (!resolvedRegs.includes(r)) resolvedRegs.push(r);
+        } else if (!resolvedRegs.includes(tok)) {
+          resolvedRegs.push(tok);
+        }
+      });
+      finalAQuien = resolvedRegs.length > 0 ? resolvedRegs.join(',') : 'TC';
+    }
+
+    const razonAlerta = String(
+      params.razon ?? params.razonAlerta ?? existing.razonAlerta ?? 'COMUNICADO OFICIAL'
+    )
+      .toUpperCase()
+      .trim();
+    const gradoAlerta = String(
+      params.grado ?? params.gradoAlerta ?? existing.gradoAlerta ?? '1'
+    ).trim();
+    const duracionDb = isChat
+      ? 'C'
+      : duracionClean.toLowerCase() === 'i'
+        ? 'i'
+        : `'${duracionClean}`;
+
+    const firestoreUpdates = {
+      razonAlerta,
+      mensajeAlerta: finalMsg,
+      gradoAlerta,
+      duracion: duracionDb,
+      aQuienAlerta: finalAQuien,
+      _metaTimestamp: nowTs
+    };
+
+    const updatedAlert = normalizeAlertDoc(targetId, {
+      ...existing,
+      ...firestoreUpdates,
+      idAlerta: targetId,
+      _metaTimestamp: nowTs
+    });
+
+    markLocalWrite('alertas', targetId, nowTs);
+
+    const nextAll = (get().allAlertsList || []).map((a) =>
+      String(a.idAlerta || a.id) === targetId ? updatedAlert : a
+    );
+    const currentChat = get().activeChatAlert;
+    const nextChat =
+      currentChat && String(currentChat.idAlerta || currentChat.id) === targetId
+        ? updatedAlert
+        : currentChat;
+    set(splitAlertsAndOrders(nextAll, nextChat));
+
+    const isBypass = useLicenseStore.getState().isBypassMode;
+    const isReadOnly = useLicenseStore.getState().isReadOnly;
+    if (isBypass || isReadOnly) {
+      return { success: true, alert: updatedAlert };
+    }
+
+    try {
+      const db = getDb();
+      await ensureFirebaseAuth();
+      await updateDoc(doc(db, 'alertas', targetId), firestoreUpdates);
+      return { success: true, alert: updatedAlert };
     } catch (e) {
       return { success: false, error: e.message };
     }

@@ -175,14 +175,9 @@ function injectMobileScreenLockIntoHtml(htmlFilePath) {
         border-color: transparent !important;
         border-top-color: #ef4444 !important;
       }
-      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
-      @keyframes sentinelGlobalDialogFade {
-        from { opacity: 0; transform: scale(0.985); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      [role="dialog"], [aria-modal="true"] {
-        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
-      }
+      /* Prohibido animar opacity/transform sobre [role="dialog"] o [aria-modal="true"]:
+         cualquier ancestro con opacity < 1 o transform != none crea un Backdrop Root en
+         Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
@@ -228,7 +223,7 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.7');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.8');
   console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW/SOS)');
   console.log('====================================================');
 

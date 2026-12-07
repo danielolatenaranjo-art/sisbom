@@ -95,7 +95,7 @@ export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
     <AnimatedBlurModal
       visible={Boolean(visible && rawItem)}
       onRequestClose={onClose}
-      blurPx={18}
+      blurPx={14}
       saturatePct={150}
       tintColor="rgba(4, 7, 15, 0.66)"
       dismissOnBackdropPress={true}
@@ -103,23 +103,37 @@ export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
     >
       <View style={styles.card}>
         <LinearGradient
-          colors={['rgba(24, 20, 34, 0.58)', 'rgba(13, 16, 26, 0.68)']}
+          colors={['rgba(24, 20, 34, 0.66)', 'rgba(13, 16, 26, 0.76)']}
           style={styles.gradient}
         >
             {/* Header del Modal */}
             <View style={styles.header}>
               <View style={styles.headerLeft}>
                 <View style={[styles.claveBadge, isPresent ? styles.claveAsiste : styles.claveFalta]}>
-                  <Text style={styles.claveBadgeText}>{item.clave || 'CITACIÓN'}</Text>
+                  <Text style={styles.claveBadgeText} numberOfLines={1}>
+                    {item.clave || 'CITACIÓN'}
+                  </Text>
                 </View>
-                <View>
-                  <Text style={styles.headerTitle}>DETALLE DE ASISTENCIA</Text>
-                  <Text style={styles.headerSub}>LISTA {formattedIdLista}</Text>
+                <View style={styles.headerTextCol}>
+                  <Text
+                    style={styles.headerTitle}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    DETALLE DE ASISTENCIA
+                  </Text>
+                  <Text style={styles.headerSub} numberOfLines={1}>
+                    LISTA {formattedIdLista}
+                  </Text>
                 </View>
               </View>
 
-              <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                <X size={20} color="#94a3b8" />
+              <TouchableOpacity
+                onPress={onClose}
+                style={styles.closeBtn}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <X size={19} color="#cbd5e1" />
               </TouchableOpacity>
             </View>
 
@@ -230,8 +244,6 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.18)',
     ...(typeof window !== 'undefined'
       ? {
-          backdropFilter: 'blur(28px) saturate(185%)',
-          WebkitBackdropFilter: 'blur(28px) saturate(185%)',
           boxShadow: '0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16)'
         }
       : {})
@@ -253,16 +265,22 @@ const styles = StyleSheet.create({
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     flex: 1,
     minWidth: 0,
     marginRight: 10
   },
+  headerTextCol: {
+    flex: 1,
+    minWidth: 0
+  },
   claveBadge: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 10,
-    borderWidth: 1.5
+    borderWidth: 1.5,
+    flexShrink: 0,
+    maxWidth: '46%'
   },
   claveAsiste: {
     backgroundColor: '#064e3b',
@@ -273,15 +291,15 @@ const styles = StyleSheet.create({
     borderColor: '#ef4444'
   },
   claveBadgeText: {
-    fontSize: 16,
+    fontSize: 14.5,
     fontWeight: '900',
     color: '#ffffff'
   },
   headerTitle: {
-    fontSize: 14,
+    fontSize: 12.5,
     fontWeight: '900',
     color: '#ffffff',
-    letterSpacing: 0.5
+    letterSpacing: 0.3
   },
   headerSub: {
     fontSize: 11,
@@ -290,9 +308,13 @@ const styles = StyleSheet.create({
     marginTop: 1
   },
   closeBtn: {
-    padding: 6,
-    borderRadius: 8,
-    backgroundColor: 'rgba(255,255,255,0.06)'
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    backgroundColor: 'rgba(255,255,255,0.08)'
   },
   scrollContent: {
     maxHeight: 380

@@ -73,14 +73,9 @@
         border-color: transparent !important;
         border-top-color: #ef4444 !important;
       }
-      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
-      @keyframes sentinelGlobalDialogFade {
-        from { opacity: 0; transform: scale(0.985); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      [role="dialog"], [aria-modal="true"] {
-        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
-      }
+      /* Prohibido animar opacity/transform sobre [role="dialog"] o [aria-modal="true"]:
+         cualquier ancestro con opacity < 1 o transform != none crea un Backdrop Root en
+         Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
@@ -96,6 +91,6 @@
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
-  <script src="/crew/expo_bundle/static/js/web/index-04b8a67a94280fe2adfa9d116c243125.js" defer></script>
+  <script src="/crew/expo_bundle/static/js/web/index-0b3a51d5423dbb348222ea41846fb463.js" defer></script>
 </body>
 </html>

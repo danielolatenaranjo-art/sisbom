@@ -20,6 +20,15 @@ import { ProgressiveBlurEdge } from '../components/common/ProgressiveBlurEdge';
 import { AnimatedBlurModal } from '../components/common/AnimatedBlurModal';
 import { GeminiLiveRing } from '../components/common/GeminiLiveRing';
 import {
+  CountUp,
+  ShinyText,
+  DecryptedText,
+  BlurText,
+  triggerClickSpark,
+  rbCardProps
+} from '../components/reactbits/ReactBitsKit';
+import { SENTINEL_ONE_VERSION } from '../config/version';
+import {
   Flame,
   Users,
   Calendar,
@@ -31,6 +40,7 @@ import {
   Bookmark,
   Info,
   Trash2,
+  Edit3,
   X,
   Phone,
   Send,
@@ -68,7 +78,8 @@ import {
   parseCanonicalChatMessages,
   buildCanonicalGeoPortalUrl,
   CHILEAN_SUPPORT_1012_SUBKEYS,
-  formatSupport1012Key
+  formatSupport1012Key,
+  resolvePersonnelAppVersionInfo
 } from '../shared/sentinelCore';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
 import { CommanderTacticalNavMap } from '../components/dispatch/CommanderTacticalNavMap';
@@ -261,7 +272,11 @@ function AttendanceCircle({ percentage = 0, size = 66, strokeWidth = 6.5, isDark
         />
       )}
 
-      <Text
+      <CountUp
+        to={safePct}
+        decimals={2}
+        suffix="%"
+        duration={640}
         style={{
           color: isDarkMode ? '#FFFFFF' : '#1E293B',
           fontSize: 11.5,
@@ -270,9 +285,7 @@ function AttendanceCircle({ percentage = 0, size = 66, strokeWidth = 6.5, isDark
           textAlign: 'center'
         }}
         numberOfLines={1}
-      >
-        {formattedPct}
-      </Text>
+      />
     </View>
   );
 }
@@ -403,7 +416,14 @@ export const MainHomeView = ({
   onTourActiveChange,
   onTourFinished
 }) => {
-  const { user, isDarkMode = true, isAirplaneMode = false, updateStatus, setEmergencyResponse } = useAuthStore();
+  const {
+    user,
+    isDarkMode = true,
+    isPinkMode = false,
+    isAirplaneMode = false,
+    updateStatus,
+    setEmergencyResponse
+  } = useAuthStore();
   const {
     licenseKey,
     nombreMostrar,
@@ -477,6 +497,7 @@ export const MainHomeView = ({
   const [selectedOrdenModal, setSelectedOrdenModal] = useState(null);
   const [chatModalVisible, setChatModalVisible] = useState(false);
   const [createModalMode, setCreateModalMode] = useState(null); // null | 'orden' | 'alerta'
+  const [editingAlertOrderItem, setEditingAlertOrderItem] = useState(null);
   const [gateState, setGateState] = useState('IDLE'); // 'IDLE' | 'TOCADO'
   const [profileDrawerVisible, setProfileDrawerVisible] = useState(false);
   const [sentinelMedModalVisible, setSentinelMedModalVisible] = useState(false);
@@ -563,14 +584,24 @@ export const MainHomeView = ({
   const cadDraftIdRef = useRef(null);
   cadDraftIdRef.current = cadDraftId;
 
-  // Animación limpia 100% horizontal (translateX + opacity sin scale ni colisión de pestañas)
+  // Animación por tarjeta hoja (sin contenedor padre con opacity < 1 ni transform, para jamás perder backdrop-filter en movimiento)
   const tabFadeAnim = useRef(new Animated.Value(1)).current;
   const tabSlideAnim = useRef(new Animated.Value(0)).current;
   const [isTabAnimating, setIsTabAnimating] = useState(false);
+  const [rbStageToken, setRbStageToken] = useState('up-a');
+  const rbStageParityRef = useRef(false);
+  const [headerContentOffset, setHeaderContentOffset] = useState(
+    Platform.OS === 'ios' ? 284 : 278
+  );
   const commanderExpandAnim = useRef(new Animated.Value(0)).current;
   const scrollBodyRef = useRef(null);
-  const [attendanceRenderLimit, setAttendanceRenderLimit] = useState(24);
-  const renderLimitTimerRef = useRef(null);
+  const [attendanceRenderLimit, setAttendanceRenderLimit] = useState(20);
+  const [disponiblesRenderLimit, setDisponiblesRenderLimit] = useState(24);
+
+  const triggerLeafStageTransition = (direction = 'up') => {
+    rbStageParityRef.current = !rbStageParityRef.current;
+    setRbStageToken(`${direction}-${rbStageParityRef.current ? 'a' : 'b'}`);
+  };
 
   const myRadial = String(user?.idRadial || '23').trim();
   const radialNum = parseInt(myRadial.replace(/\D/g, ''), 10) || 23;
@@ -817,8 +848,7 @@ export const MainHomeView = ({
     if (!showSciTab) {
       const timer = setTimeout(() => {
         if (currentTab === 'sci') {
-          tabFadeAnim.setValue(1);
-          tabSlideAnim.setValue(0);
+          triggerLeafStageTransition('left');
           setCurrentTab('actividad');
         }
         if (chatModalVisible && !activeChatAlert) {
@@ -850,47 +880,44 @@ export const MainHomeView = ({
       markSciAsRead();
     }
 
-    // Al entrar a Asistencia, montar primero las primeras 24 tarjetas visibles durante los 230ms
-    // de la animación para que la transición sea igual de rápida y fluida que las demás pestañas
-    if (renderLimitTimerRef.current) {
-      clearTimeout(renderLimitTimerRef.current);
-      renderLimitTimerRef.current = null;
-    }
+    // Carga progresiva por scroll en grillas grandes (evita montar cientos de nodos de golpe)
     if (targetTab === 'asistencia') {
-      setAttendanceRenderLimit(24);
-      renderLimitTimerRef.current = setTimeout(() => {
-        setAttendanceRenderLimit(9999);
-      }, 240);
+      setAttendanceRenderLimit(20);
+    } else if (targetTab === 'disponibles') {
+      setDisponiblesRenderLimit(24);
     }
 
+    triggerLeafStageTransition(dir >= 0 ? 'right' : 'left');
     setCurrentTab(targetTab);
 
     if (scrollBodyRef.current && typeof scrollBodyRef.current.scrollTo === 'function') {
       scrollBodyRef.current.scrollTo({ y: 0, animated: false });
     }
 
-    tabFadeAnim.stopAnimation();
-    tabSlideAnim.stopAnimation();
-    setIsTabAnimating(true);
-    tabFadeAnim.setValue(0);
-    tabSlideAnim.setValue(dir * 32);
+    if (Platform.OS !== 'web') {
+      tabFadeAnim.stopAnimation();
+      tabSlideAnim.stopAnimation();
+      setIsTabAnimating(true);
+      tabFadeAnim.setValue(0);
+      tabSlideAnim.setValue(dir * 32);
 
-    Animated.parallel([
-      Animated.timing(tabFadeAnim, {
-        toValue: 1,
-        duration: 230,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }),
-      Animated.timing(tabSlideAnim, {
-        toValue: 0,
-        duration: 230,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      })
-    ]).start(() => {
-      setIsTabAnimating(false);
-    });
+      Animated.parallel([
+        Animated.timing(tabFadeAnim, {
+          toValue: 1,
+          duration: 230,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(tabSlideAnim, {
+          toValue: 0,
+          duration: 230,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        })
+      ]).start(() => {
+        setIsTabAnimating(false);
+      });
+    }
   };
 
   // Manejo inteligente del botón/gesto Atrás de Android para no cerrar la aplicación por accidente
@@ -1235,9 +1262,96 @@ export const MainHomeView = ({
 
   const canPublishOrders = isComandante || isAyudante || isOperadorCad;
   const canPublishAlerts = isComandante || isAyudante || isSecretario || isCapitan || isDirector || isOperadorCad;
+  const currentUserNameUpper = String(user?.nombreBombero || user?.nombre || '').trim().toUpperCase();
+  const currentUserShortUpper = String(formatShortPersonName(currentUserNameUpper) || '').trim().toUpperCase();
 
-  // Colores translúcidos Liquid Glass de tarjeta superior según estado (conservando identidad cromática V2/V3)
+  const isAuthoredByCurrentUser = (authorStr = '') => {
+    const up = String(authorStr || '').trim().toUpperCase();
+    if (!up) return false;
+    if (currentUserNameUpper && up.includes(currentUserNameUpper)) return true;
+    if (currentUserShortUpper && currentUserShortUpper.length >= 4 && up.includes(currentUserShortUpper)) return true;
+    return false;
+  };
+
+  const canUserEditOrder = (ord) =>
+    Boolean(
+      canPublishOrders ||
+        isCentralActive ||
+        isAuthoredByCurrentUser(ord?.firmaNombre) ||
+        isAuthoredByCurrentUser(ord?.quienAlerta)
+    );
+
+  const canUserEditAlert = (alerta) =>
+    Boolean(
+      isComandante ||
+        isAyudante ||
+        isCentralActive ||
+        isOperadorCad ||
+        isAuthoredByCurrentUser(alerta?.quienAlerta)
+    );
+
+  const handleStartEditOrden = (ord) => {
+    if (!ord) return;
+    triggerHaptic('medium');
+    setSelectedOrdenModal(null);
+    setEditingAlertOrderItem(ord);
+    setCreateModalMode('orden');
+  };
+
+  const handleStartEditAlerta = (alerta) => {
+    if (!alerta) return;
+    triggerHaptic('medium');
+    setSelectedOrdenModal(null);
+    setEditingAlertOrderItem(alerta);
+    setCreateModalMode('alerta');
+  };
+
+  // Colores translúcidos Liquid Glass unificados en todas las tarjetas (mismo desenfoque real de Despachos Activos)
+  const glassSurfaceBg = isPinkMode
+    ? 'rgba(58, 12, 42, 0.54)'
+    : isDarkMode
+      ? 'rgba(14, 18, 30, 0.52)'
+      : 'rgba(255, 255, 255, 0.70)';
+  const gridGlassSurfaceBg = glassSurfaceBg;
+  const glassSurfaceBorder = isPinkMode
+    ? 'rgba(244, 114, 182, 0.36)'
+    : isDarkMode
+      ? 'rgba(255, 255, 255, 0.14)'
+      : 'rgba(15, 23, 42, 0.12)';
+  const accentHighlightHex = isPinkMode ? '#F472B6' : '#F87171';
+
+  const handleMainScroll = (e) => {
+    const ne = e?.nativeEvent;
+    if (!ne) return;
+    const offsetY = ne.contentOffset?.y || 0;
+    const viewH = ne.layoutMeasurement?.height || 0;
+    const contentH = ne.contentSize?.height || 0;
+    if (contentH <= 0 || offsetY + viewH < contentH - 420) return;
+
+    if (currentTab === 'asistencia') {
+      const totalHist = Array.isArray(attendanceList) ? attendanceList.length : 0;
+      if (attendanceRenderLimit < totalHist + 20) {
+        setAttendanceRenderLimit((prev) => prev + 20);
+      }
+    } else if (currentTab === 'disponibles') {
+      const totalDisp = Array.isArray(firefightersList) ? firefightersList.length : 0;
+      if (disponiblesRenderLimit < totalDisp + 24) {
+        setDisponiblesRenderLimit((prev) => prev + 24);
+      }
+    }
+  };
+
   const getTopStatusCardColors = () => {
+    if (isPinkMode) {
+      switch (userEstado) {
+        case '0-9':
+          return { bg: 'rgba(22, 62, 44, 0.62)', border: 'rgba(244, 114, 182, 0.55)' };
+        case '0-8':
+          return { bg: 'rgba(92, 16, 56, 0.64)', border: 'rgba(244, 114, 182, 0.62)' };
+        default:
+          return { bg: 'rgba(76, 18, 54, 0.64)', border: 'rgba(244, 114, 182, 0.58)' };
+      }
+    }
     if (isDarkMode) {
       switch (userEstado) {
         case '0-9':
@@ -1997,14 +2111,17 @@ export const MainHomeView = ({
         >
           {prefix}
         </Text>
-        <Text
+        <ShinyText
+          key={tab}
+          text={highlight}
+          isDarkMode={isDarkMode}
+          isPinkMode={isPinkMode}
+          speed={2.2}
           style={[
             styles.titleHighlightWhite,
             { color: isDarkMode ? '#FFFFFF' : '#0F172A' }
           ]}
-        >
-          {highlight}
-        </Text>
+        />
       </Text>
     );
   };
@@ -2243,20 +2360,21 @@ export const MainHomeView = ({
       }
     };
 
+    const cmdRb = rbCardProps(1);
     return (
       <View
+        dataSet={cmdRb.dataSet}
         style={[
           styles.glassCard,
           {
-            backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-            borderColor: isDarkMode
-              ? 'rgba(255, 255, 255, 0.14)'
-              : 'rgba(15, 23, 42, 0.12)',
+            backgroundColor: glassSurfaceBg,
+            borderColor: glassSurfaceBorder,
             borderRadius: 20,
             padding: 14,
             minHeight: 108,
             marginBottom: 12
-          }
+          },
+          cmdRb.webStyle
         ]}
       >
         {/* Cabecera 100% idéntica en estado minimizado y maximizado */}
@@ -2731,8 +2849,12 @@ export const MainHomeView = ({
         {/* TARJETA TÁCTICA DE AVISO SCI PARA EL COMANDANTE (idRadial == 1) */}
         {showSciTab && interCorpsAlert && interCorpsAlert.estado ? (
           <TouchableOpacity
+            dataSet={{ rbCard: 'overflow-visible' }}
             activeOpacity={0.9}
-            onPress={() => switchTabAnimated('sci')}
+            onPress={(e) => {
+              triggerClickSpark(e, '#38BDF8');
+              switchTabAnimated('sci');
+            }}
             style={[
               styles.glassCard,
               {
@@ -2864,13 +2986,12 @@ export const MainHomeView = ({
         {/* Operador CAD Info Card (Solo visible si el usuario NO es el propio Operador CAD) */}
         {!isMeCentralOperator ? (
           <View
+            dataSet={{ rbCard: '1' }}
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-                borderColor: isDarkMode
-                  ? 'rgba(255, 255, 255, 0.14)'
-                  : 'rgba(15, 23, 42, 0.12)',
+                backgroundColor: glassSurfaceBg,
+                borderColor: glassSurfaceBorder,
                 padding: 14,
                 minHeight: Array.isArray(telefonosContacto) && telefonosContacto.length > 0 ? 108 : 68,
                 justifyContent: 'center',
@@ -2887,15 +3008,15 @@ export const MainHomeView = ({
                   ]}
                 />
                 <View style={{ flex: 1 }}>
-                  <Text
+                  <DecryptedText
+                    text={`OPERADOR CAD: ${hasOperator && centralOperatorRadial ? `[${centralOperatorRadial}] ${formattedOpName}` : formattedOpName}`}
+                    duration={360}
                     style={[
                       styles.cadOperatorText,
                       { color: isDarkMode ? '#FFFFFF' : '#0F172A' }
                     ]}
                     numberOfLines={1}
-                  >
-                    OPERADOR CAD: {hasOperator && centralOperatorRadial ? `[${centralOperatorRadial}] ${formattedOpName}` : formattedOpName}
-                  </Text>
+                  />
                 </View>
               </View>
 
@@ -2912,7 +3033,10 @@ export const MainHomeView = ({
                   }
                 ]}
                 disabled={gateState === 'TOCADO'}
-                onPress={handleTimbrePress}
+                onPress={(e) => {
+                  triggerClickSpark(e, '#34D399');
+                  handleTimbrePress();
+                }}
                 activeOpacity={0.8}
               >
                 <Text
@@ -3052,11 +3176,16 @@ export const MainHomeView = ({
         {/* =================================================================== */}
         {showCadDispatchPanel ? (
           <View
+            dataSet={{ rbCard: '1' }}
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.58)' : 'rgba(255, 255, 255, 0.76)',
-                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.28)' : 'rgba(15, 23, 42, 0.14)',
+                backgroundColor: glassSurfaceBg,
+                borderColor: isPinkMode
+                  ? 'rgba(244, 114, 182, 0.42)'
+                  : isDarkMode
+                    ? 'rgba(239, 68, 68, 0.28)'
+                    : 'rgba(15, 23, 42, 0.14)',
                 padding: 14,
                 marginBottom: 12
               }
@@ -4960,6 +5089,7 @@ export const MainHomeView = ({
               return (
                 <TacticalDispatchMap
                   key={dispId}
+                  cardIndex={idx + 2}
                   dispatch={disp}
                   hasAssisted={myAssistedThis}
                   hasDeclined={myDeclinedThis}
@@ -4975,29 +5105,35 @@ export const MainHomeView = ({
           </View>
         ) : (
           <View
-            style={[
-              styles.glassCard,
-              {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
-                padding: 14,
-                minHeight: 108,
-                alignItems: 'center',
-                justifyContent: 'center'
-              }
-            ]}
+            {...(() => {
+              const p = rbCardProps(2);
+              return {
+                dataSet: p.dataSet,
+                style: [
+                  styles.glassCard,
+                  {
+                    backgroundColor: glassSurfaceBg,
+                    borderColor: glassSurfaceBorder,
+                    padding: 14,
+                    minHeight: 108,
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  },
+                  p.webStyle
+                ]
+              };
+            })()}
           >
             <Text style={{ fontSize: 28, marginBottom: 6 }}>🚒</Text>
-            <Text
+            <BlurText
+              text="Sin Despachos Activos"
               style={{
                 color: isDarkMode ? '#CBD5E1' : '#475569',
                 fontSize: 13,
                 fontWeight: '700',
                 textAlign: 'center'
               }}
-            >
-              Sin Despachos Activos
-            </Text>
+            />
           </View>
         )}
       </View>
@@ -5011,11 +5147,12 @@ export const MainHomeView = ({
     <View style={styles.tabScrollContainer}>
       {effectiveOrders.length === 0 ? (
         <View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+              backgroundColor: glassSurfaceBg,
+              borderColor: glassSurfaceBorder,
               padding: 14,
               minHeight: 108,
               alignItems: 'center',
@@ -5024,34 +5161,70 @@ export const MainHomeView = ({
           ]}
         >
           <Text style={{ fontSize: 28, marginBottom: 6 }}>📄</Text>
-          <Text style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700' }}>
-            Sin Órdenes del Día
-          </Text>
+          <BlurText
+            text="Sin Órdenes del Día"
+            style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700' }}
+          />
         </View>
       ) : (
         <View style={styles.twoColGrid}>
-          {effectiveOrders.map((c) => {
+          {effectiveOrders.map((c, idx) => {
             const isSeen = isConformeByMe(c.conforme);
             const numOrden = c.numeroOrden || c.numero || 'S/N';
             const fechaOrd = c.fechaOrden || c.fechaDocumento || c.fecha || '';
+            const ordRb = rbCardProps(idx);
+            const canEditThisOrder = canUserEditOrder(c);
 
             return (
               <TouchableOpacity
                 key={c.id}
+                dataSet={ordRb.dataSet}
                 style={[
                   styles.ordenGridCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
+                    position: 'relative',
+                    backgroundColor: gridGlassSurfaceBg,
                     borderColor: isSeen
                       ? 'rgba(74, 222, 128, 0.42)'
-                      : isDarkMode
-                        ? 'rgba(255, 255, 255, 0.14)'
-                        : 'rgba(15, 23, 42, 0.12)'
-                  }
+                      : glassSurfaceBorder
+                  },
+                  ordRb.webStyle
                 ]}
-                onPress={() => handleOpenOrden(c)}
+                onPress={(e) => {
+                  triggerClickSpark(e);
+                  handleOpenOrden(c);
+                }}
                 activeOpacity={0.8}
               >
+                {canEditThisOrder ? (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      handleStartEditOrden(c);
+                    }}
+                    style={{
+                      position: 'absolute',
+                      top: 9,
+                      right: 9,
+                      zIndex: 5,
+                      width: 28,
+                      height: 28,
+                      borderRadius: 9,
+                      backgroundColor: isDarkMode
+                        ? 'rgba(37, 99, 235, 0.18)'
+                        : 'rgba(37, 99, 235, 0.12)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(96, 165, 250, 0.42)',
+                      alignItems: 'center',
+                      justifyContent: 'center'
+                    }}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    activeOpacity={0.75}
+                  >
+                    <Edit3 size={13.5} color="#60A5FA" />
+                  </TouchableOpacity>
+                ) : null}
+
                 <View style={styles.ordenIconCircle}>
                   <FileText size={24} color="#EF4444" />
                 </View>
@@ -5165,11 +5338,12 @@ export const MainHomeView = ({
       <View style={styles.tabScrollContainer}>
         {visibleAlerts.length === 0 ? (
           <View
+            dataSet={{ rbCard: '1' }}
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+                backgroundColor: glassSurfaceBg,
+                borderColor: glassSurfaceBorder,
                 padding: 14,
                 minHeight: 108,
                 alignItems: 'center',
@@ -5178,12 +5352,14 @@ export const MainHomeView = ({
             ]}
           >
             <Text style={{ fontSize: 28, marginBottom: 6 }}>🔔</Text>
-            <Text style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
-              No se registran alertas en el muro de comunicaciones.
-            </Text>
+            <BlurText
+              text="No se registran alertas en el muro de comunicaciones."
+              style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700', textAlign: 'center' }}
+            />
           </View>
         ) : (
-          visibleAlerts.map((alerta) => {
+          visibleAlerts.map((alerta, idx) => {
+            const alertRb = rbCardProps(idx);
             const isSeen = isConformeByMe(alerta.conforme);
             const pinsList = String(alerta.fijar || '')
               .split(',')
@@ -5192,10 +5368,8 @@ export const MainHomeView = ({
             const isPinned =
               pinsList.includes(myRadialUpper) || Boolean(myIdReg && pinsList.includes(myIdReg));
             const isChat = String(alerta.duracion || '').trim().toUpperCase() === 'C';
-            const isAuthor = Boolean(
-              myFullNameUpper &&
-                String(alerta.quienAlerta || '').toUpperCase().includes(myFullNameUpper)
-            );
+            const isAuthor = isAuthoredByCurrentUser(alerta.quienAlerta);
+            const canEdit = canUserEditAlert(alerta);
             const canDelete = isComandante || isCentralActive || isAuthor;
             const targetLabel = resolveTargetLabel(alerta.aQuienAlerta);
             const isWholeCompany =
@@ -5235,24 +5409,24 @@ export const MainHomeView = ({
               return (
                 <TouchableOpacity
                   key={alerta.id}
+                  dataSet={alertRb.dataSet}
                   style={[
                     styles.glassCard,
                     {
-                      backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+                      backgroundColor: glassSurfaceBg,
                       borderColor: isPinned
                         ? '#EF4444'
                         : !isSeen
                           ? '#38BDF8'
-                          : isDarkMode
-                            ? 'rgba(255, 255, 255, 0.14)'
-                            : 'rgba(15, 23, 42, 0.12)',
+                          : glassSurfaceBorder,
                       borderLeftWidth: 4,
                       borderLeftColor: '#EF4444',
                       padding: 14,
                       minHeight: 132,
                       justifyContent: 'space-between',
                       marginBottom: 12
-                    }
+                    },
+                    alertRb.webStyle
                   ]}
                   onPress={openThisChat}
                   activeOpacity={0.88}
@@ -5324,9 +5498,12 @@ export const MainHomeView = ({
                       </View>
                     </View>
 
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       <TouchableOpacity
-                        onPress={() => toggleAlertPin(alerta)}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          toggleAlertPin(alerta);
+                        }}
                         style={{ padding: 4 }}
                       >
                         <Bookmark
@@ -5335,9 +5512,24 @@ export const MainHomeView = ({
                           fill={isPinned ? '#EF4444' : 'transparent'}
                         />
                       </TouchableOpacity>
+                      {canEdit ? (
+                        <TouchableOpacity
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            handleStartEditAlerta(alerta);
+                          }}
+                          style={{ padding: 4 }}
+                          hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                        >
+                          <Edit3 size={15} color="#60A5FA" />
+                        </TouchableOpacity>
+                      ) : null}
                       {canDelete ? (
                         <TouchableOpacity
-                          onPress={() => deleteAlert(alerta.idAlerta || alerta.id)}
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            deleteAlert(alerta.idAlerta || alerta.id);
+                          }}
                           style={{ padding: 4 }}
                         >
                           <Trash2 size={15} color="#EF4444" />
@@ -5455,26 +5647,29 @@ export const MainHomeView = ({
             return (
               <TouchableOpacity
                 key={alerta.id}
+                dataSet={alertRb.dataSet}
                 style={[
                   styles.glassCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+                    backgroundColor: glassSurfaceBg,
                     borderColor: isPinned
                       ? '#EF4444'
                       : isSeen
                         ? 'rgba(74, 222, 128, 0.38)'
-                        : isDarkMode
-                          ? 'rgba(255, 255, 255, 0.14)'
-                          : 'rgba(15, 23, 42, 0.12)',
+                        : glassSurfaceBorder,
                     borderLeftWidth: 4,
                     borderLeftColor: gradeColor,
                     padding: 14,
                     minHeight: 132,
                     justifyContent: 'space-between',
                     marginBottom: 12
-                  }
+                  },
+                  alertRb.webStyle
                 ]}
-                onPress={() => handleOpenAlerta(alerta)}
+                onPress={(e) => {
+                  triggerClickSpark(e);
+                  handleOpenAlerta(alerta);
+                }}
                 activeOpacity={0.86}
               >
                 {/* Fila superior: Badges de Grado / Destinatario + Botones Fijar y Eliminar */}
@@ -5545,9 +5740,12 @@ export const MainHomeView = ({
                     ) : null}
                   </View>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                     <TouchableOpacity
-                      onPress={() => toggleAlertPin(alerta)}
+                      onPress={(e) => {
+                        e?.stopPropagation?.();
+                        toggleAlertPin(alerta);
+                      }}
                       style={{ padding: 4 }}
                     >
                       <Bookmark
@@ -5556,9 +5754,24 @@ export const MainHomeView = ({
                         fill={isPinned ? '#EF4444' : 'transparent'}
                       />
                     </TouchableOpacity>
+                    {canEdit ? (
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          handleStartEditAlerta(alerta);
+                        }}
+                        style={{ padding: 4 }}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                      >
+                        <Edit3 size={15} color="#60A5FA" />
+                      </TouchableOpacity>
+                    ) : null}
                     {canDelete ? (
                       <TouchableOpacity
-                        onPress={() => deleteAlert(alerta.idAlerta || alerta.id)}
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          deleteAlert(alerta.idAlerta || alerta.id);
+                        }}
                         style={{ padding: 4 }}
                       >
                         <Trash2 size={15} color="#EF4444" />
@@ -5723,7 +5936,8 @@ export const MainHomeView = ({
       <View style={styles.tabScrollContainer}>
         {/* 1. TARJETAS DE SOLICITUDES DE APOYO INTER-CUERPOS (SCI-AAAA-000X) */}
         {activeRequests.length > 0 ? (
-          activeRequests.map((req) => {
+          activeRequests.map((req, idx) => {
+            const sciRb = rbCardProps(idx);
             const reqId = String(req.idSolicitud || req.idAlerta || req.id || '').trim();
             const tipoSol = String(req.tipoSolicitud || 'ALERTA_PREVENTIVA')
               .trim()
@@ -5750,10 +5964,11 @@ export const MainHomeView = ({
             return (
               <View
                 key={reqId}
+                dataSet={sciRb.dataSet}
                 style={[
                   styles.glassCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+                    backgroundColor: glassSurfaceBg,
                     borderColor: isUnitRequest
                       ? '#F59E0B'
                       : isConfirmed
@@ -5762,7 +5977,8 @@ export const MainHomeView = ({
                     borderWidth: 1.2,
                     padding: 14,
                     marginBottom: 12
-                  }
+                  },
+                  sciRb.webStyle
                 ]}
               >
                 {/* Encabezado: Folio SCI-AAAA-000X + Tipo + Estado */}
@@ -6067,10 +6283,11 @@ export const MainHomeView = ({
 
         {/* 3. CHAT DIRECTO SCI INTEGRADO (SIN idRegistro, CON HORA FORMATEADA) */}
         <View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+              backgroundColor: glassSurfaceBg,
               borderColor: 'rgba(239, 68, 68, 0.35)',
               borderWidth: 1.2,
               padding: 14,
@@ -6290,16 +6507,14 @@ export const MainHomeView = ({
 
   // =========================================================================
   // 4. PESTAÑA ASISTENCIA (TabScreens.kt líneas 3529-4020: Cálculo Anual Memoizado)
+  //    Base memoizada solo por `attendanceList` para que alternar entre ciclos sea O(1) instantáneo
   // =========================================================================
-  const attendanceComputed = useMemo(() => {
+  const attendanceBasePools = useMemo(() => {
     const now = new Date();
     const currentCycleYear = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
-    // Ventana electoral institucional: del 1 al 8 de diciembre se muestran ambos ciclos juntos (ciclo en curso + ciclo anterior con VOTA / CARGO)
     const isDecemberVotingWindow = now.getMonth() === 11 && now.getDate() >= 1 && now.getDate() <= 8;
-
     const rawItems = Array.isArray(attendanceList) ? attendanceList : [];
 
-    // 1. Solo listas aprobadas por OBAC (aprobadoPor no vacío) y no anuladas, ordenadas por idLista descendente
     const approvedHistory = rawItems
       .filter((row) => String(row.aprobadoPor || '').trim().length > 0 && !row.anulada)
       .sort((a, b) => {
@@ -6308,7 +6523,6 @@ export const MainHomeView = ({
         return numB - numA;
       });
 
-    // 2. Mapear cada registro a su año de ciclo bomberil igual que TabScreens.kt líneas 3552-3569
     const historyWithCycle = [];
     approvedHistory.forEach((row) => {
       const parsedDate = parseAttendanceDate(row.fecha);
@@ -6325,7 +6539,6 @@ export const MainHomeView = ({
       }
     });
 
-    // 3. Filtrar registros del ciclo anual actual y anterior
     let currentCycleRows = historyWithCycle
       .filter((item) => item.cycleYear === currentCycleYear)
       .map((item) => item.row);
@@ -6342,48 +6555,70 @@ export const MainHomeView = ({
       .filter((item) => item.cycleYear === currentCycleYear - 1)
       .map((item) => item.row);
 
-    // 4. Estadísticas exactas del ciclo
-    const currentStats = calculateCycleStats(currentCycleRows);
-    const prevCycleStats = calculateCycleStats(prevCycleRows);
+    const filterVisibleRows = (pool) =>
+      pool.filter((row) => {
+        const st = String(row.userEstado || row.estado || '').trim().toUpperCase();
+        if (!st || st === 'NO_REGISTRA' || st === 'NO REGISTRA') return false;
+        const isAbono = isAbonoValue(row.userAbono, row.clave, row.tipo);
+        const isPresent = st === 'A' || st === 'ASISTE' || st === 'C' || st === 'CDS';
+        return !(isAbono && !isPresent);
+      });
 
-    const activeHistoryCycleYear =
-      isDecemberVotingWindow && selectedAttendanceCycleView === 'previous'
-        ? currentCycleYear - 1
-        : currentCycleYear;
-    const activeApprovedPool =
-      activeHistoryCycleYear === currentCycleYear - 1 ? prevCycleRows : currentCycleRows;
-
-    // 5. Historial Aprobados (del ciclo seleccionado; fuera del 1-8 dic es siempre el ciclo actual)
-    const displayedApprovedHistory = activeApprovedPool.filter((row) => {
-      const st = String(row.userEstado || row.estado || '').trim().toUpperCase();
-      if (!st || st === 'NO_REGISTRA' || st === 'NO REGISTRA') return false;
-      const isAbono = isAbonoValue(row.userAbono, row.clave, row.tipo);
-      const isPresent = st === 'A' || st === 'ASISTE' || st === 'C' || st === 'CDS';
-      return !(isAbono && !isPresent);
-    });
-
-    // 6. Historial Por aprobar (aprobadoPor vacío y no anuladas)
-    const pendingApprovalHistory = rawItems
+    const pendingSorted = rawItems
       .filter((row) => String(row.aprobadoPor || '').trim().length === 0 && !row.anulada)
       .filter((row) => {
         const st = String(row.userEstado || row.estado || '').trim().toUpperCase();
-        if (!st || st === 'NO_REGISTRA' || st === 'NO REGISTRA') return false;
-        const parsedDate = parseAttendanceDate(row.fecha);
-        const idStr = String(row.idLista || row.id || '').trim();
-        if (parsedDate && !isNaN(parsedDate.getTime())) {
-          const rowCycle = getCycleYear(parsedDate);
-          if (isDecemberVotingWindow) {
-            return rowCycle === activeHistoryCycleYear;
-          }
-          return rowCycle === currentCycleYear;
-        }
-        return idStr.startsWith(String(activeHistoryCycleYear)) || !isDecemberVotingWindow;
+        return Boolean(st && st !== 'NO_REGISTRA' && st !== 'NO REGISTRA');
       })
       .sort((a, b) => {
         const numA = parseInt(String(a.idLista || a.id || '').replace(/\D/g, ''), 10) || 0;
         const numB = parseInt(String(b.idLista || b.id || '').replace(/\D/g, ''), 10) || 0;
         return numB - numA;
       });
+
+    return {
+      currentCycleYear,
+      isDecemberVotingWindow,
+      currentStats: calculateCycleStats(currentCycleRows),
+      prevCycleStats: calculateCycleStats(prevCycleRows),
+      currentVisibleApproved: filterVisibleRows(currentCycleRows),
+      prevVisibleApproved: filterVisibleRows(prevCycleRows),
+      pendingSorted
+    };
+  }, [attendanceList]);
+
+  const attendanceComputed = useMemo(() => {
+    const {
+      currentCycleYear,
+      isDecemberVotingWindow,
+      currentStats,
+      prevCycleStats,
+      currentVisibleApproved,
+      prevVisibleApproved,
+      pendingSorted
+    } = attendanceBasePools;
+
+    const activeHistoryCycleYear =
+      isDecemberVotingWindow && selectedAttendanceCycleView === 'previous'
+        ? currentCycleYear - 1
+        : currentCycleYear;
+
+    const displayedApprovedHistory =
+      activeHistoryCycleYear === currentCycleYear - 1
+        ? prevVisibleApproved
+        : currentVisibleApproved;
+
+    const pendingApprovalHistory = pendingSorted.filter((row) => {
+      const parsedDate = parseAttendanceDate(row.fecha);
+      const idStr = String(row.idLista || row.id || '').trim();
+      if (parsedDate && !isNaN(parsedDate.getTime())) {
+        const rowCycle = getCycleYear(parsedDate);
+        return isDecemberVotingWindow
+          ? rowCycle === activeHistoryCycleYear
+          : rowCycle === currentCycleYear;
+      }
+      return idStr.startsWith(String(activeHistoryCycleYear)) || !isDecemberVotingWindow;
+    });
 
     return {
       currentCycleYear,
@@ -6394,7 +6629,7 @@ export const MainHomeView = ({
       displayedApprovedHistory,
       pendingApprovalHistory
     };
-  }, [attendanceList, selectedAttendanceCycleView]);
+  }, [attendanceBasePools, selectedAttendanceCycleView]);
 
   const renderAsistenciaTab = () => {
     const {
@@ -6432,49 +6667,49 @@ export const MainHomeView = ({
         switch (cleanStatus) {
           case 'ASISTE':
             return {
-              bg: 'rgba(10, 62, 46, 0.54)',
+              bg: 'rgba(10, 62, 46, 0.50)',
               border: 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ ASISTE'
             };
           case 'CDS':
             return {
-              bg: 'rgba(10, 62, 46, 0.54)',
+              bg: 'rgba(10, 62, 46, 0.50)',
               border: 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ CDS'
             };
           case 'FALTA':
             return {
-              bg: 'rgba(78, 18, 24, 0.54)',
+              bg: 'rgba(78, 18, 24, 0.50)',
               border: 'rgba(239, 68, 68, 0.45)',
               badge: '#EF4444',
               text: '✗ FALTA'
             };
           case 'PERMISO':
             return {
-              bg: 'rgba(82, 44, 12, 0.54)',
+              bg: 'rgba(82, 44, 12, 0.50)',
               border: 'rgba(245, 158, 11, 0.45)',
               badge: '#F59E0B',
               text: '✗ PERMISO'
             };
           case 'LICENCIA':
             return {
-              bg: 'rgba(14, 42, 82, 0.54)',
+              bg: 'rgba(14, 42, 82, 0.50)',
               border: 'rgba(59, 130, 246, 0.45)',
               badge: '#3B82F6',
               text: '✗ LICENCIA'
             };
           case 'SUSPENDIDO':
             return {
-              bg: 'rgba(56, 20, 86, 0.54)',
+              bg: 'rgba(56, 20, 86, 0.50)',
               border: 'rgba(139, 92, 246, 0.45)',
               badge: '#8B5CF6',
               text: 'SUSPENDIDO'
             };
           default:
             return {
-              bg: 'rgba(14, 18, 30, 0.56)',
+              bg: 'rgba(14, 18, 30, 0.52)',
               border: 'rgba(255,255,255,0.16)',
               badge: '#94A3B8',
               text: cleanStatus
@@ -6532,23 +6767,24 @@ export const MainHomeView = ({
       <View style={styles.tabScrollContainer}>
         {/* 1. Tarjeta Resumen Anual idéntica a AsistenciaTab en TabScreens.kt (líneas 3601-3695) */}
         <TouchableOpacity
+          dataSet={{ rbCard: '1' }}
           activeOpacity={isDecemberVotingWindow ? 0.85 : 1}
           disabled={!isDecemberVotingWindow}
-          onPress={() => {
-            if (!isDecemberVotingWindow) return;
+          onPress={(e) => {
+            if (!isDecemberVotingWindow || selectedAttendanceCycleView === 'current') return;
             triggerHaptic('light');
+            triggerClickSpark(e);
+            setAttendanceRenderLimit(20);
             setSelectedAttendanceCycleView('current');
           }}
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+              backgroundColor: glassSurfaceBg,
               borderColor:
                 isDecemberVotingWindow && selectedAttendanceCycleView === 'current'
                   ? 'rgba(239, 68, 68, 0.55)'
-                  : isDarkMode
-                    ? 'rgba(255, 255, 255, 0.14)'
-                    : 'rgba(15, 23, 42, 0.12)',
+                  : glassSurfaceBorder,
               borderRadius: 20,
               padding: 14,
               minHeight: 96,
@@ -6607,15 +6843,15 @@ export const MainHomeView = ({
                   }
                 ]}
               >
-                <Text
+                <CountUp
+                  to={obligatoriasAsistidas}
+                  suffix={` de ${totalObligatorias}`}
                   style={{
                     color: isDarkMode ? '#FFFFFF' : '#0F172A',
                     fontSize: 11.5,
                     fontWeight: '900'
                   }}
-                >
-                  {obligatoriasAsistidas} de {totalObligatorias}
-                </Text>
+                />
                 <Text
                   style={{
                     color: isDarkMode ? 'rgba(255, 255, 255, 0.52)' : 'rgba(15, 23, 42, 0.52)',
@@ -6641,15 +6877,14 @@ export const MainHomeView = ({
                   }
                 ]}
               >
-                <Text
+                <CountUp
+                  to={totalAbonosAsiste}
                   style={{
                     color: isDarkMode ? '#FFFFFF' : '#0F172A',
                     fontSize: 11.5,
                     fontWeight: '900'
                   }}
-                >
-                  {totalAbonosAsiste}
-                </Text>
+                />
                 <Text
                   style={{
                     color: isDarkMode ? 'rgba(255, 255, 255, 0.52)' : 'rgba(15, 23, 42, 0.52)',
@@ -6667,21 +6902,23 @@ export const MainHomeView = ({
         {/* Tarjeta Ciclo Anterior (Del 1 al 8 de Diciembre — período electoral institucional) */}
         {isDecemberVotingWindow ? (
           <TouchableOpacity
+            dataSet={{ rbCard: '1' }}
             activeOpacity={0.85}
-            onPress={() => {
+            onPress={(e) => {
+              if (selectedAttendanceCycleView === 'previous') return;
               triggerHaptic('light');
+              triggerClickSpark(e);
+              setAttendanceRenderLimit(20);
               setSelectedAttendanceCycleView('previous');
             }}
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+                backgroundColor: glassSurfaceBg,
                 borderColor:
                   selectedAttendanceCycleView === 'previous'
                     ? 'rgba(239, 68, 68, 0.55)'
-                    : isDarkMode
-                      ? 'rgba(255, 255, 255, 0.14)'
-                      : 'rgba(15, 23, 42, 0.12)',
+                    : glassSurfaceBorder,
                 borderRadius: 20,
                 padding: 14,
                 minHeight: 96,
@@ -6794,7 +7031,7 @@ export const MainHomeView = ({
         ) : null}
 
         {/* Encabezado HISTORIAL a la izquierda y Sincronizar arriba de Por aprobar a la derecha */}
-        <View style={styles.historialHeaderBlock}>
+        <View dataSet={{ rbItem: '1' }} style={styles.historialHeaderBlock}>
           <View style={styles.historialTopRow}>
             <Text style={[styles.historialTitle, { color: isDarkMode ? '#FFFFFF' : '#0F172A' }]}>
               {isDecemberVotingWindow ? `HISTORIAL ${activeHistoryCycleYear}` : 'HISTORIAL'}
@@ -6808,8 +7045,9 @@ export const MainHomeView = ({
                   borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.34)' : 'rgba(220, 38, 38, 0.35)'
                 }
               ]}
-              onPress={() => {
+              onPress={(e) => {
                 triggerHaptic('medium');
+                triggerClickSpark(e, '#F87171');
                 refreshAttendance();
               }}
               disabled={isAttendanceLoading}
@@ -6843,9 +7081,13 @@ export const MainHomeView = ({
                     ? styles.historyFilterBtnActiveApproved
                     : { backgroundColor: '#15803D' })
               ]}
-              onPress={() => {
+              onPress={(e) => {
                 triggerHaptic('medium');
-                setAttendanceHistoryFilter('aprobados');
+                triggerClickSpark(e, '#34D399');
+                if (attendanceHistoryFilter !== 'aprobados') {
+                  setAttendanceRenderLimit(20);
+                  setAttendanceHistoryFilter('aprobados');
+                }
               }}
               activeOpacity={0.8}
             >
@@ -6872,9 +7114,13 @@ export const MainHomeView = ({
                 styles.historyFilterBtn,
                 attendanceHistoryFilter === 'por_aprobar' && styles.historyFilterBtnActivePending
               ]}
-              onPress={() => {
+              onPress={(e) => {
                 triggerHaptic('medium');
-                setAttendanceHistoryFilter('por_aprobar');
+                triggerClickSpark(e, '#FBBF24');
+                if (attendanceHistoryFilter !== 'por_aprobar') {
+                  setAttendanceRenderLimit(20);
+                  setAttendanceHistoryFilter('por_aprobar');
+                }
               }}
               activeOpacity={0.8}
             >
@@ -6901,11 +7147,12 @@ export const MainHomeView = ({
 
         {displayedHistory.length === 0 ? (
           <View
+            dataSet={{ rbCard: '1' }}
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+                backgroundColor: glassSurfaceBg,
+                borderColor: glassSurfaceBorder,
                 padding: 14,
                 minHeight: 108,
                 alignItems: 'center',
@@ -6913,30 +7160,37 @@ export const MainHomeView = ({
               }
             ]}
           >
-            <Text style={{ color: '#64748B', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
-              {attendanceHistoryFilter === 'por_aprobar'
-                ? 'No hay listas pendientes por aprobar en este momento.'
-                : 'No registra historial de asistencias aprobadas este año.'}
-            </Text>
+            <BlurText
+              text={
+                attendanceHistoryFilter === 'por_aprobar'
+                  ? 'No hay listas pendientes por aprobar en este momento.'
+                  : 'No registra historial de asistencias aprobadas este año.'
+              }
+              style={{ color: '#64748B', fontSize: 13, fontWeight: '700', textAlign: 'center' }}
+            />
           </View>
         ) : (
           <View style={styles.twoColGrid}>
             {displayedHistory.map((item, idx) => {
               const theme = getAttendanceCardTheme(item.userEstado || item.estado);
               const isAbono = isAbonoValue(item.userAbono, item.clave, item.tipo);
+              const histRb = rbCardProps(idx + 1);
 
               return (
                 <TouchableOpacity
                   key={item.id || idx}
+                  dataSet={histRb.dataSet}
                   style={[
                     styles.v2HistoryCard,
                     {
                       backgroundColor: theme.bg,
                       borderColor: theme.border
-                    }
+                    },
+                    histRb.webStyle
                   ]}
-                  onPress={() => {
+                  onPress={(e) => {
                     triggerHaptic('medium');
+                    triggerClickSpark(e);
                     setSelectedAttendanceModal(item);
                   }}
                   activeOpacity={0.8}
@@ -7090,7 +7344,7 @@ export const MainHomeView = ({
 
         {/* Selector de Compañía Dinámico (Oculto en Cuerpos de 1 sola compañía) */}
         {!isSingleCompanyInstitution && canViewAllCompanies ? (
-          <View style={styles.companyFilterBar}>
+          <View dataSet={{ rbItem: '1' }} style={styles.companyFilterBar}>
             {[...institutionCompaniesList.map((c) => c.filterLabel), 'TODAS'].map((comp) => (
               <TouchableOpacity
                 key={comp}
@@ -7098,9 +7352,13 @@ export const MainHomeView = ({
                   styles.compFilterBtn,
                   selectedCompanyFilter === comp && styles.compFilterBtnActive
                 ]}
-                onPress={() => {
+                onPress={(e) => {
                   triggerHaptic('medium');
-                  setSelectedCompanyFilter(comp);
+                  triggerClickSpark(e);
+                  if (selectedCompanyFilter !== comp) {
+                    setDisponiblesRenderLimit(24);
+                    setSelectedCompanyFilter(comp);
+                  }
                 }}
               >
                 <Text
@@ -7118,11 +7376,12 @@ export const MainHomeView = ({
 
         {/* Tarjeta Superior En Servicio (0-9) */}
         <View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
-              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+              backgroundColor: glassSurfaceBg,
+              borderColor: glassSurfaceBorder,
               padding: 14,
               minHeight: 68,
               marginBottom: 12,
@@ -7156,39 +7415,44 @@ export const MainHomeView = ({
               paddingVertical: 4
             }}
           >
-            <Text
+            <CountUp
+              to={active09Count}
               style={{
                 color: isDarkMode ? '#4ADE80' : '#14532D',
                 fontSize: 14,
                 fontWeight: '900'
               }}
-            >
-              {active09Count}
-            </Text>
+            />
           </View>
         </View>
 
-        {/* Grilla 3 Columnas idéntica a DisponiblesTab en TabScreens.kt */}
+        {/* Grilla 3 Columnas idéntica a DisponiblesTab en TabScreens.kt + Versión de App en Teléfono (carga progresiva por scroll) */}
         <View style={styles.threeColGrid}>
-          {displayedFirefighters.map((bombero) => {
+          {(displayedFirefighters.length > disponiblesRenderLimit
+            ? displayedFirefighters.slice(0, disponiblesRenderLimit)
+            : displayedFirefighters
+          ).map((bombero, idx) => {
             const st = getFirefighterStatusStyle(bombero.estado);
             const rawStatusText = String(bombero.estado || '0-8').trim().toUpperCase();
             const bPhoto = getPhotoUri(bombero.foto);
+            const dispRb = rbCardProps(idx + 1);
+            const appVerInfo = resolvePersonnelAppVersionInfo(bombero, SENTINEL_ONE_VERSION);
 
             return (
               <TouchableOpacity
                 key={bombero.idRegistro || bombero.idRadial}
+                dataSet={dispRb.dataSet}
                 style={[
                   styles.dispGridCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
-                    borderColor: isDarkMode
-                      ? 'rgba(255, 255, 255, 0.14)'
-                      : 'rgba(15, 23, 42, 0.12)'
-                  }
+                    backgroundColor: gridGlassSurfaceBg,
+                    borderColor: glassSurfaceBorder
+                  },
+                  dispRb.webStyle
                 ]}
-                onPress={() => {
+                onPress={(e) => {
                   triggerHaptic('medium');
+                  triggerClickSpark(e);
                   setSelectedBomberoModal(bombero);
                 }}
                 activeOpacity={0.78}
@@ -7224,6 +7488,26 @@ export const MainHomeView = ({
 
                 <Text style={styles.dispCardCargo} numberOfLines={1}>
                   {bombero.idRadial} - {bombero.cargo || 'Bombero'}
+                </Text>
+
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 8,
+                    fontWeight: '800',
+                    marginTop: 2,
+                    color: !appVerInfo.hasApp
+                      ? '#64748B'
+                      : appVerInfo.isLatest
+                        ? isDarkMode
+                          ? '#34D399'
+                          : '#15803D'
+                        : isDarkMode
+                          ? '#FBBF24'
+                          : '#B45309'
+                  }}
+                >
+                  {appVerInfo.shortBadgeText}
                 </Text>
 
                 <View
@@ -7281,16 +7565,36 @@ export const MainHomeView = ({
       {/* ===================================================================== */}
       {/* CORTINA DE BLUR PROGRESIVO SUPERIOR + CABECERA FLOTANTE LIQUID GLASS  */}
       {/* ===================================================================== */}
-      <ProgressiveBlurEdge
-        direction="top"
-        height={216}
-        isDarkMode={isDarkMode}
-        maxBlurPx={20}
-        tintAlpha={isDarkMode ? 0.60 : 0.68}
-        zIndex={32}
-      />
+      {!fullscreenDispatchId ? (
+        <ProgressiveBlurEdge
+          direction="top"
+          height={Math.max(216, headerContentOffset - 16)}
+          isDarkMode={isDarkMode}
+          isPinkMode={isPinkMode}
+          maxBlurPx={15}
+          tintAlpha={isDarkMode ? 0.56 : 0.64}
+          zIndex={32}
+        />
+      ) : null}
 
-      <View style={styles.fixedHeaderSection}>
+      <View
+        style={styles.fixedHeaderSection}
+        onLayout={(e) => {
+          const lay = e?.nativeEvent?.layout;
+          if (lay && typeof lay.height === 'number' && lay.height > 120) {
+            const topY =
+              typeof lay.y === 'number' && lay.y > 0
+                ? lay.y
+                : Platform.OS === 'ios'
+                  ? 44
+                  : 42;
+            const nextOffset = Math.ceil(topY + lay.height + 14);
+            if (Math.abs(nextOffset - headerContentOffset) > 2) {
+              setHeaderContentOffset(nextOffset);
+            }
+          }
+        }}
+      >
         {/* Logo SENTINEL ONE centrado sin texto adicional */}
         <View style={styles.v2BrandHeader}>
           <Image
@@ -7306,6 +7610,7 @@ export const MainHomeView = ({
 
         {/* Tarjeta de Estado Superior V2 */}
         <View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.topProfileCard,
             {
@@ -7315,15 +7620,14 @@ export const MainHomeView = ({
           ]}
         >
           {/* Nombre del Cuerpo de Bomberos en una sola línea (12sp, Black) */}
-          <Text
+          <BlurText
+            text={institutionFullName}
             style={[
               styles.cuerpoSingleLineTitle,
               { color: isDarkMode ? 'rgba(255, 255, 255, 0.90)' : 'rgba(15, 23, 42, 0.90)' }
             ]}
             numberOfLines={1}
-          >
-            {institutionFullName}
-          </Text>
+          />
 
           <View style={styles.profileRow}>
             {/* Foto + Nombre + Cargo (Al tocar abre el Drawer lateral) */}
@@ -7461,9 +7765,10 @@ export const MainHomeView = ({
                               : 'rgba(21, 128, 61, 0.58)'
                           }
                     ]}
-                    onPress={() => {
+                    onPress={(e) => {
                       if (inService) return;
                       triggerHaptic('medium');
+                      triggerClickSpark(e, '#34D399');
                       if (unlockRestrictedTimerRef.current) {
                         clearTimeout(unlockRestrictedTimerRef.current);
                         unlockRestrictedTimerRef.current = null;
@@ -7503,9 +7808,10 @@ export const MainHomeView = ({
                             borderColor: 'rgba(255, 59, 48, 0.50)'
                           }
                     ]}
-                    onPress={() => {
+                    onPress={(e) => {
                       if (inService) return;
                       triggerHaptic('medium');
+                      triggerClickSpark(e, '#F87171');
                       if (unlockRestrictedTimerRef.current) {
                         clearTimeout(unlockRestrictedTimerRef.current);
                         unlockRestrictedTimerRef.current = null;
@@ -7538,7 +7844,7 @@ export const MainHomeView = ({
         </View>
       </View>
 
-      {/* Cuerpo desplazable de borde a borde: las tarjetas pasan físicamente por detrás de la tarjeta superior y de la barra inferior recibiendo desenfoque óptico real */}
+      {/* Cuerpo desplazable de borde a borde: las tarjetas inician exactamente debajo de la tarjeta de estado y pasan por detrás solo al hacer scroll recibiendo desenfoque óptico real */}
       <View style={styles.scrollBodyViewport}>
         <View
           ref={tourActivityRef}
@@ -7546,7 +7852,7 @@ export const MainHomeView = ({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            top: 224,
+            top: headerContentOffset,
             left: 14,
             right: 14,
             height: 176
@@ -7555,84 +7861,44 @@ export const MainHomeView = ({
         <ScrollView
           ref={scrollBodyRef}
           style={styles.scrollBody}
-          contentContainerStyle={styles.scrollBodyContent}
+          contentContainerStyle={[
+            styles.scrollBodyContent,
+            { paddingTop: headerContentOffset }
+          ]}
           showsVerticalScrollIndicator={false}
+          onScroll={handleMainScroll}
+          scrollEventThrottle={64}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
         >
-          {/* Capa sticky interna al ScrollView para que cada tarjeta Liquid Glass desenfoque ópticamente el escudo institucional y el resplandor de fondo */}
           {Platform.OS === 'web' ? (
-            <div
-              style={{
-                position: 'sticky',
-                top: 0,
-                height: 0,
-                width: '100%',
-                overflow: 'visible',
-                pointerEvents: 'none',
-                zIndex: 0
-              }}
+            <View dataSet={{ rbStage: rbStageToken }} style={{ zIndex: 2 }}>
+              {currentTab === 'actividad' && renderActividadTab()}
+              {currentTab === 'ordenes' && renderOrdenesTab()}
+              {currentTab === 'alertas' && renderAlertasTab()}
+              {currentTab === 'sci' && renderSciTab()}
+              {currentTab === 'asistencia' && renderAsistenciaTab()}
+              {currentTab === 'disponibles' && renderDisponiblesTab()}
+            </View>
+          ) : (
+            <Animated.View
+              style={[
+                {
+                  opacity: tabFadeAnim,
+                  zIndex: 2
+                },
+                isTabAnimating ? { transform: [{ translateX: tabSlideAnim }] } : null
+              ]}
             >
-              <div
-                style={{
-                  position: 'relative',
-                  width: '100%',
-                  height: '100vh',
-                  marginTop: -(Platform.OS === 'ios' ? 236 : 230),
-                  pointerEvents: 'none',
-                  overflow: 'visible'
-                }}
-              >
-                <div
-                  style={{
-                    position: 'absolute',
-                    left: '-12%',
-                    top: '28%',
-                    width: 280,
-                    height: 280,
-                    borderRadius: '50%',
-                    background: isDarkMode
-                      ? 'radial-gradient(circle, rgba(220,38,38,0.16) 0%, rgba(220,38,38,0) 70%)'
-                      : 'radial-gradient(circle, rgba(220,38,38,0.10) 0%, rgba(220,38,38,0) 70%)'
-                  }}
-                />
-                {logoUrl ? (
-                  <img
-                    src={logoUrl}
-                    alt=""
-                    draggable={false}
-                    style={{
-                      position: 'absolute',
-                      right: -34,
-                      bottom: 98,
-                      width: 240,
-                      height: 240,
-                      objectFit: 'contain',
-                      opacity: isDarkMode ? 0.16 : 0.13
-                    }}
-                  />
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          <Animated.View
-            style={[
-              {
-                opacity: tabFadeAnim,
-                zIndex: 2
-              },
-              isTabAnimating ? { transform: [{ translateX: tabSlideAnim }] } : null
-            ]}
-          >
-            {currentTab === 'actividad' && renderActividadTab()}
-            {currentTab === 'ordenes' && renderOrdenesTab()}
-            {currentTab === 'alertas' && renderAlertasTab()}
-            {currentTab === 'sci' && renderSciTab()}
-            {currentTab === 'asistencia' && renderAsistenciaTab()}
-            {currentTab === 'disponibles' && renderDisponiblesTab()}
-          </Animated.View>
+              {currentTab === 'actividad' && renderActividadTab()}
+              {currentTab === 'ordenes' && renderOrdenesTab()}
+              {currentTab === 'alertas' && renderAlertasTab()}
+              {currentTab === 'sci' && renderSciTab()}
+              {currentTab === 'asistencia' && renderAsistenciaTab()}
+              {currentTab === 'disponibles' && renderDisponiblesTab()}
+            </Animated.View>
+          )}
         </ScrollView>
       </View>
 
@@ -7642,6 +7908,7 @@ export const MainHomeView = ({
           style={styles.fabRedCircle}
           onPress={() => {
             triggerHaptic('medium');
+            setEditingAlertOrderItem(null);
             setCreateModalMode('orden');
           }}
           activeOpacity={0.85}
@@ -7655,6 +7922,7 @@ export const MainHomeView = ({
           style={styles.fabRedCircle}
           onPress={() => {
             triggerHaptic('medium');
+            setEditingAlertOrderItem(null);
             setCreateModalMode('alerta');
           }}
           activeOpacity={0.85}
@@ -7669,8 +7937,11 @@ export const MainHomeView = ({
         onClose={() => setProfileDrawerVisible(false)}
         onOpenSentinelMed={() => setSentinelMedModalVisible(true)}
         onStartGuidedTour={() => {
-          setCurrentTab('actividad');
-          scrollBodyRef.current?.scrollTo?.({ y: 0, animated: false });
+          if (currentTab !== 'actividad') {
+            switchTabAnimated('actividad');
+          } else {
+            scrollBodyRef.current?.scrollTo?.({ y: 0, animated: false });
+          }
           setTimeout(() => {
             setGuidedTourVisible(true);
           }, 120);
@@ -7719,6 +7990,20 @@ export const MainHomeView = ({
       <OrdenDetailModal
         visible={Boolean(selectedOrdenModal)}
         orden={selectedOrdenModal}
+        canEdit={Boolean(
+          selectedOrdenModal &&
+            (selectedOrdenModal.isAlertaComunicado
+              ? canUserEditAlert(selectedOrdenModal)
+              : canUserEditOrder(selectedOrdenModal))
+        )}
+        onEdit={() => {
+          if (!selectedOrdenModal) return;
+          if (selectedOrdenModal.isAlertaComunicado) {
+            handleStartEditAlerta(selectedOrdenModal);
+          } else {
+            handleStartEditOrden(selectedOrdenModal);
+          }
+        }}
         onClose={() => setSelectedOrdenModal(null)}
       />
 
@@ -7728,37 +8013,49 @@ export const MainHomeView = ({
         onClose={() => setChatModalVisible(false)}
       />
 
-      {/* MODAL DE CREACIÓN DE ORDEN DEL DÍA O ALERTA */}
+      {/* MODAL DE CREACIÓN / EDICIÓN DE ORDEN DEL DÍA O ALERTA */}
       <CreateAlertOrderModal
         visible={Boolean(createModalMode)}
         mode={createModalMode || 'orden'}
-        onClose={() => setCreateModalMode(null)}
+        editingItem={editingAlertOrderItem}
+        onClose={() => {
+          setCreateModalMode(null);
+          setEditingAlertOrderItem(null);
+        }}
       />
 
       {/* ===================================================================== */}
       {/* CORTINA DE BLUR PROGRESIVO INFERIOR + BARRA DE NAVEGACIÓN LIQUID GLASS */}
       {/* ===================================================================== */}
-      <ProgressiveBlurEdge
-        direction="bottom"
-        height={122}
-        isDarkMode={isDarkMode}
-        maxBlurPx={22}
-        tintAlpha={0.80}
-        zIndex={42}
-      />
+      {!fullscreenDispatchId ? (
+        <ProgressiveBlurEdge
+          direction="bottom"
+          height={122}
+          isDarkMode={isDarkMode}
+          isPinkMode={isPinkMode}
+          maxBlurPx={16}
+          tintAlpha={0.80}
+          zIndex={42}
+        />
+      ) : null}
       <View style={styles.v2BottomBarContainer}>
         <View
           ref={tourBottomBarRef}
           collapsable={false}
+          dataSet={{ rbTheme: '1' }}
           style={[
             styles.v2BottomBar,
             {
-              backgroundColor: isDarkMode
-                ? 'rgba(12, 16, 28, 0.62)'
-                : 'rgba(255, 255, 255, 0.68)',
-              borderColor: isDarkMode
-                ? 'rgba(248, 113, 113, 0.30)'
-                : 'rgba(15, 23, 42, 0.12)',
+              backgroundColor: isPinkMode
+                ? 'rgba(46, 8, 34, 0.68)'
+                : isDarkMode
+                  ? 'rgba(12, 16, 28, 0.62)'
+                  : 'rgba(255, 255, 255, 0.68)',
+              borderColor: isPinkMode
+                ? 'rgba(244, 114, 182, 0.44)'
+                : isDarkMode
+                  ? 'rgba(248, 113, 113, 0.30)'
+                  : 'rgba(15, 23, 42, 0.12)',
               ...(Platform.OS === 'web'
                 ? {
                     boxShadow: isDarkMode
@@ -8264,7 +8561,9 @@ export const MainHomeView = ({
                   />
                 ) : null}
 
-                <Text
+                <DecryptedText
+                  text={fsClave}
+                  duration={420}
                   style={{
                     fontSize: fsClave.length > 5 ? 46 : 60,
                     fontWeight: '900',
@@ -8275,9 +8574,7 @@ export const MainHomeView = ({
                     textShadowOffset: { width: 0, height: 4 },
                     textShadowRadius: 14
                   }}
-                >
-                  {fsClave}
-                </Text>
+                />
 
                 {horaLimpia ? (
                   <Text
@@ -8297,7 +8594,8 @@ export const MainHomeView = ({
                 ) : null}
 
                 {lugarLimpio ? (
-                  <Text
+                  <BlurText
+                    text={lugarLimpio.toUpperCase()}
                     numberOfLines={2}
                     style={{
                       fontSize: 16,
@@ -8309,9 +8607,7 @@ export const MainHomeView = ({
                       textShadowOffset: { width: 0, height: 2 },
                       textShadowRadius: 8
                     }}
-                  >
-                    {lugarLimpio.toUpperCase()}
-                  </Text>
+                  />
                 ) : String(fsDispatch.estado || '').toLowerCase().trim() === 'pre-despacho' ? (
                   <Text
                     style={{
@@ -8353,13 +8649,16 @@ export const MainHomeView = ({
                 <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', width: '100%' }}>
                   <TouchableOpacity
                     activeOpacity={0.85}
-                    onPress={() => {
+                    onPress={(e) => {
                       triggerHaptic('heavy');
+                      triggerClickSpark(e, '#34D399');
                       stopDispatchSound();
                       const targetId = fsDispatch.idServicio;
                       dismissFullscreenDispatch(targetId);
                       setEmergencyResponse(targetId, 'ASISTO');
-                      setCurrentTab('actividad');
+                      if (currentTab !== 'actividad') {
+                        switchTabAnimated('actividad');
+                      }
                     }}
                     style={{
                       flex: 1,
@@ -8519,7 +8818,7 @@ const styles = StyleSheet.create({
   },
   scrollBodyContent: {
     paddingHorizontal: 14,
-    paddingTop: Platform.OS === 'ios' ? 236 : 230,
+    paddingTop: Platform.OS === 'ios' ? 284 : 278,
     paddingBottom: 136
   },
   v2BrandHeader: {
@@ -8548,8 +8847,8 @@ const styles = StyleSheet.create({
     elevation: 8,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(26px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(26px) saturate(175%)',
+          backdropFilter: 'blur(20px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(165%)',
           boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.16)'
         }
       : {})
@@ -8658,14 +8957,14 @@ const styles = StyleSheet.create({
     fontWeight: '900'
   },
 
-  // GlassCard Base Universal (Liquid Glass con refracción óptica real y borde especular)
+  // GlassCard Base Universal (Liquid Glass con refracción óptica real de una sola pasada Skia 16px)
   glassCard: {
     borderRadius: 20,
     borderWidth: 1,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(22px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
           boxShadow: '0 10px 26px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
         }
       : {})
@@ -8793,7 +9092,7 @@ const styles = StyleSheet.create({
     rowGap: 10
   },
 
-  // Tarjeta de Orden del Día en Grilla 2 Columnas (Liquid Glass uniforme)
+  // Tarjeta de Orden del Día en Grilla 2 Columnas (Mismo desenfoque Liquid Glass de Despachos Activos)
   ordenGridCard: {
     width: '48.5%',
     minHeight: 158,
@@ -8804,9 +9103,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(22px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
-          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.13)'
         }
       : {})
   },
@@ -8918,7 +9217,13 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     padding: 3,
-    gap: 4
+    gap: 4,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(14px) saturate(160%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(160%)'
+        }
+      : {})
   },
   historyFilterBtn: {
     flex: 1,
@@ -8946,7 +9251,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 9,
     borderWidth: 1,
-    flexShrink: 0
+    flexShrink: 0,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(14px) saturate(160%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(160%)'
+        }
+      : {})
   },
   sincronizarText: {
     fontSize: 10.5,
@@ -8962,9 +9273,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(22px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
-          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.13)'
         }
       : {})
   },
@@ -9023,8 +9334,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.14)',
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(18px) saturate(170%)',
-          WebkitBackdropFilter: 'blur(18px) saturate(170%)'
+          backdropFilter: 'blur(14px) saturate(155%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(155%)'
         }
       : {})
   },
@@ -9048,19 +9359,19 @@ const styles = StyleSheet.create({
   },
   dispGridCard: {
     width: '31.8%',
-    height: 152,
-    minHeight: 152,
+    height: 166,
+    minHeight: 166,
     borderRadius: 20,
     borderWidth: 1,
-    paddingVertical: 12,
+    paddingVertical: 10,
     paddingHorizontal: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(22px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
-          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.13)'
         }
       : {})
   },
@@ -9156,8 +9467,8 @@ const styles = StyleSheet.create({
     elevation: 16,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(24px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(24px) saturate(175%)'
+          backdropFilter: 'blur(20px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(20px) saturate(165%)'
         }
       : {})
   },

@@ -12,6 +12,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { SentinelBackground } from './src/components/common/SentinelBackground';
 import { SentinelArcSpinner } from './src/components/common/SentinelArcSpinner';
+import { ensureReactBitsRuntime } from './src/components/reactbits/ReactBitsKit';
 import { LicenseActivationView } from './src/views/LicenseActivationView';
 import { LoginView } from './src/views/LoginView';
 import { MainHomeView } from './src/views/MainHomeView';
@@ -54,8 +55,12 @@ function persistDisclosureAccepted() {
 
 export default function App() {
   const { authorized, logoUrl, init: initLicense } = useLicenseStore();
-  const { isAuthenticated, isDarkMode, init: initAuth, logout } = useAuthStore();
+  const { isAuthenticated, isDarkMode, isPinkMode, init: initAuth, logout } = useAuthStore();
   const { init: initDispatch } = useDispatchStore();
+
+  useEffect(() => {
+    ensureReactBitsRuntime();
+  }, []);
 
   const [locationModalVisible, setLocationModalVisible] = useState(false);
   const [showFirstLaunchVideo, setShowFirstLaunchVideo] = useState(false);
@@ -271,14 +276,22 @@ export default function App() {
   return (
     <View style={styles.container}>
       <StatusBar
-        style={!isBooting && authorized && isAuthenticated && !isDarkMode ? 'dark' : 'light'}
+        style={!isBooting && authorized && isAuthenticated && !isDarkMode && !isPinkMode ? 'dark' : 'light'}
         translucent
         backgroundColor="transparent"
       />
 
       <SentinelBackground
         stage={bgStage}
-        theme={!isBooting && authorized && isAuthenticated && !isDarkMode ? 'light' : 'dark'}
+        theme={
+          !isBooting && authorized && isAuthenticated
+            ? isPinkMode
+              ? 'pink'
+              : isDarkMode
+                ? 'dark'
+                : 'light'
+            : 'dark'
+        }
       >
         {!authorized ? (
           isBooting ? null : (

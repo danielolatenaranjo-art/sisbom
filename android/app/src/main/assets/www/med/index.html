@@ -18,7 +18,7 @@
       media="print"
       onload="this.media='all'"
     />
-    <script type="module" crossorigin src="./assets/index-BCtDDkCB.js"></script>
+    <script type="module" crossorigin src="./assets/index-CEq0lDzn.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-5a0gwhJo.css">
   
     <style id="sentinel-mobile-lock">
@@ -70,14 +70,9 @@
         border-color: transparent !important;
         border-top-color: #ef4444 !important;
       }
-      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
-      @keyframes sentinelGlobalDialogFade {
-        from { opacity: 0; transform: scale(0.985); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      [role="dialog"], [aria-modal="true"] {
-        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
-      }
+      /* Prohibido animar opacity/transform sobre [role="dialog"] o [aria-modal="true"]:
+         cualquier ancestro con opacity < 1 o transform != none crea un Backdrop Root en
+         Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });

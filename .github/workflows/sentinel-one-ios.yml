@@ -142,7 +142,7 @@ jobs:
           </plist>
           EOF
 
-      - name: "[1/2] Archivar y Subir Build 3047 para Apple App Store (Cumplimiento Guideline 2.5.4)"
+      - name: "[1/2] Archivar y Subir Build 3055 para Apple App Store (Cumplimiento Guideline 2.5.4)"
         if: github.event.inputs.upload_appstore != 'false'
         env:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -155,7 +155,7 @@ jobs:
           python3 - <<'PY'
           with open("project.yml", "r", encoding="utf-8") as f:
               txt = f.read()
-          txt = txt.replace('CFBundleVersion: "3048"', 'CFBundleVersion: "3047"')
+          txt = txt.replace('CFBundleVersion: "3056"', 'CFBundleVersion: "3055"')
           txt = txt.replace("          - audio\n", "")
           txt = txt.replace("          - audio\r\n", "")
           with open("project.yml", "w", encoding="utf-8") as f:
@@ -198,7 +198,7 @@ jobs:
 
           mv project.yml.tf_bak project.yml
 
-      - name: "[2/2] Archivar y Subir Build 3048 para TestFlight (100% Audio + Notificación a Todos)"
+      - name: "[2/2] Archivar y Subir Build 3056 para TestFlight (100% Audio + Notificación a Todos)"
         run: |
           cd "${{ steps.locate-ios.outputs.ios_path }}"
           xcodegen generate
@@ -224,9 +224,9 @@ jobs:
 
           mkdir -p output
           cp $RUNNER_TEMP/build_output/*.ipa output/SENTINEL_ONE.ipa
-          echo "IPA TestFlight 3048 generado con éxito en output/SENTINEL_ONE.ipa"
+          echo "IPA TestFlight 3056 generado con éxito en output/SENTINEL_ONE.ipa"
 
-      - name: Subir IPA 3048 a TestFlight
+      - name: Subir IPA 3056 a TestFlight
         if: github.event.inputs.upload_appstore != 'false'
         env:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -244,7 +244,7 @@ jobs:
             --apiIssuer "$APPSTORE_ISSUER_ID" \
             --show-progress
 
-      - name: Lanzar V3.3.7 en App Store (Build 3047 AFTER_APPROVAL) + Enviar Build 3048 a TODOS en TestFlight
+      - name: Lanzar V3.3.8 en App Store (Build 3055 AFTER_APPROVAL) + Enviar Build 3056 a TODOS en TestFlight
         if: github.event.inputs.upload_appstore != 'false'
         env:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -252,13 +252,13 @@ jobs:
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
           pip3 install PyJWT cryptography Pillow --break-system-packages || pip3 install PyJWT cryptography Pillow
-          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --version 3.3.7 --build 3047 | tee "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
-          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --testflight-only --version 3.3.7 --build 3048 | tee -a "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
+          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --version 3.3.8 --build 3055 | tee "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
+          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --testflight-only --version 3.3.8 --build 3056 | tee -a "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
           git config user.name "Sentinel Bot"
           git config user.email "bot@sisbom.cl"
           git pull --rebase origin master || true
           git add -f "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
-          git commit -m "chore: update App Store Connect V3.3.7 & TestFlight 3048 report [skip ci]" || true
+          git commit -m "chore: update App Store Connect V3.3.8 & TestFlight 3056 report [skip ci]" || true
           git push origin HEAD:master || true
 
       - name: Upload iOS IPA Artifact
@@ -273,8 +273,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release delete v3.3.7-ipa --yes || true
-          gh release create v3.3.7-ipa "${{ steps.locate-ios.outputs.ios_path }}/output/SENTINEL_ONE.ipa#SENTINEL_ONE_V3.ipa" --title "SENTINEL V3.3.7 (Build 3048)" --notes "Build 3048 iOS IPA (TestFlight)" --latest=false || true
+          gh release delete v3.3.8-ipa --yes || true
+          gh release create v3.3.8-ipa "${{ steps.locate-ios.outputs.ios_path }}/output/SENTINEL_ONE.ipa#SENTINEL_ONE_V3.ipa" --title "SENTINEL V3.3.8 (Build 3056)" --notes "Build 3056 iOS IPA (TestFlight)" --latest=false || true
 
       - name: Limpiar llavero temporal
         if: always()

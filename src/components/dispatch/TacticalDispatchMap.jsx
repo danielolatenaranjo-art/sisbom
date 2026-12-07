@@ -16,6 +16,14 @@ import { useLicenseStore } from '../../store/useLicenseStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { normalizeEvacuarMap } from '../../shared/sentinelCore';
 import { GeminiLiveRing } from '../common/GeminiLiveRing';
+import {
+  StarBorder,
+  DecryptedText,
+  BlurText,
+  ShinyText,
+  triggerClickSpark,
+  rbCardProps
+} from '../reactbits/ReactBitsKit';
 
 function latLngToTile(lat, lng, zoom = 15) {
   const n = Math.pow(2, zoom);
@@ -97,6 +105,7 @@ function cleanSheetPrefix(s = '') {
 
 export const TacticalDispatchMap = ({
   dispatch,
+  cardIndex = 0,
   hasAssisted = false,
   hasDeclined = false,
   is08 = false,
@@ -106,12 +115,10 @@ export const TacticalDispatchMap = ({
   onCancelarAsistencia = null
 }) => {
   const { cuartelLat = -34.637373, cuartelLng = -71.125741, comuna = '', region = '' } = useLicenseStore();
-  const { isDarkMode: isDark = true } = useAuthStore();
+  const { isDarkMode: isDark = true, isPinkMode = false } = useAuthStore();
   const [, setNowTick] = useState(Date.now());
   const [geocodedCoords, setGeocodedCoords] = useState(null);
   const [headerHeightPx, setHeaderHeightPx] = useState(106);
-  const pulseScaleAnim = useRef(new Animated.Value(0.85)).current;
-  const pulseAlphaAnim = useRef(new Animated.Value(0.3)).current;
 
   // Animación idéntica a AnimatedVisibility en TabScreens.kt (líneas 664-678):
   // enter = fadeIn(300ms) + slideInVertically(300ms) + expandVertically(300ms)
@@ -122,45 +129,8 @@ export const TacticalDispatchMap = ({
   const actionSwitchAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    const timer = setInterval(() => setNowTick(Date.now()), 2000);
+    const timer = setInterval(() => setNowTick(Date.now()), 10000);
     return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.parallel([
-        Animated.sequence([
-          Animated.timing(pulseScaleAnim, {
-            toValue: 1.25,
-            duration: 1800,
-            easing: Easing.linear,
-            useNativeDriver: false
-          }),
-          Animated.timing(pulseScaleAnim, {
-            toValue: 0.85,
-            duration: 1800,
-            easing: Easing.linear,
-            useNativeDriver: false
-          })
-        ]),
-        Animated.sequence([
-          Animated.timing(pulseAlphaAnim, {
-            toValue: 0.8,
-            duration: 1800,
-            easing: Easing.linear,
-            useNativeDriver: false
-          }),
-          Animated.timing(pulseAlphaAnim, {
-            toValue: 0.3,
-            duration: 1800,
-            easing: Easing.linear,
-            useNativeDriver: false
-          })
-        ])
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
   }, []);
 
   useEffect(() => {
@@ -559,24 +529,40 @@ export const TacticalDispatchMap = ({
         ? '#7F1D1D'
         : 'rgba(239, 68, 68, 0.5)';
 
+  const rbProps = rbCardProps(cardIndex);
+
   return (
     <View
+      dataSet={rbProps.dataSet}
       style={[
         styles.cardContainer,
         {
-          backgroundColor: isDark ? 'rgba(14, 18, 30, 0.62)' : 'rgba(255, 255, 255, 0.78)',
+          backgroundColor: isPinkMode
+            ? 'rgba(58, 12, 42, 0.64)'
+            : isDark
+              ? 'rgba(14, 18, 30, 0.62)'
+              : 'rgba(255, 255, 255, 0.78)',
           borderColor: !hora67 ? 'transparent' : cardBorderColor,
           borderWidth: !hora67 ? 0 : 1
-        }
+        },
+        rbProps.webStyle
       ]}
     >
-      {/* BORDE LUMINOSO EN TIEMPO REAL ESTILO GOOGLE STUDIO MIENTRAS LA EMERGENCIA ESTÁ ACTIVA */}
+      {/* BORDE LUMINOSO EN TIEMPO REAL + STARBORDER REACT BITS MIENTRAS LA EMERGENCIA ESTÁ ACTIVA */}
       {!hora67 ? (
-        <GeminiLiveRing
-          variant={hasAssisted ? 'telemetry' : 'emergency'}
-          borderRadius={20}
-          flushInside
-        />
+        <>
+          <GeminiLiveRing
+            variant={hasAssisted ? 'telemetry' : 'emergency'}
+            borderRadius={20}
+            flushInside
+          />
+          <StarBorder
+            active={true}
+            primaryColor={hasAssisted ? '#10B981' : '#EF4444'}
+            secondaryColor={hasAssisted ? '#38BDF8' : '#FDE047'}
+            borderRadius={20}
+          />
+        </>
       ) : null}
 
       {/* LAYER 0: MAP AS THE IMMERSIVE BACKGROUND CANVAS (Idéntico a DispatchItemCard en TabScreens.kt) */}
@@ -600,7 +586,17 @@ export const TacticalDispatchMap = ({
           style={styles.topGradientBlock}
         >
           <View style={styles.topStatusRow}>
-            <Text
+            <ShinyText
+              text={
+                hasAssisted
+                  ? 'SALIENDO A SERVICIO'
+                  : isPreDespacho
+                    ? '🚨 PRE-DESPACHO EN PREPARACIÓN'
+                    : '¡DESPACHO ACTIVO!'
+              }
+              isDarkMode={isDark}
+              isPinkMode={isPinkMode}
+              speed={3.0}
               style={[
                 styles.statusAlertTitle,
                 {
@@ -613,32 +609,29 @@ export const TacticalDispatchMap = ({
                         : '#DC2626'
                 }
               ]}
-            >
-              {hasAssisted
-                ? 'SALIENDO A SERVICIO'
-                : isPreDespacho
-                  ? '🚨 PRE-DESPACHO EN PREPARACIÓN'
-                  : '¡DESPACHO ACTIVO!'}
-            </Text>
+            />
             <Text style={[styles.horaText, { color: isDark ? '#CBD5E1' : '#64748B' }]}>
               {horaStr}
             </Text>
           </View>
 
-          <Text style={[styles.claveText, { color: isDark ? '#FFFFFF' : '#0F172A' }]}>
-            {claveText}
-          </Text>
+          <DecryptedText
+            text={claveText}
+            duration={380}
+            style={[styles.claveText, { color: isDark ? '#FFFFFF' : '#0F172A' }]}
+          />
 
-          <Text
+          <BlurText
+            text={
+              cleanLugar
+                ? cleanLugar.toUpperCase()
+                : isPreDespacho
+                  ? 'CONFIGURANDO UBICACIÓN Y UNIDADES EN CENTRAL...'
+                  : 'UBICACIÓN EN PROCESO DE GEORREFERENCIACIÓN'
+            }
             style={[styles.direccionText, { color: isDark ? '#E2E8F0' : '#334155' }]}
             numberOfLines={2}
-          >
-            {cleanLugar
-              ? cleanLugar.toUpperCase()
-              : isPreDespacho
-                ? 'CONFIGURANDO UBICACIÓN Y UNIDADES EN CENTRAL...'
-                : 'UBICACIÓN EN PROCESO DE GEORREFERENCIACIÓN'}
-          </Text>
+          />
         </LinearGradient>
 
         {/* CENTER VIEWPORT: 180dp transparent clickable area to view and tap the map (Sin etiqueta flotante extra) */}
@@ -768,7 +761,11 @@ export const TacticalDispatchMap = ({
               {hasAssisted ? (
                 <TouchableOpacity
                   style={styles.btnCancelarAsistencia}
-                  onPress={typeof onCancelarAsistencia === 'function' ? onCancelarAsistencia : onAsistir}
+                  onPress={(e) => {
+                    triggerClickSpark(e, '#F59E0B');
+                    const fn = typeof onCancelarAsistencia === 'function' ? onCancelarAsistencia : onAsistir;
+                    fn();
+                  }}
                   activeOpacity={0.85}
                 >
                   <Text style={styles.btnCancelarAsistenciaText}>CANCELAR ASISTENCIA</Text>
@@ -778,7 +775,10 @@ export const TacticalDispatchMap = ({
                   {/* ASISTIR (Crimson / Ruby Red #881A1A Filled Pill Button — TabScreens.kt línea 720) */}
                   <TouchableOpacity
                     style={styles.btnAsistirKotlin}
-                    onPress={onAsistir}
+                    onPress={(e) => {
+                      triggerClickSpark(e, '#34D399');
+                      onAsistir();
+                    }}
                     activeOpacity={0.85}
                   >
                     <Check size={16} color="#FFFFFF" strokeWidth={3} style={{ marginRight: 6 }} />
@@ -789,7 +789,10 @@ export const TacticalDispatchMap = ({
                   {!hasDeclined ? (
                     <TouchableOpacity
                       style={styles.btnNoAsistirKotlin}
-                      onPress={onNoAsistir}
+                      onPress={(e) => {
+                        triggerClickSpark(e, '#F87171');
+                        onNoAsistir();
+                      }}
                       activeOpacity={0.85}
                     >
                       <X
@@ -828,8 +831,8 @@ const styles = StyleSheet.create({
     marginBottom: 0,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(22px) saturate(175%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
           boxShadow: '0 10px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
         }
       : {})

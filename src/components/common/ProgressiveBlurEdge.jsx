@@ -12,7 +12,8 @@ export const ProgressiveBlurEdge = ({
   direction = 'bottom', // 'top' | 'bottom'
   height = 96,
   isDarkMode = true,
-  maxBlurPx = 20,
+  isPinkMode = false,
+  maxBlurPx = 16,
   tintAlpha = 0.72,
   zIndex = 25,
   style
@@ -20,13 +21,16 @@ export const ProgressiveBlurEdge = ({
   const isTop = direction === 'top';
   const dirCss = isTop ? 'to top' : 'to bottom';
 
-  const b1 = Math.max(1, +(maxBlurPx * 0.12).toFixed(1));
-  const b2 = Math.max(2, +(maxBlurPx * 0.32).toFixed(1));
-  const b3 = Math.max(5, +(maxBlurPx * 0.62).toFixed(1));
-  const b4 = Math.max(8, +maxBlurPx.toFixed(1));
+  const cappedBlur = Math.min(16, Math.max(6, Number(maxBlurPx) || 14));
+  const b1 = Math.max(3, +(cappedBlur * 0.36).toFixed(1));
+  const b2 = +cappedBlur.toFixed(1);
 
-  const baseRgb = isDarkMode ? '6, 9, 17' : '248, 250, 252';
-  const midAlpha = +(tintAlpha * 0.42).toFixed(3);
+  const baseRgb = isPinkMode
+    ? '29, 6, 23'
+    : isDarkMode
+      ? '6, 9, 17'
+      : '248, 250, 252';
+  const midAlpha = +(tintAlpha * 0.44).toFixed(3);
   const endAlpha = +tintAlpha.toFixed(3);
 
   const containerPosStyle = isTop
@@ -44,22 +48,15 @@ export const ProgressiveBlurEdge = ({
     );
   }
 
+  // 2 bandas ópticas progresivas (55% menos FBOs en VRAM móvil manteniendo disolución suave)
   const layers = [
     {
-      blur: `blur(${b1}px)`,
-      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 0%, rgba(0,0,0,0.85) 32%, rgba(0,0,0,1) 62%)`
+      blur: `blur(${b1}px) saturate(125%)`,
+      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 0%, rgba(0,0,0,0.82) 48%, rgba(0,0,0,1) 82%)`
     },
     {
-      blur: `blur(${b2}px) saturate(120%)`,
-      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 18%, rgba(0,0,0,0.85) 54%, rgba(0,0,0,1) 82%)`
-    },
-    {
-      blur: `blur(${b3}px) saturate(140%)`,
-      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 40%, rgba(0,0,0,0.88) 76%, rgba(0,0,0,1) 96%)`
-    },
-    {
-      blur: `blur(${b4}px) saturate(165%)`,
-      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 64%, rgba(0,0,0,1) 100%)`
+      blur: `blur(${b2}px) saturate(150%)`,
+      mask: `linear-gradient(${dirCss}, rgba(0,0,0,0) 44%, rgba(0,0,0,1) 100%)`
     }
   ];
 

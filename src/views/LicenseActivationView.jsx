@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import { KeyRound, ShieldCheck, AlertCircle } from 'lucide-react-native';
 import { SentinelArcSpinner } from '../components/common/SentinelArcSpinner';
+import { triggerClickSpark } from '../components/reactbits/ReactBitsKit';
+import { SENTINEL_ONE_VERSION_DISPLAY } from '../config/version';
 import { useLicenseStore } from '../store/useLicenseStore';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -171,6 +173,7 @@ export const LicenseActivationView = ({
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {/* Tarjeta Unificada #login-box (Sin título ni subtítulo en Paso 1) */}
         <View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.loginBoxCard,
             introMode && {
@@ -260,7 +263,10 @@ export const LicenseActivationView = ({
             style={styles.connectButton}
             activeOpacity={0.85}
             disabled={isChecking || isValidatedSuccess}
-            onPress={() => handleActivate()}
+            onPress={(e) => {
+              triggerClickSpark(e, '#FDE047');
+              handleActivate();
+            }}
           >
             {isChecking ? (
               <SentinelArcSpinner color="#ffffff" size={20} strokeWidth={2.6} />
@@ -271,9 +277,9 @@ export const LicenseActivationView = ({
             )}
           </TouchableOpacity>
 
-          {/* Pie de Versión Universal SENTINEL V.3.3.7 (previo a definir ecosistema / licencia) */}
+          {/* Pie de Versión Universal SENTINEL (previo a definir ecosistema / licencia) */}
           <View style={styles.footerVersionRow}>
-            <Text style={styles.versionTagText}>V.3.3.7</Text>
+            <Text style={styles.versionTagText}>{SENTINEL_ONE_VERSION_DISPLAY}</Text>
           </View>
           </View>
         </View>

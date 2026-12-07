@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Modal,
   View,
@@ -9,114 +10,224 @@ import {
   TouchableWithoutFeedback
 } from 'react-native';
 
+let modalKeyframesInjected = false;
+function ensureModalKeyframes() {
+  if (modalKeyframesInjected || typeof document === 'undefined') return;
+  modalKeyframesInjected = true;
+  try {
+    const styleEl = document.createElement('style');
+    styleEl.id = 'sentinel-blur-modal-keyframes';
+    styleEl.textContent = `
+      @keyframes sentinelModalBackdropIn {
+        0% { opacity: 0.62; }
+        100% { opacity: 1; }
+      }
+      @keyframes sentinelModalBackdropOut {
+        0% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes sentinelModalGpuScaleIn {
+        0% { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.96); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      }
+      @keyframes sentinelModalGpuSlideIn {
+        0% { opacity: 0; transform: translate3d(0, 26px, 0); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0); }
+      }
+      @keyframes sentinelModalGpuFadeIn {
+        0% { opacity: 0; transform: translate3d(0, 8px, 0); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0); }
+      }
+      @keyframes sentinelModalGpuOut {
+        0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+        100% { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); }
+      }
+      [data-sentinel-modal="in-scale"] > * {
+        pointer-events: auto;
+        animation: sentinelModalGpuScaleIn 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      [data-sentinel-modal="in-slide"] > * {
+        pointer-events: auto;
+        animation: sentinelModalGpuSlideIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      [data-sentinel-modal="in-fade"] > * {
+        pointer-events: auto;
+        animation: sentinelModalGpuFadeIn 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      [data-sentinel-modal="out"] > * {
+        pointer-events: none;
+        animation: sentinelModalGpuOut 145ms ease both;
+      }
+    `;
+    document.head.appendChild(styleEl);
+  } catch (_) {}
+}
+
 /**
- * Modal con transición progresiva real de desenfoque de fondo (Liquid Glass) en entrada y salida.
- * Evita animationType="fade" de react-native-web (cuyo contenedor padre con opacity < 1 bloquea
- * backdrop-filter hasta el último frame y genera un corte brusco de 0px a 16px).
+ * Modal Liquid Glass de latencia cero (1 solo commit síncrono con createPortal directo):
+ * - Evita `<Modal>` de react-native-web (cuyo `ModalAnimation` envuelve en `opacity: 0` por 2 renders).
+ * - Renderiza el fondo `backdrop-filter: blur(12px)` en el Frame 1 (0ms) en `opacity: 1` fijo,
+ *   mientras la tarjeta hija flota encima a 120fps en el compositor GPU (`translate3d` / `scale`).
  */
 export const AnimatedBlurModal = ({
   visible,
   onRequestClose,
-  blurPx = 18,
-  saturatePct = 150,
+  blurPx = 12,
+  saturatePct = 145,
   tintColor = 'rgba(4, 7, 15, 0.66)',
   overlayStyle,
   contentContainerStyle,
   animationVariant = 'scale', // 'scale' | 'slide' | 'fade'
   dismissOnBackdropPress = false,
-  enterDurationMs = 260,
-  exitDurationMs = 210,
+  enterDurationMs = 165,
+  exitDurationMs = 145,
   children
 }) => {
-  const [isMounted, setIsMounted] = useState(Boolean(visible));
-  const [isEntered, setIsEntered] = useState(false);
+  const isWeb = Platform.OS === 'web' || typeof document !== 'undefined';
+  if (isWeb) {
+    ensureModalKeyframes();
+  }
+
+  const [keepMountedForExit, setKeepMountedForExit] = useState(false);
+  const prevVisibleRef = useRef(Boolean(visible));
   const progressAnim = useRef(new Animated.Value(0)).current;
   const closeTimerRef = useRef(null);
-  const raf1Ref = useRef(null);
-  const raf2Ref = useRef(null);
+
+  const isClosingNow = !visible && (prevVisibleRef.current || keepMountedForExit);
+  const shouldRender = Boolean(visible || isClosingNow);
 
   useEffect(() => {
-    const cancelPending = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
+    if (visible) {
+      prevVisibleRef.current = true;
+      setKeepMountedForExit(true);
+      if (!isWeb) {
+        progressAnim.stopAnimation();
+        progressAnim.setValue(0);
+        Animated.timing(progressAnim, {
+          toValue: 1,
+          duration: enterDurationMs,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }).start();
+      }
+    } else if (prevVisibleRef.current || keepMountedForExit) {
+      prevVisibleRef.current = false;
+      if (!isWeb) {
+        progressAnim.stopAnimation();
+        Animated.timing(progressAnim, {
+          toValue: 0,
+          duration: exitDurationMs,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true
+        }).start();
+      }
+
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        setKeepMountedForExit(false);
+      }, exitDurationMs + 15);
+    }
+
+    return () => {
       if (closeTimerRef.current) {
         clearTimeout(closeTimerRef.current);
         closeTimerRef.current = null;
       }
-      if (typeof cancelAnimationFrame === 'function') {
-        if (raf1Ref.current) cancelAnimationFrame(raf1Ref.current);
-        if (raf2Ref.current) cancelAnimationFrame(raf2Ref.current);
-      }
-      raf1Ref.current = null;
-      raf2Ref.current = null;
     };
-
-    if (visible) {
-      cancelPending();
-      setIsMounted(true);
-      setIsEntered(false);
-      progressAnim.stopAnimation();
-      progressAnim.setValue(0);
-
-      if (typeof requestAnimationFrame === 'function') {
-        raf1Ref.current = requestAnimationFrame(() => {
-          raf2Ref.current = requestAnimationFrame(() => {
-            setIsEntered(true);
-          });
-        });
-      } else {
-        setTimeout(() => setIsEntered(true), 16);
-      }
-
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: enterDurationMs,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true
-      }).start();
-    } else if (isMounted) {
-      cancelPending();
-      setIsEntered(false);
-      progressAnim.stopAnimation();
-      Animated.timing(progressAnim, {
-        toValue: 0,
-        duration: exitDurationMs,
-        easing: Easing.inOut(Easing.cubic),
-        useNativeDriver: true
-      }).start();
-
-      closeTimerRef.current = setTimeout(() => {
-        closeTimerRef.current = null;
-        setIsMounted(false);
-      }, exitDurationMs + 25);
-    }
-
-    return cancelPending;
   }, [visible]);
 
-  if (!isMounted) return null;
-
-  const isWeb = Platform.OS === 'web' || typeof window !== 'undefined';
-  const activeDur = visible ? enterDurationMs : exitDurationMs;
-
-  const webBackdropStyle = isWeb
-    ? {
-        position: 'fixed',
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        zIndex: 1,
-        backgroundColor: isEntered ? tintColor : 'rgba(4, 7, 15, 0)',
-        backdropFilter: isEntered
-          ? `blur(${blurPx}px) saturate(${saturatePct}%)`
-          : 'blur(0px) saturate(100%)',
-        WebkitBackdropFilter: isEntered
-          ? `blur(${blurPx}px) saturate(${saturatePct}%)`
-          : 'blur(0px) saturate(100%)',
-        transition: `backdrop-filter ${activeDur}ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter ${activeDur}ms cubic-bezier(0.22, 1, 0.36, 1), background-color ${activeDur}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-        willChange: 'backdrop-filter, background-color',
-        cursor: dismissOnBackdropPress ? 'pointer' : 'default'
+  useEffect(() => {
+    if (!isWeb || !visible || !onRequestClose) return undefined;
+    const onKeyUp = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onRequestClose();
       }
-    : null;
+    };
+    document.addEventListener('keyup', onKeyUp, false);
+    return () => document.removeEventListener('keyup', onKeyUp, false);
+  }, [isWeb, visible, onRequestClose]);
+
+  useLayoutEffect(() => {
+    if (!isWeb || !shouldRender || typeof window === 'undefined') return undefined;
+    window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ =
+      Number(window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ || 0) + 1;
+    return () => {
+      window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ = Math.max(
+        0,
+        Number(window.__SENTINEL_ACTIVE_BLUR_OVERLAYS__ || 1) - 1
+      );
+    };
+  }, [isWeb, shouldRender]);
+
+  if (!shouldRender) return null;
+
+  const safeBlurPx = Math.min(13, Math.max(6, Number(blurPx) || 12));
+  const safeSatPct = Math.min(150, Number(saturatePct) || 145);
+
+  if (isWeb && typeof document !== 'undefined' && document.body) {
+    const webBackdropStyle = {
+      position: 'fixed',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      zIndex: 9998,
+      backgroundColor: tintColor,
+      backdropFilter: `blur(${safeBlurPx}px) saturate(${safeSatPct}%)`,
+      WebkitBackdropFilter: `blur(${safeBlurPx}px) saturate(${safeSatPct}%)`,
+      transform: 'none',
+      animation: visible
+        ? 'sentinelModalBackdropIn 120ms cubic-bezier(0.22, 1, 0.36, 1) both'
+        : `sentinelModalBackdropOut ${exitDurationMs}ms ease both`,
+      pointerEvents: visible ? 'auto' : 'none',
+      cursor: dismissOnBackdropPress ? 'pointer' : 'default'
+    };
+
+    return createPortal(
+      <>
+        <div
+          data-sentinel-backdrop="modal"
+          style={webBackdropStyle}
+          onClick={dismissOnBackdropPress ? onRequestClose : undefined}
+        />
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: 'fixed',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            zIndex: 9999,
+            display: 'flex',
+            flexDirection: 'column',
+            pointerEvents: 'none'
+          }}
+        >
+          <View
+            dataSet={{ sentinelModal: visible ? `in-${animationVariant}` : 'out' }}
+            style={[
+              styles.overlayContent,
+              overlayStyle,
+              contentContainerStyle,
+              { pointerEvents: visible ? 'box-none' : 'none' }
+            ]}
+            pointerEvents={visible ? 'box-none' : 'none'}
+          >
+            {children}
+          </View>
+        </div>
+      </>,
+      document.body
+    );
+  }
 
   const contentTransform =
     animationVariant === 'slide'
@@ -154,18 +265,13 @@ export const AnimatedBlurModal = ({
 
   return (
     <Modal
-      visible={isMounted}
+      visible={shouldRender}
       transparent
       animationType="none"
       onRequestClose={onRequestClose}
     >
       <View style={styles.root}>
-        {isWeb ? (
-          <div
-            style={webBackdropStyle}
-            onClick={dismissOnBackdropPress ? onRequestClose : undefined}
-          />
-        ) : dismissOnBackdropPress ? (
+        {dismissOnBackdropPress ? (
           <TouchableWithoutFeedback onPress={onRequestClose}>
             <Animated.View
               style={[

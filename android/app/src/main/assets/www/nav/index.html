@@ -13,7 +13,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-Dyp9GA2Z.js"></script>
+    <script type="module" crossorigin src="./assets/index-BUZ9sQ9X.js"></script>
     <link rel="stylesheet" crossorigin href="./assets/index-DPUI9wzq.css">
   
     <style id="sentinel-mobile-lock">
@@ -65,14 +65,9 @@
         border-color: transparent !important;
         border-top-color: #ef4444 !important;
       }
-      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
-      @keyframes sentinelGlobalDialogFade {
-        from { opacity: 0; transform: scale(0.985); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      [role="dialog"], [aria-modal="true"] {
-        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
-      }
+      /* Prohibido animar opacity/transform sobre [role="dialog"] o [aria-modal="true"]:
+         cualquier ancestro con opacity < 1 o transform != none crea un Backdrop Root en
+         Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });

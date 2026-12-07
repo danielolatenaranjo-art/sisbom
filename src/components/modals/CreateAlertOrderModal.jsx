@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,12 +6,17 @@ import {
   Modal,
   TouchableOpacity,
   TextInput,
-  ScrollView
+  ScrollView,
+  Platform
 } from 'react-native';
-import { X, FileText, Bell, Send, Search, Users, UserCheck, MessageSquare } from 'lucide-react-native';
+import { X, FileText, Bell, Send, Search, Users, UserCheck, MessageSquare, Check } from 'lucide-react-native';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
+
+function cleanPrefix(val = '') {
+  return String(val ?? '').replace(/^['"´`‘’]+|['"´`‘’]+$/g, '').trim();
+}
 
 function getTodayDDMMYYYY() {
   const d = new Date();
@@ -20,9 +25,9 @@ function getTodayDDMMYYYY() {
   return `${dd}-${mm}-${d.getFullYear()}`;
 }
 
-export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
-  const { user, isDarkMode = true } = useAuthStore();
-  const { publishOrder, publishAlert, firefightersList } = useDispatchStore();
+export const CreateAlertOrderModal = ({ visible, mode = 'orden', editingItem = null, onClose }) => {
+  const { user, isDarkMode = true, isPinkMode = false } = useAuthStore();
+  const { publishOrder, updateOrder, publishAlert, updateAlert, firefightersList, ordersList } = useDispatchStore();
 
   // Estado Orden del Día
   const [numeroOrden, setNumeroOrden] = useState('');
@@ -90,9 +95,112 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
     return matches;
   }, [destinatarioTipo, radialQuery, personnel, selectedRecipients]);
 
-  if (!visible) return null;
-
   const isOrden = mode === 'orden';
+  const editingTargetId = cleanPrefix(editingItem?.idAlerta || editingItem?.id || '');
+  const isEditing = Boolean(editingTargetId);
+
+  useEffect(() => {
+    if (!visible) return;
+    setErrorMsg('');
+
+    if (editingItem && editingTargetId) {
+      if (mode === 'orden') {
+        setNumeroOrden(cleanPrefix(editingItem.numeroOrden || editingItem.numero || ''));
+        setFechaOrden(
+          cleanPrefix(
+            editingItem.fechaOrden ||
+              editingItem.fechaAlerta ||
+              editingItem.fechaDocumento ||
+              editingItem.fecha ||
+              getTodayDDMMYYYY()
+          )
+        );
+        setCuerpo(String(editingItem.mensajeAlerta || editingItem.cuerpo || editingItem.mensaje || '').trim());
+        return;
+      }
+
+      // Modo Edición de Alerta / Conversación (100% sincronizado con handleEditAlert de SENTINEL CAD)
+      setRazonAlerta(cleanPrefix(editingItem.razonAlerta || editingItem.razon || ''));
+      setGradoAlerta(cleanPrefix(editingItem.gradoAlerta || editingItem.grado || '1') || '1');
+
+      const durClean = cleanPrefix(editingItem.duracion || 'i');
+      if (durClean.toUpperCase() === 'C') {
+        setTipoDuracion('C');
+        const rawMsg = String(editingItem.mensajeAlerta || editingItem.mensaje || '').trim();
+        const parts = rawMsg.split('|').map((s) => s.trim()).filter(Boolean);
+        const firstMatch =
+          parts.length > 0
+            ? parts[0].match(/^(\d{2}-\d{2}-\d{4})\/(\d{2}:\d{2})\/(.*?):\s*([\s\S]*)$/)
+            : null;
+        setCuerpo(firstMatch ? firstMatch[4].trim() : rawMsg);
+      } else {
+        setCuerpo(String(editingItem.mensajeAlerta || editingItem.cuerpo || editingItem.mensaje || '').trim());
+        if (!durClean || durClean.toLowerCase() === 'i') {
+          setTipoDuracion('i');
+        } else if (durClean.includes(' ')) {
+          const dParts = durClean.split(/\s+/);
+          setTipoDuracion('hora');
+          setFechaLimite(dParts[0] || getTodayDDMMYYYY());
+          setHoraLimite((dParts[1] || '22:00').slice(0, 5));
+        } else if (durClean.includes('-')) {
+          setTipoDuracion('fecha');
+          setFechaLimite(durClean);
+        } else {
+          setTipoDuracion('i');
+        }
+      }
+
+      const aQuien = cleanPrefix(editingItem.aQuienAlerta || 'TC');
+      if (!aQuien || ['TC', 'SC', 'TODOS'].includes(aQuien.toUpperCase())) {
+        setDestinatarioTipo('TC');
+        setSelectedRecipients([]);
+        setRadialQuery('');
+      } else {
+        setDestinatarioTipo('especifico');
+        const loaded = [];
+        const leftover = [];
+        aQuien
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .forEach((tok) => {
+            const byReg = personnel.find((p) => String(p.idRegistro).trim() === tok);
+            const byRad =
+              byReg ||
+              personnel.find(
+                (p) =>
+                  String(p.idRadial || '').trim().toUpperCase() === tok.toUpperCase() ||
+                  (tok.match(/^\d+$/) && parseInt(String(p.idRadial || ''), 10) === parseInt(tok, 10))
+              );
+            if (byRad && byRad.idRegistro) {
+              if (!loaded.some((x) => String(x.idRegistro) === String(byRad.idRegistro))) {
+                loaded.push(byRad);
+              }
+            } else {
+              leftover.push(tok);
+            }
+          });
+        setSelectedRecipients(loaded);
+        setRadialQuery(leftover.join(', '));
+      }
+      return;
+    }
+
+    // Modo Creación limpia
+    const year = new Date().getFullYear();
+    const nextCount = (Array.isArray(ordersList) ? ordersList.length : 0) + 1;
+    setNumeroOrden(mode === 'orden' ? `${String(nextCount).padStart(2, '0')}/${year}` : '');
+    setFechaOrden(getTodayDDMMYYYY());
+    setCuerpo('');
+    setRazonAlerta('');
+    setGradoAlerta('1');
+    setTipoDuracion('i');
+    setFechaLimite(getTodayDDMMYYYY());
+    setHoraLimite('22:00');
+    setDestinatarioTipo('TC');
+    setRadialQuery('');
+    setSelectedRecipients([]);
+  }, [visible, mode, editingTargetId]);
 
   const handleAddRecipient = (bombero) => {
     if (!bombero?.idRegistro) return;
@@ -135,13 +243,23 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
       }
       setPublishing(true);
       try {
-        await publishOrder({
-          numeroOrden: numeroOrden.trim() || `01/${new Date().getFullYear()}`,
-          fechaOrden: fechaOrden.trim(),
-          cuerpo: cuerpo.trim(),
-          firmaNombre: user?.nombreBombero || 'COMANDANCIA',
-          firmaCargo: user?.cargo || 'COMANDANTE'
-        });
+        if (isEditing) {
+          await updateOrder(editingTargetId, {
+            numeroOrden: numeroOrden.trim() || `01/${new Date().getFullYear()}`,
+            fechaOrden: fechaOrden.trim(),
+            cuerpo: cuerpo.trim(),
+            firmaNombre: editingItem?.firmaNombre || user?.nombreBombero || 'COMANDANCIA',
+            firmaCargo: editingItem?.firmaCargo || user?.cargo || 'COMANDANTE'
+          });
+        } else {
+          await publishOrder({
+            numeroOrden: numeroOrden.trim() || `01/${new Date().getFullYear()}`,
+            fechaOrden: fechaOrden.trim(),
+            cuerpo: cuerpo.trim(),
+            firmaNombre: user?.nombreBombero || 'COMANDANCIA',
+            firmaCargo: user?.cargo || 'COMANDANTE'
+          });
+        }
         resetForm();
         onClose();
       } finally {
@@ -194,14 +312,24 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
 
     setPublishing(true);
     try {
-      await publishAlert({
-        razon: razonAlerta.trim().toUpperCase(),
-        mensaje: cuerpo.trim(),
-        grado: gradoAlerta,
-        duracion: finalDuracion,
-        aQuien: finalAQuien,
-        creadoPor: `${user?.cargo || 'Voluntario'} - ${user?.nombreBombero || 'Comandancia'}`
-      });
+      if (isEditing) {
+        await updateAlert(editingTargetId, {
+          razon: razonAlerta.trim().toUpperCase(),
+          mensaje: cuerpo.trim(),
+          grado: gradoAlerta,
+          duracion: finalDuracion,
+          aQuien: finalAQuien
+        });
+      } else {
+        await publishAlert({
+          razon: razonAlerta.trim().toUpperCase(),
+          mensaje: cuerpo.trim(),
+          grado: gradoAlerta,
+          duracion: finalDuracion,
+          aQuien: finalAQuien,
+          creadoPor: `${user?.cargo || 'Voluntario'} - ${user?.nombreBombero || 'Comandancia'}`
+        });
+      }
       resetForm();
       onClose();
     } finally {
@@ -222,8 +350,16 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
         style={[
             styles.card,
             {
-              backgroundColor: isDarkMode ? 'rgba(14, 19, 32, 0.66)' : 'rgba(255, 255, 255, 0.78)',
-              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)'
+              backgroundColor: isPinkMode
+                ? 'rgba(42, 8, 30, 0.78)'
+                : isDarkMode
+                  ? 'rgba(14, 19, 32, 0.78)'
+                  : 'rgba(255, 255, 255, 0.86)',
+              borderColor: isPinkMode
+                ? 'rgba(244, 114, 182, 0.36)'
+                : isDarkMode
+                  ? 'rgba(255, 255, 255, 0.16)'
+                  : 'rgba(15, 23, 42, 0.14)'
             }
           ]}
         >
@@ -241,12 +377,19 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
                 <Bell size={18} color="#ef4444" />
               )}
               <Text
+                numberOfLines={1}
                 style={[
                   styles.headerTitle,
                   { color: isDarkMode ? '#ffffff' : '#0f172a' }
                 ]}
               >
-                {isOrden ? 'EMITIR NUEVA ORDEN DEL DÍA' : 'PUBLICAR NUEVA ALERTA'}
+                {isEditing
+                  ? isOrden
+                    ? 'EDITAR ORDEN DEL DÍA'
+                    : 'EDITAR ALERTA'
+                  : isOrden
+                    ? 'EMITIR NUEVA ORDEN DEL DÍA'
+                    : 'PUBLICAR NUEVA ALERTA'}
               </Text>
             </View>
             <TouchableOpacity
@@ -764,15 +907,25 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
               disabled={!cuerpo.trim() || (!isOrden && !razonAlerta.trim()) || publishing}
               activeOpacity={0.85}
             >
-              <Send size={15} color="#ffffff" style={{ marginRight: 8 }} />
+              {isEditing ? (
+                <Check size={16} color="#ffffff" style={{ marginRight: 8 }} />
+              ) : (
+                <Send size={15} color="#ffffff" style={{ marginRight: 8 }} />
+              )}
               <Text style={styles.publishBtnText}>
                 {publishing
-                  ? 'PUBLICANDO...'
-                  : isOrden
-                    ? 'FIRMAR Y PUBLICAR ORDEN'
-                    : tipoDuracion === 'C'
-                      ? 'INICIAR CONVERSACIÓN / CHAT'
-                      : 'PUBLICAR ALERTA EN EL MURO'}
+                  ? isEditing
+                    ? 'GUARDANDO...'
+                    : 'PUBLICANDO...'
+                  : isEditing
+                    ? isOrden
+                      ? 'GUARDAR CAMBIOS DE LA ORDEN'
+                      : 'GUARDAR CAMBIOS DE LA ALERTA'
+                    : isOrden
+                      ? 'FIRMAR Y PUBLICAR ORDEN'
+                      : tipoDuracion === 'C'
+                        ? 'INICIAR CONVERSACIÓN / CHAT'
+                        : 'PUBLICAR ALERTA EN EL MURO'}
               </Text>
             </TouchableOpacity>
           </ScrollView>
@@ -796,8 +949,6 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(26px) saturate(180%)',
-          WebkitBackdropFilter: 'blur(26px) saturate(180%)',
           boxShadow: '0 22px 48px rgba(0, 0, 0, 0.55)'
         }
       : {})
@@ -819,13 +970,16 @@ const styles = StyleSheet.create({
     marginRight: 10
   },
   headerTitle: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '900',
     letterSpacing: 0.4
   },
   closeBtn: {
     padding: 6,
-    borderRadius: 8
+    borderRadius: 8,
+    flexShrink: 0
   },
   row: {
     flexDirection: 'row',

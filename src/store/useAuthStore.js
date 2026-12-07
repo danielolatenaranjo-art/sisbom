@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { flushSync } from 'react-dom';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { doc, getDoc, collection } from 'firebase/firestore';
 import { setDoc, updateDoc, addDoc } from '../config/firestoreMeta';
@@ -24,6 +25,61 @@ import {
   formatCanonicalInstitutionTitle,
   parseBirthDayAndMonth
 } from '../shared/sentinelCore';
+import {
+  resolveRuntimeAppVersion,
+  resolveRuntimeAppPlatform
+} from '../config/version';
+
+let activeThemeViewTransition = null;
+function runGpuSmoothThemeSwitch(applyStateFn, isPink) {
+  const commit = () => {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      try {
+        document.documentElement.classList.toggle('sentinel-pink-mode', Boolean(isPink));
+      } catch (_) {}
+    }
+    applyStateFn();
+  };
+
+  if (
+    typeof document !== 'undefined' &&
+    typeof document.startViewTransition === 'function' &&
+    !document.hidden
+  ) {
+    // Ejecutar fuera del batch de eventos de React y con callback 100% SÍNCRONO (flushSync):
+    // Jamás esperar requestAnimationFrame dentro de startViewTransition porque Chromium pausa
+    // el ciclo rAF durante la captura (ScopedPauseRendering), lo que causaba el bloqueo de ~2s.
+    setTimeout(() => {
+      try {
+        if (activeThemeViewTransition && typeof activeThemeViewTransition.skipTransition === 'function') {
+          try {
+            activeThemeViewTransition.skipTransition();
+          } catch (_) {}
+        }
+        const vt = document.startViewTransition(() => {
+          if (typeof flushSync === 'function') {
+            flushSync(() => {
+              commit();
+            });
+          } else {
+            commit();
+          }
+        });
+        activeThemeViewTransition = vt;
+        vt.finished?.finally?.(() => {
+          if (activeThemeViewTransition === vt) {
+            activeThemeViewTransition = null;
+          }
+        });
+      } catch (_) {
+        commit();
+      }
+    }, 0);
+    return;
+  }
+
+  commit();
+}
 
 // Puente síncrono directo hacia useDispatchStore (evita `require()` circular en Metro Web/iOS/Android)
 let dispatchPersonalBridge = {
@@ -184,7 +240,7 @@ async function fetchPersonalUserFromFirestoreRest(identifierOrUser) {
     'cargo', 'compania', 'estado', 'enServicio', 'conductor', 'activo',
     'puerta', 'Puerta', 'modoAdmin', 'ModoAdmin', 'personalMedico', 'PersonalMedico', 'personal_medico', 'multiDispositivo',
     'contrasena', 'telefono', 'email', 'deviceId',
-    'tokenFcm', 'fcmToken', 'apnsToken', 'platform', 'hardwareDeviceId',
+    'tokenFcm', 'fcmToken', 'apnsToken', 'platform', 'appPlatform', 'appVersion', 'hardwareDeviceId',
     'licenciaMedica', 'fechaSuspensionFin', 'permiso', 'cds', '_metaTimestamp', '_fieldTimestamps'
   ].map(f => `mask.fieldPaths=${f}`).join('&');
 
@@ -314,6 +370,8 @@ function buildNormalizedUserObject(raw, fallbackUser = {}) {
     deviceId: raw.deviceId !== undefined ? String(raw.deviceId || '') : String(fallbackUser.deviceId || ''),
     apnsToken: raw.apnsToken !== undefined ? String(raw.apnsToken || '') : String(fallbackUser.apnsToken || ''),
     platform: raw.platform !== undefined ? String(raw.platform || '') : String(fallbackUser.platform || ''),
+    appPlatform: raw.appPlatform !== undefined ? String(raw.appPlatform || '') : String(fallbackUser.appPlatform || ''),
+    appVersion: raw.appVersion !== undefined ? String(raw.appVersion || '') : String(fallbackUser.appVersion || ''),
     licenciaMedica: raw.licenciaMedica ?? fallbackUser.licenciaMedica ?? '',
     fechaSuspensionFin: raw.fechaSuspensionFin ?? fallbackUser.fechaSuspensionFin ?? '',
     permiso: raw.permiso ?? fallbackUser.permiso ?? 0,
@@ -327,6 +385,7 @@ function getInitialAuthState() {
   let initialUser = null;
   let initialIsAuth = false;
   let initialDark = true;
+  let initialPink = false;
   let initialAirplane = false;
   let initialPrevStatus = '0-9';
   try {
@@ -335,6 +394,7 @@ function getInitialAuthState() {
       if (prefsStr) {
         const prefs = JSON.parse(prefsStr);
         initialDark = prefs.isDarkMode !== false;
+        initialPink = Boolean(prefs.isPinkMode);
         initialAirplane = Boolean(prefs.isAirplaneMode);
         initialPrevStatus = prefs.previousStatusBeforeAirplane || '0-9';
       }
@@ -360,6 +420,7 @@ function getInitialAuthState() {
     initialUser,
     initialIsAuth,
     initialDark,
+    initialPink,
     initialAirplane,
     initialPrevStatus
   };
@@ -589,6 +650,11 @@ const initialAuth = getInitialAuthState();
 if (initialAuth.initialUser) {
   syncNativeUserSession(initialAuth.initialUser);
 }
+if (initialAuth.initialPink && typeof document !== 'undefined' && document.documentElement) {
+  try {
+    document.documentElement.classList.add('sentinel-pink-mode');
+  } catch (_) {}
+}
 syncNativeAirplaneMode(initialAuth.initialAirplane);
 
 export const useAuthStore = create((set, get) => ({
@@ -597,6 +663,7 @@ export const useAuthStore = create((set, get) => ({
   isLoading: false,
   error: '',
   isDarkMode: initialAuth.initialDark,
+  isPinkMode: initialAuth.initialPink,
   isAirplaneMode: initialAuth.initialAirplane,
   previousStatusBeforeAirplane: initialAuth.initialPrevStatus,
 
@@ -605,11 +672,18 @@ export const useAuthStore = create((set, get) => ({
       const prefsStr = await AsyncStorage.getItem(PREFS_KEY);
       if (prefsStr) {
         const prefs = JSON.parse(prefsStr);
+        const restoredPink = Boolean(prefs.isPinkMode);
         set({
           isDarkMode: prefs.isDarkMode !== false,
+          isPinkMode: restoredPink,
           isAirplaneMode: Boolean(prefs.isAirplaneMode),
           previousStatusBeforeAirplane: prefs.previousStatusBeforeAirplane || '0-9'
         });
+        if (typeof document !== 'undefined' && document.documentElement) {
+          try {
+            document.documentElement.classList.toggle('sentinel-pink-mode', restoredPink);
+          } catch (_) {}
+        }
       }
 
       const cached = await AsyncStorage.getItem(USER_SESSION_KEY);
@@ -624,12 +698,12 @@ export const useAuthStore = create((set, get) => ({
           set({ user: parsed, isAuthenticated: true });
           syncNativeUserSession(parsed);
           syncNativeAirplaneMode(get().isAirplaneMode);
-          if (
-            typeof window !== 'undefined' &&
-            (window.__SENTINEL_FCM_TOKEN__ || window.__SENTINEL_APNS_TOKEN__ || window.__SENTINEL_PLATFORM__)
-          ) {
-            setTimeout(() => get().syncFcmToken(window.__SENTINEL_FCM_TOKEN__, window.__SENTINEL_APNS_TOKEN__), 600);
-          }
+          setTimeout(() => {
+            get().syncFcmToken(
+              typeof window !== 'undefined' ? window.__SENTINEL_FCM_TOKEN__ : '',
+              typeof window !== 'undefined' ? window.__SENTINEL_APNS_TOKEN__ : ''
+            );
+          }, 600);
           return true;
         }
       }
@@ -640,9 +714,8 @@ export const useAuthStore = create((set, get) => ({
   },
 
   syncFcmToken: async (rawToken, rawApnsToken) => {
-    const nativePlat = typeof window !== 'undefined'
-      ? String(window.__SENTINEL_PLATFORM__ || '').trim().toLowerCase()
-      : '';
+    const nativePlat = resolveRuntimeAppPlatform();
+    const currentAppVer = resolveRuntimeAppVersion();
     const cleanToken = String(
       rawToken || (typeof window !== 'undefined' ? window.__SENTINEL_FCM_TOKEN__ : '') || ''
     ).trim();
@@ -652,8 +725,6 @@ export const useAuthStore = create((set, get) => ({
 
     const hasValidFcm = cleanToken.length >= 20;
     const hasValidApns = /^[0-9a-f]{64}$/.test(cleanApns);
-
-    if (!hasValidFcm && !(nativePlat === 'ios' && hasValidApns)) return false;
 
     const currentUser = get().user;
     if (!currentUser) return false;
@@ -666,6 +737,13 @@ export const useAuthStore = create((set, get) => ({
       String(currentUser.idRadial || '').trim() === '1'
     );
     const patchFields = {};
+    if (currentAppVer) {
+      patchFields.appVersion = currentAppVer;
+    }
+    if (nativePlat) {
+      patchFields.appPlatform = nativePlat;
+    }
+
     if (nativePlat === 'ios') {
       if (hasValidApns) {
         patchFields.apnsToken = cleanApns;
@@ -811,15 +889,43 @@ export const useAuthStore = create((set, get) => ({
 
   setDarkMode: async (val) => {
     const isDark = Boolean(val);
-    set({ isDarkMode: isDark });
-    try {
-      const { isAirplaneMode, previousStatusBeforeAirplane } = get();
-      await AsyncStorage.setItem(PREFS_KEY, JSON.stringify({
-        isDarkMode: isDark,
-        isAirplaneMode,
-        previousStatusBeforeAirplane
-      }));
-    } catch (e) {}
+    runGpuSmoothThemeSwitch(() => {
+      set({ isDarkMode: isDark, isPinkMode: false });
+    }, false);
+    setTimeout(() => {
+      try {
+        const { isAirplaneMode, previousStatusBeforeAirplane } = get();
+        const prefsPayload = JSON.stringify({
+          isDarkMode: isDark,
+          isPinkMode: false,
+          isAirplaneMode,
+          previousStatusBeforeAirplane
+        });
+        syncNativeStorageKey(PREFS_KEY, prefsPayload);
+        AsyncStorage.setItem(PREFS_KEY, prefsPayload).catch(() => {});
+      } catch (e) {}
+    }, 60);
+  },
+
+  setPinkMode: async (val) => {
+    const isPink = Boolean(val);
+    const nextDark = isPink ? true : get().isDarkMode;
+    runGpuSmoothThemeSwitch(() => {
+      set({ isPinkMode: isPink, isDarkMode: nextDark });
+    }, isPink);
+    setTimeout(() => {
+      try {
+        const { isAirplaneMode, previousStatusBeforeAirplane } = get();
+        const prefsPayload = JSON.stringify({
+          isDarkMode: nextDark,
+          isPinkMode: isPink,
+          isAirplaneMode,
+          previousStatusBeforeAirplane
+        });
+        syncNativeStorageKey(PREFS_KEY, prefsPayload);
+        AsyncStorage.setItem(PREFS_KEY, prefsPayload).catch(() => {});
+      } catch (e) {}
+    }, 60);
   },
 
   setAirplaneMode: async (enabled) => {
@@ -841,9 +947,10 @@ export const useAuthStore = create((set, get) => ({
     }
 
     try {
-      const { isDarkMode } = get();
+      const { isDarkMode, isPinkMode } = get();
       await AsyncStorage.setItem(PREFS_KEY, JSON.stringify({
         isDarkMode,
+        isPinkMode,
         isAirplaneMode: isAir,
         previousStatusBeforeAirplane: prevStatus
       }));
@@ -1026,12 +1133,12 @@ export const useAuthStore = create((set, get) => ({
 
         set({ user: userObj, isAuthenticated: true, isLoading: false, error: '' });
         syncNativeUserSession(userObj);
-        if (
-          typeof window !== 'undefined' &&
-          (window.__SENTINEL_FCM_TOKEN__ || window.__SENTINEL_APNS_TOKEN__ || window.__SENTINEL_PLATFORM__)
-        ) {
-          setTimeout(() => get().syncFcmToken(window.__SENTINEL_FCM_TOKEN__, window.__SENTINEL_APNS_TOKEN__), 500);
-        }
+        setTimeout(() => {
+          get().syncFcmToken(
+            typeof window !== 'undefined' ? window.__SENTINEL_FCM_TOKEN__ : '',
+            typeof window !== 'undefined' ? window.__SENTINEL_APNS_TOKEN__ : ''
+          );
+        }, 500);
         return { success: true, user: userObj };
       }
     } catch (e) {

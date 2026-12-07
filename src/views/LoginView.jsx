@@ -15,6 +15,12 @@ import {
 import { User, Lock, Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { SentinelArcSpinner } from '../components/common/SentinelArcSpinner';
+import {
+  BlurText,
+  ShinyText,
+  triggerClickSpark
+} from '../components/reactbits/ReactBitsKit';
+import { SENTINEL_ONE_VERSION_DISPLAY } from '../config/version';
 import { useAuthStore } from '../store/useAuthStore';
 import { useLicenseStore } from '../store/useLicenseStore';
 import { useDispatchStore } from '../store/useDispatchStore';
@@ -101,6 +107,7 @@ export const LoginView = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [isEnterSettled, setIsEnterSettled] = useState(false);
   const enterAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -109,7 +116,9 @@ export const LoginView = ({ onLoginSuccess }) => {
       duration: 240,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true
-    }).start();
+    }).start(({ finished }) => {
+      if (finished) setIsEnterSettled(true);
+    });
   }, [enterAnim]);
 
   const triggerHaptic = (style = 'medium') => {
@@ -164,19 +173,22 @@ export const LoginView = ({ onLoginSuccess }) => {
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <Animated.View
+          dataSet={{ rbCard: '1' }}
           style={[
             styles.loginBoxCard,
-            {
-              opacity: enterAnim,
-              transform: [
-                {
-                  translateY: enterAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [10, 0]
-                  })
+            isEnterSettled
+              ? null
+              : {
+                  opacity: enterAnim,
+                  transform: [
+                    {
+                      translateY: enterAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [10, 0]
+                      })
+                    }
+                  ]
                 }
-              ]
-            }
           ]}
         >
           {/* Escudo Institucional (sin círculo) */}
@@ -186,8 +198,13 @@ export const LoginView = ({ onLoginSuccess }) => {
             resizeMode="contain"
           />
 
-          <Text style={styles.institutionTitle}>{institutionTitle}</Text>
-          <Text style={styles.institutionSubtitle}>APLICACIÓN OPERATIVA DEL BOMBERO</Text>
+          <BlurText text={institutionTitle} style={styles.institutionTitle} />
+          <ShinyText
+            text="APLICACIÓN OPERATIVA DEL BOMBERO"
+            isDarkMode={true}
+            speed={3.8}
+            style={styles.institutionSubtitle}
+          />
 
           {/* Input Floating Label: Usuario (Todo el rectángulo es táctil) */}
           <FloatingLabelInput
@@ -235,7 +252,10 @@ export const LoginView = ({ onLoginSuccess }) => {
             style={styles.loginButton}
             activeOpacity={0.85}
             disabled={isLoading}
-            onPress={handleLogin}
+            onPress={(e) => {
+              triggerClickSpark(e, '#FDE047');
+              handleLogin();
+            }}
           >
             {isLoading ? (
               <SentinelArcSpinner color="#ffffff" size={20} strokeWidth={2.6} />
@@ -247,14 +267,14 @@ export const LoginView = ({ onLoginSuccess }) => {
             )}
           </TouchableOpacity>
 
-          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.3.7 */}
+          {/* Pie de Versión con Logo Oficial SENTINEL ONE + Versión */}
           <View style={styles.footerVersionRow}>
             <Image
               source={require('../../assets/SENTINEL_ONE.png')}
               style={styles.moduleFooterLogo}
               resizeMode="contain"
             />
-            <Text style={styles.versionTagText}>V.3.3.7</Text>
+            <Text style={styles.versionTagText}>{SENTINEL_ONE_VERSION_DISPLAY}</Text>
           </View>
         </Animated.View>
       </ScrollView>

@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.7"
-TARGET_BUILD_NUMBER = "3047"
+TARGET_VERSION = "3.3.8"
+TARGET_BUILD_NUMBER = "3055"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.7:\n"
-    "- Nuevo icono institucional rojo intenso e identidad unificada SENTINEL.\n"
-    "- Desenfoque óptico Liquid Glass real y transiciones suaves en toda la aplicación y módulos internos.\n"
-    "- Caché local permanente del escudo institucional (carga instantánea sin redescargas), tarjeta GPS unificada, mejoras de contraste en modo claro, botón Sincronizar sobre Por aprobar y saludo anual de cumpleaños a las 10:00 AM."
+    "SENTINEL V.3.3.8:\n"
+    "- Edición directa de Alertas del Muro de Comunicaciones y Órdenes del Día.\n"
+    "- Interfaz Liquid Glass optimizada con desenfoque instantáneo a 120 FPS en todas las tarjetas, modales y barra lateral.\n"
+    "- Transición gradual fluida entre Modo Oscuro y Modo Claro, cambio instantáneo entre ciclos de asistencia y mejoras generales de rendimiento."
 )
 
 PROMOTIONAL_TEXT_ES = (

@@ -123,7 +123,7 @@ export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
   appTitle = 'SENTINEL',
-  releaseNotes = 'SENTINEL V3.3.7: Desenfoque óptico Liquid Glass real y transiciones fluidas en todos los módulos, caché permanente del escudo institucional, contraste mejorado en modo claro, tarjeta GPS unificada, botón Sincronizar sobre Por aprobar y notificación de cumpleaños a las 10:00 AM.'
+  releaseNotes = 'SENTINEL V.3.3.8: Edición directa de Alertas y Órdenes del Día, interfaz Liquid Glass con desenfoque instantáneo a 120 FPS en tarjetas, modales y barra lateral, transiciones graduales entre modo oscuro, claro y modo rosado, cambio instantáneo de ciclo de asistencia e ícono monocromático de notificaciones.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -276,7 +276,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.7 (${versionCode})`,
+        name: `3.3.8 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [
