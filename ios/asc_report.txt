@@ -2,6 +2,7 @@
 📱 App: SENTINEL ONE (id=6819802643)
 🔍 MODO --ensure-live: Verificando publicación pública en App Store y estado de Critical Alerts...
 📱 App attributes (HTTP 200): {"accessibilityUrl": null, "name": "SENTINEL ONE", "bundleId": "com.misisbom.sisbom.NFR3L3CC3L", "sku": "SENTINEL", "primaryLocale": "es-ES", "isOrEverWasMadeForKids": false, "subscriptionStatusUrl": null, "subscriptionStatusUrlVersion": null, "subscriptionStatusUrlForSandbox": null, "subscriptionStatusUrlVersionForSandbox": null, "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT", "streamlinedPurchasingEnabled": true, "groupPurchaseInvitationMode": "APPLE_HOSTED"}
+   📌 Versión 3.3.7 (id=87c04cdb-b75e-4d97-af22-ebe6180bb6b5): state=WAITING_FOR_REVIEW, releaseType=AFTER_APPROVAL
    📌 Versión 3.3.4 (id=322c9056-7fba-4d90-a523-b32814e34075): state=READY_FOR_SALE, releaseType=AFTER_APPROVAL
    📌 Versión 3.3.2 (id=b6d098cf-859b-4eb9-8605-cde861788d1d): state=READY_FOR_SALE, releaseType=AFTER_APPROVAL
    📌 Versión 3.3.1 (id=0f43f810-db5d-4b91-9504-70ec4870270c): state=READY_FOR_SALE, releaseType=AFTER_APPROVAL
@@ -15,7 +16,7 @@
    🔎 Estado actual ESP: {"type": "territoryAvailabilities", "id": "eyJzIjoiNjgxOTgwMjY0MyIsInQiOiJFU1AifQ", "attributes": {"available": false, "releaseDate": "2026-11-26", "preOrderEnabled": false, "preOrderPublishDate": null, "contentStatuses": ["TRADER_STATUS_NOT_PROVIDED", "CANNOT_SELL"]}, "relationships": {"territory": {"data": {"type": "territories", "id": "ESP"}}}, "links": {"self": "https://api.appstoreconnect.apple.com/v1/territoryAvailabilities/eyJzIjoiNjgxOTgwMjY0MyIsInQiOiJFU1AifQ"}}
 ⚠️ HTTP 409 en POST https://api.appstoreconnect.apple.com/v2/appAvailabilities: {
   "errors" : [ {
-    "id" : "2048d9ca-9b15-44a5-b7c0-8c42b0d5b130",
+    "id" : "dc37b467-8476-4a02-b12b-0c3e0586c510",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -24,1456 +25,7 @@
       "pointer" : "/data/relationships/app"
     }
   }, {
-    "id" : "749c8834-ebec-4210-b7a8-8d6c00fc9c84",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AIA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1418b93a-fb40-432b-a25c-6396fac7e2f2",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "cb2e918f-5adb-4431-9eac-733f31e222bc",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBY' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "a660d4a5-b7d8-4be9-955a-02f5fa285223",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AFG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "8330d1f9-c2be-4086-b403-f68ec4c58db2",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JPN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "93266cd5-39c3-4452-93a7-f8077eb6cdc7",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TUR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3025aa54-3039-4c6b-acbf-0c2d3929511c",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UKR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "817028d7-5141-4c0c-aaf5-8ef4f3046b45",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZWE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b7d6c688-73ee-44dd-b071-255ce906a2c5",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KOR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1d360cd8-eca9-48db-babb-9bcee49b7014",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ECU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1b2bc21a-e72a-4b12-b5b6-88924697a947",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'USA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "dc12b0f1-15c9-4ea3-a65d-0fd8148c4b45",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MAC' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "030f588c-770d-4725-ae6e-a37c1306f83a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "81320780-97a5-4a96-bf5d-10bc009110e7",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KWT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f96f960a-a17d-4ff5-9048-f8d20095bf19",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BMU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6d1e71f3-a842-4d41-b06e-e70383dfd48a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GUY' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "66c26638-fd8b-4885-9375-7105335cdbbc",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IND' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "01820a6a-6258-4086-b9e3-89d096fba0fa",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MOZ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fb534727-73b5-4361-a4bc-808112d83f96",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LTU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b334454c-2ce7-4203-a4b5-5082483bca74",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COD' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "531c2ffc-d43f-4573-81d0-7dd645a797c1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KEN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "bcb6bbab-0a45-4c1d-9ab7-be34dfc5e4ef",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MEX' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6bd6c01e-242d-481f-a82d-4400332298d8",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "cc151136-350b-4fd2-979c-a38490d1f372",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PRT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "16c1a629-f8be-4637-a941-5fd096f32115",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MMR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "412aa277-ad4e-4b63-91e0-a9d89a79d8d7",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "e94c88f7-c22e-4b16-95db-7cbef66bfdf9",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BEL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3b56630e-7f64-401c-826e-5c55400d970e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GAB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "2b358382-faee-4a9c-966e-2970b9606c03",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "c25b9000-4866-4d6c-abf9-49e2be495342",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MUS' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1d52aab2-3b25-4ad4-80ed-372050b04b7d",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CHE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "177e443d-5fa5-4c06-acf3-b11ab521501c",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ATG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f177a6a5-3015-4909-924e-8b6320ae4f44",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BHR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fd421275-a084-46f2-9bf0-51d069145e89",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'EST' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "8a9a8d70-5a41-4671-a7b1-2e922d799ecf",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VUT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "869bf1d6-c87a-40e7-b4d3-efa98524a4c6",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "309b2bb7-764f-4c41-a068-80baadf6d164",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VCT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "47ff4b99-b867-42b0-8480-874f4fe4b7e1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLV' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f0b87f3d-33b0-445b-b92a-394d19f5edb7",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PER' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "ac58f641-6e0a-4bc3-bf64-fa2babc02853",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TZA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d7a8be1a-cb91-4cda-808c-107e80227b14",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TUN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "7ff6971d-c82b-415e-a2e2-5c5b53ab5a91",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MRT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6f935cdf-12d9-4361-abd4-eb06242601f7",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DEU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "758b524e-7cc9-4bfe-a629-a5e2e2c464cd",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SGP' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f035821c-6482-48e0-a8ff-d26c6dc5d59e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "595b6221-0455-40b5-bad7-b58079c9d613",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FJI' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9778a274-3e7b-479f-9f8b-2c7e5ef06713",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NLD' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "97e045e0-7f5f-4f50-ab04-93ac229ed892",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DZA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "07b5dbf6-eab2-4a05-ad15-5abce413db9e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CIV' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0bb7ee61-26ae-4d52-9901-cd8411f44c63",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ISL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d2dccdba-d0b9-40ff-ae8d-abf5a66c2ba1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ESP' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9457ea92-e9c7-4423-9657-f56b77dee0b0",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AGO' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "2573d40c-b890-4f6c-b6d0-b74bbd2b958e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HUN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "cae0d61c-3799-4e97-ab5a-1d0a468aa4ab",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'POL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1669f3e7-337a-44c1-a3b4-2f97029ef631",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LAO' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b7f866b5-e05e-42cf-b985-7125db8ea6ed",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NZL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6e9af29d-058b-4a90-b111-b2ef7fe876ba",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZAF' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "24aebb5b-d903-4d5a-a3b0-bd7024ba000d",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KNA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "39c45e8d-4555-4ed0-89f1-e44e9a4ce951",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SEN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "db535cbc-b92b-40a5-ac0f-0b98c591a10a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PAK' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b947f28c-f8f7-449d-90c7-063a7ac9f530",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SRB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1faf9bc0-9f03-4a10-a855-802e7990a5e1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CAN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9acf4fb9-21b2-4cfe-9be6-5b3afc278421",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GTM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "c653a20d-173d-44c8-91ce-5ab60147adff",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HND' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "8e90ede8-fe7a-44aa-adbf-ca57473db606",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MYS' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "641ce926-52c8-4151-abb1-e66d293f54ec",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZMB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "80acc1d5-d5ca-4203-901d-e5d4d1451ee8",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GHA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "49ba62ae-6949-4888-9d0e-c456ee96c55b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CZE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "76d6e936-cbed-41d6-9ee5-2ebc2a07042d",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AUT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "30460b89-329b-4c23-a1ff-61ef85ef9594",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DNK' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3dbce9cc-bc75-41c0-87bb-1dd81589da67",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TCD' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fc776c60-af85-4e58-875d-678cfe402712",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CRI' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b3e73494-60d8-4ac8-98b6-5fb511c6fe14",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "ad687eac-21ef-4a81-8177-9a7ff9c4a9de",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JAM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "35ccbde0-2469-474d-af94-7392f5163004",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PRY' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6ad703b6-94f0-493f-ba05-e9ee3598a352",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'RUS' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "72aae9ac-f840-4c8b-ba62-925fc5cf8085",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ALB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b0e6766e-473a-4da7-8a7b-8fcf49705643",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TKM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f8bbbfd8-4ca3-4e1e-838b-9e27a74f63d8",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'XKS' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "294ec5e3-4b91-4259-acfe-79c20a987c8c",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BTN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "208e8ffb-a3ef-4ddc-bd42-1f8b677cc282",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SUR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "34b578f1-a353-4ef2-8323-e3d57490b3e8",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BLR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0e2ef5d9-9f16-4226-b2d2-eff90f08ff44",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TJK' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "db593217-2382-41d1-a4f5-e1398d104aaa",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MAR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fdee4262-2532-4adb-b181-0a7dec956987",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "e36f96e8-1332-4a65-85f8-71eabd551c9b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LUX' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "a4893d57-5d89-46e2-a58f-dc883e672115",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MNE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d1de4158-a3d3-403a-8598-221a19267e62",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GBR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "bf2019f3-e4ac-4709-b660-9aac58a85e17",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DOM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "e96e3b7a-3938-48e1-bf8f-58beeccb5382",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CPV' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "cf91cb3e-0466-4505-a73e-5dc2214c3ecd",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KAZ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "64eca658-38ae-4121-9f98-c1ac668c55e4",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KGZ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b91729b9-7fc8-4c0c-b6c1-c18703bc57bb",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "daa9963c-149b-4c6e-bec6-1ea9916f011f",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TON' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "44ba8174-612f-4bc4-84dc-6d0797ca7faa",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IRL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "8e0c5643-7baa-4724-b986-7eae4522fce6",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MSR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "eb926c3a-abb9-4532-8b2c-5035fb64891b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SYC' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9b3a2484-acc6-4084-a60a-1cb46b292395",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ROU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "186b3106-4b4a-4beb-acba-6ab64a45879b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SWE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "6291f638-d29a-44d7-98ad-81370476241a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VGB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "c99fdeb9-123d-492c-be6c-787d4ee3b35c",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PAN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "5c8229a5-f48c-453b-abf5-7e7f4fc40edb",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MKD' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fa8dbb75-3470-4d71-a1c8-dcdae6686dfa",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GRC' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fe17e187-4b3f-46f5-bc01-ede75fba04c5",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JOR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "43ce07db-02ce-45c2-b950-d8309fa3ba1e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LCA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "57a81468-49ca-4dc1-95f3-a6af5bb86cb2",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CYP' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "27568ffd-e04b-4364-9e37-f335d614e8b0",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BFA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1039553b-97fd-44bf-9e28-dbac4e4e174a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MWI' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "08dd223e-865e-4c6d-b9bb-34dc5dcf3ce1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "68d11f36-6312-46b4-8cd3-bd14d5e96952",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KHM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "47f0c60c-bea7-4cba-b622-cea9716f38a3",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SWZ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "32ceb57e-bfca-4c16-9553-60b4c233d299",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IDN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d2355901-c1e9-43ed-b613-d2ea7b947845",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NPL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "7e62c7a7-ffcf-4e4c-9fa8-d87ba62b0cf2",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GEO' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d6f4cb2b-1cd4-4ec8-9981-fe93dabbf2d1",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NER' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "73a9ff45-750d-4f78-87cf-cf242f9d8d5e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BEN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "bd43be6d-bf0f-443f-a6b8-583267aaacae",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PNG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3f13772f-8dc7-4267-be32-74edbaa5d034",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'OMN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "438c2be0-3b75-4ded-a92c-88de3e7b3b97",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HKG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0560b39d-1f93-4769-b8de-ff12f9558bfc",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NGA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3e7a4e6b-11d3-4a37-aeb9-1260e71c2f10",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CHN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "bd9e96ec-208f-40df-bb13-059f49e4eae5",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BLZ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9839126a-10da-4179-8cec-698390421bed",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IRQ' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "256b0563-2c87-45e8-90e4-bc26d50c1e35",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'QAT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "227646f9-c608-47f0-9326-007b0d848f88",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VNM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3cbef2ab-6545-4403-83d1-bcf95aa215ef",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UGA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3bc44935-5129-4d90-b7e6-742ef7ca9810",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PLW' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "4e235374-468a-43c9-8a3a-466b8642a7c6",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BIH' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "846d86a8-0f4d-4983-a027-ba889ec984cb",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FSM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "29b21a0f-a3ce-44b8-9632-3709d9e2124a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FIN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fd7fbb03-2dfe-4e97-bf21-8744cd64d5d0",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'EGY' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "74005576-d5e5-49a7-981e-e074ea60e729",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NAM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "b4058b39-54d2-4682-9749-d246cb02df0a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TTO' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "7fd58106-a802-42e4-9c82-d68f5f9d93e9",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DMA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "4c6658a4-75a1-4781-8f07-a60f8b6bbf9f",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'RWA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "7aa17b72-a9ec-4897-9571-86cf72210566",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GMB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d9be201a-3603-4771-b4bb-538c33d73a04",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VEN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "d48ff70f-7519-43c2-95ec-485e5ab9ae62",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HRV' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0a9aed84-23b2-40ea-a7c0-58759474684f",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LVA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "db8e7a0f-04a3-4b09-982f-abda7ff0fef8",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NOR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "267fd535-2b36-4a37-a99d-c479ff2a0d91",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AZE' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "5044bc02-c740-47bc-b515-34e821649c40",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GRD' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "615d9dc2-49f9-4e88-aa0a-23d30ae641ba",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BHS' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "37a9f347-03f8-466d-94a7-beca15294b25",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SVN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "44c2c3dd-60b7-4d2a-b63f-b6a658a73a0a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CMR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1b3d59b2-8e7e-4cca-9a24-356cc2e7ea7f",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'URY' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "f162d285-969b-4201-bfa9-bce5a811387c",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MLT' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "59f96cd4-2239-452c-88e5-13357cd51a13",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BGR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0e82248b-086c-4899-86de-4473a5fde3e2",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CYM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "bd276521-7557-43ef-be36-e2c970385e9e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NRU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "5f967943-326c-4f4f-b59f-4447489af2fb",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NIC' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1bfa81ea-4fa9-4447-99f8-3fd052fb0fb4",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'STP' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "67a82e67-6c9b-4854-a1fa-45922d5f25ee",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UZB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "34cf77c4-d3a4-49ce-bbee-ac68136cd236",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TWN' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "ffe0f48d-89d7-4da1-8fba-fcba7102ef69",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SAU' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "fa1ea45a-6f98-4793-ac32-e450a5b6705a",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TCA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "9dda7be4-d244-4435-973e-87c5a8d0d30b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GNB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "0aad24e4-6145-41db-8e6d-e5a9fbc4a655",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MNG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "90786461-1742-4a54-834e-1e6d91f2976d",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "7dc1009b-2c78-4cbf-8c92-03547cb0967b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COG' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "02f48051-d198-4bae-bb12-5c59a3336f02",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ITA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "767f51da-fb32-4816-9622-b457239b55e2",
+    "id" : "9f155de4-e748-4283-970a-815d54b78a4f",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -1482,70 +34,16 @@
       "pointer" : "/included"
     }
   }, {
-    "id" : "354696cb-9ef2-45da-9a4e-b85469f3444c",
+    "id" : "2539092c-64dd-4ff8-a422-bf0ff044ecd4",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDV' but no matching resource was included.",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AFG' but no matching resource was included.",
     "source" : {
       "pointer" : "/included"
     }
   }, {
-    "id" : "e75dda91-3c70-429d-834a-2a7d77940619",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BWA' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "3c71b7c5-0371-47e3-a023-b661fec73b13",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ISR' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "e32c6320-030e-4333-b038-d8ad54b6ba84",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRB' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "1a37a77c-714c-4f0b-9521-a6a15c0b979e",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PHL' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "ab989d61-7c72-4335-bc03-8a1770191d2b",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'YEM' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "cc14143e-d7f6-4072-8352-de6114ed346f",
-    "status" : "409",
-    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
-    "title" : "The provided entity includes a relationship with an invalid value",
-    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MLI' but no matching resource was included.",
-    "source" : {
-      "pointer" : "/included"
-    }
-  }, {
-    "id" : "e32982b1-4575-466e-b906-a3c03a20c492",
+    "id" : "0edcbe87-09f3-46b5-9463-5ca166e197ba",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -1554,7 +52,187 @@
       "pointer" : "/included"
     }
   }, {
-    "id" : "08e2cf39-536f-4d88-870d-b8750068c79a",
+    "id" : "b5234d00-646d-42c2-91fd-4c9b94090b89",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JAM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "b1808c85-b9a3-45ce-95b9-3bcce8e1f4a0",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZMB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6c2817dc-221d-432b-8eb0-e75104fb5688",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GUY' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "831315dc-d6d8-467e-a6e8-7fdded4824b4",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IDN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1cfdfcee-0942-4285-bc23-fbf7f56036b1",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HKG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "d22d18bb-bb98-48f4-9793-94a27c9d5131",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TCD' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "bbff506a-2d44-43dc-92a0-acc9e906382c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDV' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3a9b2046-7e2a-490f-82e2-259ade139a48",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'EGY' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "d6eb436e-a3a3-407d-b121-f222b147ed1b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ALB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1bd330b4-e27b-454f-800c-b41559ec548e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LVA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ae0992f4-0946-4d11-8662-814def22b2ea",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IRQ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f01b1da5-f365-42f9-911c-4ac233e5d0c7",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UKR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "a062044e-eafd-42da-aefe-9be86819cd30",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PER' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6cf2e9e1-f57b-4670-b877-b2cc67ab8ddc",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BMU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1c3b2077-ff69-4ef9-b3dc-c1e1bfca5162",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KEN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e982873c-3f9d-4a91-a4e5-58451e6b86ea",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SWZ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "dba24b27-fd04-425a-91b7-3566a845e7ff",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BTN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "da3940d1-4c13-46c5-ad1a-aae0df9bad35",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AUT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3ca89f69-4c54-466e-984f-61e4c394c165",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MUS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "7ad2a5c6-8ebf-4e7f-a008-cb7bf5da73fb",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'RUS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "07cad6a4-bf1b-4e1e-9b67-a908c5308f19",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -1563,7 +241,700 @@
       "pointer" : "/included"
     }
   }, {
-    "id" : "55b6516c-1730-4544-a3c6-02147587a68f",
+    "id" : "be655754-b8cb-4980-9fcb-762b9f3b2d14",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TUN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "cc8d0b1b-3557-4189-acd8-264b7935c1d4",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ROU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1b63aead-2a5c-42cc-bf4b-14a90fe434c5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JPN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ec794680-738e-4675-8a4f-6ff73179b5b5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VUT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e2d4a9e2-01da-4ffa-aa3c-43ce320cb3d2",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BHR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "a62ea445-8e88-4a86-8ae2-87e72b611f72",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NIC' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9184990f-db4b-4d01-a990-5989b0c01b1b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SRB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "feecf221-1b9c-4dc6-93cb-5b75a9ffee5d",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PRY' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "07002b37-7124-4d52-9b23-3becad979f50",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MKD' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "aa93abcd-2c6c-4831-b70d-1f568a4422c6",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MWI' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9ab07206-ff9e-443d-a84d-d6693721a3e3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MOZ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ee655c03-bf0d-4309-978a-7a80b208f3fe",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "8ec81ab2-3fc2-4e00-a9e9-9aa12fc0948a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KGZ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3755e639-f672-4d28-80f0-c7d8ee583085",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PAN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0176a0d9-572a-4299-bd6b-7ff025f7e397",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ISL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "b8bd544f-461f-461c-91a1-8e192e9b6ed3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9b3c981d-68f0-4775-ad83-8fccd79b6b66",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CHN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9dd05a2b-f23a-4b6e-a8d6-74627dd0c594",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BLZ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6cd0767c-3660-40b5-8dc6-3fdba4bb543b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DEU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6cfa6e55-c55f-4613-9960-771b315a1e7a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BGR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "bdea5bb2-4ff8-4226-a0e2-a52f945440b5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GNB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "77c3178c-3d8d-48ab-8489-1bfe85e196bd",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "39b1712d-f730-4918-9def-c14f05671075",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CIV' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "25fc028c-59b0-49d5-903a-96fd6e315b3c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0fb85775-3453-47e8-96da-1957391b2aad",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CPV' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f46e0509-e83f-46de-901f-41204232434e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SGP' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "643929a4-d29c-475b-ac39-18368fb22dd5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KAZ' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ad66f89f-5432-4dfb-a41a-cce225e40813",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VNM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3928e191-b947-4418-9932-6b48f19f434a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BEN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "438525a4-73bc-4517-9503-ab3455379959",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SWE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ede17f32-a5ee-4c10-9789-9871f0582b2d",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TWN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "c6d51541-58e1-4a02-b32e-b2f4eb640201",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'JOR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "a8ea3e9e-1d8b-4836-a932-1d5198d911e1",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GHA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6a190c28-a584-4697-9ae8-7ecd545979c4",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GEO' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "8b0a28a8-eb14-4f53-b764-eac2b06f195f",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TKM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6981cfa8-f09b-4768-b21d-412e27c692bc",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VEN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "c6b99be8-cc6b-468b-9fd8-6bbe0f778fac",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PAK' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "a8f27c66-2e0f-4e16-8af9-d17e81416625",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AZE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "aa42fb1a-abf6-4091-921c-c09d0d728210",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CAN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "d33cb662-823e-447b-acf3-a34e4f3dd8df",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CMR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "776c00e5-c5ea-4f10-9128-e1f133992795",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "66fa1612-388a-4963-8a2d-06a7b20ebecd",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ff7c36a3-a48c-4f59-b6fb-077a22e97dee",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KHM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "fa05d79a-03a1-40a3-a7b9-83771bf18790",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COD' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f46f4900-5eb6-426e-b32c-9e6b55d83761",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'STP' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "42eeb105-4a00-4ab5-bea8-5a609ecb2e57",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BHS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "cdd5fb71-83f0-48e0-ab18-865865781888",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AIA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f8b5b748-0b7d-41df-b87b-c6efe8febbdd",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DMA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "76e41464-ecf3-4089-97bf-67d515f35bbd",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'EST' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f18c755b-30ef-4c87-8a49-282b73c89ecc",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NRU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3e501af7-8060-462d-80e4-3c66cba25d43",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'POL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "21539285-7405-4c41-a576-17acb82c498e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CZE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3490cfd7-49ef-4d19-91a8-8a461743107a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FSM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0100a30c-1172-4ade-a3e1-4b9f0510edad",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HRV' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "86247e3c-8520-4f41-8b62-c01f3a089995",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GMB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "21f6400e-c648-4d23-be16-926913c16fef",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MLT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1cd8c13b-4f84-47a5-b45b-b8d8e93f694f",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SAU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "c1f6804f-6dd5-4b05-b19c-902d822ddd61",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PNG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "44195819-ccb8-41b4-aed6-c87a308a2562",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LUX' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e981f5d9-665b-4f97-b502-69e42ab00ea3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NLD' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f25c602a-bcf4-4cbd-b95a-1708046b251a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CYM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6ab7dbf7-300f-49b2-aa92-69cc36862f50",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TUR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ffbe9369-8bad-41aa-adea-32ad68b2f1c6",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MYS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0cab151e-7372-4f0e-9761-9b5cc926f392",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'XKS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "71218ae4-c9ac-4d73-a2ed-2a76cfc1811a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HND' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "71486921-9365-4304-a564-6eceaa1c90e7",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FIN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "26ee4a93-8a08-4179-b98c-d750ad1fcdf3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ITA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "b42045f6-f463-4ca5-973e-600887863eed",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GTM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "366eca21-ca70-4f3f-87e4-d94a5bc1ae9c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KOR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1e80c420-572c-4295-9b84-e1644456209e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TJK' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "25964b68-6f05-45ea-bb69-6a18173e8d65",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PHL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "12cf51ed-6d41-43ee-a5f7-312eed7fa9b5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NAM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "23629e98-45b4-444e-b2c2-223a44c7af63",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NOR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "b2154692-153c-4416-8b09-fe56580b7cfe",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PLW' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "41ebd036-d33e-4b2e-b841-ce6340e3d6fe",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BLR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0e2971c4-0b7f-487c-9088-1ca7b0b06891",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UGA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "4074ec71-40c5-4b14-ab44-8a3a3c4497d8",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BRB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9458006d-d7fb-4a12-a2e4-74393fdec4dd",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -1572,7 +943,412 @@
       "pointer" : "/included"
     }
   }, {
-    "id" : "62d2c2cc-19f6-4170-8a60-7bbbbd6ce6d5",
+    "id" : "542af123-8137-47a0-9c14-09496c9a1045",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TCA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e1df8eb8-3b18-4952-bb3c-b2e562d5b5e3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZWE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "01a6108a-8d85-4cb6-9350-e7b657c87f5e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MMR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "eaf6b5c9-bb72-4c95-8d45-03334d717cd0",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DOM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "8f3f48c0-6174-4cc1-805f-2ad5d4892ba0",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IND' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "2433f8c1-36c1-401b-9bb6-aa527304f81c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ZAF' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "a0c2d0c8-a54d-4ea4-b42a-4fab2ada5348",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MAR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "85fcc9eb-db0f-4f92-bd5b-11e663d9141a",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CHE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e4c3a0ad-2672-4277-9a17-52936eab35df",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'RWA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "29398f64-8d11-44cd-9672-b969599fc63f",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DNK' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "17dd74c2-30d3-4e59-bb7b-d3994354ee7f",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MDA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "941439ac-a94d-43f4-9947-4e41ecca2d55",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MNG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "52d08943-0e0c-4085-848a-af7b553ec324",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SVN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3044da08-6222-4c3a-8981-71d1a85e7ff9",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'OMN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "189d867f-e5fe-444a-a8ec-20d58a6d5527",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'FJI' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "41d1346a-958a-4139-8a17-229ede729253",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'IRL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "49f6db5c-6efe-4772-b352-66e325212904",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MRT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ca653f88-a1e5-4354-94e9-828f4553bc1e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MAC' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "71067eec-d918-4301-a5d9-800fa9f3f294",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CYP' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3091d4fc-b9d8-4ade-b3a0-2195c20eabe3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SUR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "530a375e-22b2-4071-ad9e-1510a247b280",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GRC' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "80914ead-475f-4d69-8be2-51264b158fe3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "fc8dd8d1-6a1c-4130-b395-ece8fe0ba1b4",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MEX' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "04a21bdd-d727-4c4d-99d6-ef66a6181a9c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NPL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "26980aad-572a-42a6-9f4e-55ed5e0afa4c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e9c99c03-4d29-497e-828d-37b8e4ba270b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SEN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "5dc990ca-03e7-459d-872e-7e96bb018656",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "486737c0-578d-48c2-ad78-c6e3c92aee29",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LTU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9bf9cf06-a45c-454a-9aa9-11c91eb8d297",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MLI' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e04e7e8f-85c2-4647-bac5-6c209b7bfafe",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ARM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9d5d94ed-6ab9-4133-a7b4-e353ee910823",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ATG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ad4fffaf-37fb-4132-b2f7-6547e558a758",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBY' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "28aeb246-8528-46f0-bb79-cd32c8baf33c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KNA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1ae5ee18-52c4-4790-81bf-a02bc12d890b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TZA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "0456c6df-9602-436c-bfc9-e108e2aa5d9c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TTO' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "59d05fe5-9948-42c2-a709-b08959de2e22",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GBR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "afdeffcb-a1fd-443d-b556-a57292f30154",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AGO' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f0e92680-61c6-434d-84b4-4b2d06006294",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VGB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ba30f394-2927-4fd1-a2af-9dfd8debf382",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'TON' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6a373dd3-bda4-42e1-b4da-18a60b2db067",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'USA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1e681a25-c56a-4e8f-96f4-4a102ce14f67",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SLV' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "faac932c-6e5f-4d96-bfef-64d9c5d081a2",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NZL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "d7155caf-d8d3-4c7d-8246-01d2bf1849ea",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LAO' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "2aae5c21-fe7a-4578-af9b-f3b71bde8165",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GRD' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "29e5876b-99a5-4527-8917-ec0f331f79ba",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NER' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "81a179d4-d1ba-4718-9ba4-f38501046bd6",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
@@ -1581,11 +1357,236 @@
       "pointer" : "/included"
     }
   }, {
-    "id" : "3b59c753-f400-43e8-a832-6d5e9d06fe98",
+    "id" : "b6defdbc-c096-4886-9ab0-53c6bb3b029c",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'HUN' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "3e4de582-3205-4c3c-b1db-fbc2a31e4ac0",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'NGA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "9e93704d-a43d-4410-8f66-f3f177fb36d7",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LBR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "16b4f66f-2911-45b0-9156-b7be3f974058",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'PRT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "8c29b276-c689-42f3-bce5-ec9f98de5c53",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'COG' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "fdd1a6a8-5a78-4eef-9252-2c1f6e3b0260",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MNE' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "5dd74580-3f51-4206-9c10-9513e3d6a9ef",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'KWT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1b2e7a6a-ad5f-4509-bae1-7ee8ba96b354",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BFA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "576a6365-181d-46ff-863a-2ac822017c24",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'MSR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "e8f37464-ef77-4fed-841f-68a10f0d148b",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BIH' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "8fa642ea-dd23-4702-af8b-cb10201d2574",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'URY' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ca60dc5c-4c2a-4c27-a996-dc6a6dded2a3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BEL' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "4fcf85ea-3df5-420c-aa16-51a30468066d",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'CRI' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "54379b2b-f70e-4aff-8f56-6d75a2a60e4f",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'UZB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1f4a87f5-90c3-4e3b-bd0e-620c674115eb",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'BWA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "73f447d2-938f-4e5f-89a0-d9907317de6e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'YEM' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "1af0a7aa-a607-45d7-a4a3-ca559a86f350",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'LCA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "4081d6a6-f7d8-481e-9e33-9613183462a5",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'SYC' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "fb74363a-0775-4e24-a0ec-20b2b002baf2",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'QAT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "908d687b-4776-4e69-82b9-b23f9ab34112",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'VCT' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "f3d94b80-3271-42e1-93bd-2336366d1072",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'GAB' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "2c3664a3-3355-4256-bf4d-3a387f7af721",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'DZA' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "30b3ee9f-7f27-42f5-864c-6bd95fe01bf3",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ISR' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "c4fb3cde-34a7-4b7e-823b-1e155a4cd73e",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ECU' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "6fc951ad-88e7-40f7-944e-e15b7a3ec792",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
     "title" : "The provided entity includes a relationship with an invalid value",
     "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'AUS' but no matching resource was included.",
+    "source" : {
+      "pointer" : "/included"
+    }
+  }, {
+    "id" : "ea239814-8ada-4597-92e1-d49109743b94",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID",
+    "title" : "The provided entity includes a relationship with an invalid value",
+    "detail" : "The relationship 'territoryAvailabilities.territory' expects an included resource with type 'territories' and id 'ESP' but no matching resource was included.",
     "source" : {
       "pointer" : "/included"
     }
@@ -1601,6 +1602,6 @@
    🆔 Bundle ID resource id=94GRKTS26L, name=SENTINEL ONE
    📋 bundleIdCapabilities activas: ['IN_APP_PURCHASE', 'IN_APP_PURCHASE', 'PUSH_NOTIFICATIONS', 'USERNOTIFICATIONS_TIMESENSITIVE']
    📄 Perfiles encontrados con nombre SENTINEL_ONE_AppStore: 1
-   📄 Perfil id=JVJU4W3V6C, state=ACTIVE, exp=2027-10-06T16:02:31.000+00:00
+   📄 Perfil id=6T8DXKT43G, state=ACTIVE, exp=2027-10-06T16:02:31.000+00:00
    🔐 Entitlements del perfil: {"beta-reports-active": true, "com.apple.developer.usernotifications.time-sensitive": true, "aps-environment": "production", "application-identifier": "NFR3L3CC3L.com.misisbom.sisbom.NFR3L3CC3L", "keychain-access-groups": ["NFR3L3CC3L.*", "com.apple.token"], "get-task-allow": false, "com.apple.developer.team-identifier": "NFR3L3CC3L"}
 🚨 CRITICAL ALERTS HABILITADO EN PERFIL: False
