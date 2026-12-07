@@ -16,6 +16,9 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
+import { ProgressiveBlurEdge } from '../components/common/ProgressiveBlurEdge';
+import { AnimatedBlurModal } from '../components/common/AnimatedBlurModal';
+import { GeminiLiveRing } from '../components/common/GeminiLiveRing';
 import {
   Flame,
   Users,
@@ -61,6 +64,7 @@ import {
   hasAdminModeFlag,
   hasMedSystemAccess,
   hasCommanderPrivileges,
+  isUserActiveCentralOperator,
   parseCanonicalChatMessages,
   buildCanonicalGeoPortalUrl,
   CHILEAN_SUPPORT_1012_SUBKEYS,
@@ -199,8 +203,8 @@ function AttendanceCircle({ percentage = 0, size = 66, strokeWidth = 6.5, isDark
     ? Math.max(0, Math.min(100, Number(percentage)))
     : 0;
   const formattedPct = `${safePct.toFixed(2)}%`;
-  const progressColor = safePct >= 50 ? '#10B981' : '#EF4444';
-  const trackColor = isDarkMode ? 'rgba(51, 65, 85, 0.38)' : '#E2E8F0';
+  const progressColor = safePct >= 50 ? (isDarkMode ? '#10B981' : '#15803D') : '#EF4444';
+  const trackColor = isDarkMode ? 'rgba(51, 65, 85, 0.38)' : '#CBD5E1';
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const strokeDashoffset = circumference - (safePct / 100) * circumference;
@@ -428,6 +432,7 @@ export const MainHomeView = ({
     isAttendanceLoading,
     centralOperatorName,
     centralOperatorId,
+    centralOperatorRadial,
     isCentralActive,
     protocols,
     solicitarAperturaPuerta,
@@ -561,6 +566,8 @@ export const MainHomeView = ({
   // Animación limpia 100% horizontal (translateX + opacity sin scale ni colisión de pestañas)
   const tabFadeAnim = useRef(new Animated.Value(1)).current;
   const tabSlideAnim = useRef(new Animated.Value(0)).current;
+  const [isTabAnimating, setIsTabAnimating] = useState(false);
+  const commanderExpandAnim = useRef(new Animated.Value(0)).current;
   const scrollBodyRef = useRef(null);
   const [attendanceRenderLimit, setAttendanceRenderLimit] = useState(24);
   const renderLimitTimerRef = useRef(null);
@@ -592,34 +599,31 @@ export const MainHomeView = ({
     };
   }, [isRemovableRestrictedStatus, userEstado]);
 
-  // Reconocimiento reactivo instantáneo del Operador Central Activo (por idRegistro, idRadial o Nombre normalizado)
+  // Reconocimiento reactivo estricto del Operador Central Activo por idRegistro / idRadial (sin falsos positivos por homónimos)
   const isMeCentralOperator = useMemo(() => {
-    const opId = String(centralOperatorId || '').trim();
+    const opId = String(centralOperatorId ?? '').trim();
     const opName = String(centralOperatorName || '').trim();
     if (!opId && (!opName || opName.toUpperCase() === 'SIN OPERADOR')) return false;
-
-    const myReg = String(user?.idRegistro || '').trim();
-    const myRad = String(user?.idRadial || '').trim();
-    if (opId && ((myReg && opId === myReg) || (myRad && opId === myRad))) return true;
-    const norm = (s) =>
-      String(s || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
-        .toUpperCase();
-    const myNameNorm = norm(user?.nombreBombero || user?.nombre);
-    const opNameNorm = norm(opName);
-    if (
-      myNameNorm &&
-      opNameNorm &&
-      opNameNorm !== 'SIN OPERADOR' &&
-      (myNameNorm === opNameNorm ||
-        formatOperatorCadName(myNameNorm) === formatOperatorCadName(opNameNorm))
-    ) {
-      return true;
-    }
-    return false;
-  }, [user?.idRegistro, user?.idRadial, user?.nombreBombero, user?.nombre, centralOperatorId, centralOperatorName]);
+    return isUserActiveCentralOperator(
+      user,
+      {
+        estado: 'activo',
+        idRegistro: opId,
+        idRadial: String(centralOperatorRadial ?? '').trim(),
+        nombreBombero: opName
+      },
+      firefightersList
+    );
+  }, [
+    user?.idRegistro,
+    user?.idRadial,
+    user?.nombreBombero,
+    user?.nombre,
+    centralOperatorId,
+    centralOperatorRadial,
+    centralOperatorName,
+    firefightersList
+  ]);
 
   // Sincronizar modo Operador Central con el puente nativo (iOS + Android) y silenciar cualquier alerta de asistencia
   useEffect(() => {
@@ -867,6 +871,7 @@ export const MainHomeView = ({
 
     tabFadeAnim.stopAnimation();
     tabSlideAnim.stopAnimation();
+    setIsTabAnimating(true);
     tabFadeAnim.setValue(0);
     tabSlideAnim.setValue(dir * 32);
 
@@ -883,7 +888,9 @@ export const MainHomeView = ({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true
       })
-    ]).start();
+    ]).start(() => {
+      setIsTabAnimating(false);
+    });
   };
 
   // Manejo inteligente del botón/gesto Atrás de Android para no cerrar la aplicación por accidente
@@ -1229,41 +1236,41 @@ export const MainHomeView = ({
   const canPublishOrders = isComandante || isAyudante || isOperadorCad;
   const canPublishAlerts = isComandante || isAyudante || isSecretario || isCapitan || isDirector || isOperadorCad;
 
-  // Colores exactos de tarjeta superior según estado en MainScreen.kt (líneas 481-527)
+  // Colores translúcidos Liquid Glass de tarjeta superior según estado (conservando identidad cromática V2/V3)
   const getTopStatusCardColors = () => {
     if (isDarkMode) {
       switch (userEstado) {
         case '0-9':
-          return { bg: '#0F3D1C', border: 'rgba(0, 176, 80, 0.50)' };
+          return { bg: 'rgba(14, 58, 26, 0.68)', border: 'rgba(52, 211, 153, 0.48)' };
         case '0-8':
-          return { bg: '#5C1414', border: 'rgba(255, 59, 48, 0.50)' };
+          return { bg: 'rgba(88, 18, 18, 0.68)', border: 'rgba(248, 113, 113, 0.48)' };
         case 'PERMISO':
-          return { bg: '#5C3308', border: 'rgba(255, 149, 0, 0.50)' };
+          return { bg: 'rgba(88, 48, 8, 0.68)', border: 'rgba(255, 149, 0, 0.50)' };
         case 'LICENCIA':
-          return { bg: '#093E5C', border: 'rgba(52, 168, 223, 0.50)' };
+          return { bg: 'rgba(9, 58, 88, 0.68)', border: 'rgba(56, 189, 248, 0.50)' };
         case 'CDS':
-          return { bg: '#5C4F08', border: 'rgba(209, 161, 0, 0.50)' };
+          return { bg: 'rgba(88, 75, 8, 0.68)', border: 'rgba(250, 204, 21, 0.50)' };
         case 'SUSPENDIDO':
-          return { bg: '#3B0C54', border: 'rgba(142, 36, 170, 0.50)' };
+          return { bg: 'rgba(56, 12, 80, 0.68)', border: 'rgba(192, 132, 252, 0.50)' };
         default:
-          return { bg: '#5C1414', border: 'rgba(255, 59, 48, 0.50)' };
+          return { bg: 'rgba(88, 18, 18, 0.68)', border: 'rgba(248, 113, 113, 0.48)' };
       }
     } else {
       switch (userEstado) {
         case '0-9':
-          return { bg: '#C8E6C9', border: '#81C784' };
+          return { bg: 'rgba(200, 230, 201, 0.76)', border: 'rgba(102, 187, 106, 0.72)' };
         case '0-8':
-          return { bg: '#FFCDD2', border: '#E57373' };
+          return { bg: 'rgba(255, 205, 210, 0.76)', border: 'rgba(229, 115, 115, 0.72)' };
         case 'PERMISO':
-          return { bg: '#FFE0B2', border: '#FFB74D' };
+          return { bg: 'rgba(255, 224, 178, 0.76)', border: 'rgba(255, 183, 77, 0.72)' };
         case 'LICENCIA':
-          return { bg: '#B3E5FC', border: '#4FC3F7' };
+          return { bg: 'rgba(179, 229, 252, 0.76)', border: 'rgba(79, 195, 247, 0.72)' };
         case 'CDS':
-          return { bg: '#FFF9C4', border: '#FFF176' };
+          return { bg: 'rgba(255, 249, 196, 0.78)', border: 'rgba(255, 241, 118, 0.78)' };
         case 'SUSPENDIDO':
-          return { bg: '#E1BEE7', border: '#BA68C8' };
+          return { bg: 'rgba(225, 190, 231, 0.76)', border: 'rgba(186, 104, 200, 0.72)' };
         default:
-          return { bg: '#FFCDD2', border: '#E57373' };
+          return { bg: 'rgba(255, 205, 210, 0.76)', border: 'rgba(229, 115, 115, 0.72)' };
       }
     }
   };
@@ -1981,11 +1988,11 @@ export const MainHomeView = ({
     }
 
     return (
-      <Text style={styles.sectionFooterTitle}>
+      <Text style={styles.sectionFooterTitle} numberOfLines={1}>
         <Text
           style={[
             styles.titlePrefixGray,
-            { color: isDarkMode ? 'rgba(255, 255, 255, 0.50)' : 'rgba(15, 23, 42, 0.50)' }
+            { color: isDarkMode ? 'rgba(255, 255, 255, 0.55)' : 'rgba(15, 23, 42, 0.55)' }
           ]}
         >
           {prefix}
@@ -2099,7 +2106,8 @@ export const MainHomeView = ({
           style={{
             flexDirection: 'row',
             flexWrap: 'wrap',
-            gap: 8
+            justifyContent: 'space-between',
+            rowGap: 8
           }}
         >
           {units.map((v, idx) => {
@@ -2110,34 +2118,54 @@ export const MainHomeView = ({
             const isFocusedUnit = focusedCommanderUnitRequest?.unitId === uKey;
 
             const cardBg = isOut08
-              ? 'rgba(127, 29, 29, 0.25)'
+              ? isDarkMode
+                ? 'rgba(127, 29, 29, 0.34)'
+                : '#FEE2E2'
               : isBusy
-                ? 'rgba(37, 99, 235, 0.22)'
+                ? isDarkMode
+                  ? 'rgba(37, 99, 235, 0.28)'
+                  : '#DBEAFE'
                 : isDarkMode
-                  ? 'rgba(30, 41, 59, 0.85)'
-                  : '#F8FAFC';
+                  ? 'rgba(15, 23, 42, 0.56)'
+                  : '#DCFCE7';
 
             const cardBorder = isFocusedUnit
               ? '#38BDF8'
               : isOut08
-                ? 'rgba(239, 68, 68, 0.42)'
+                ? isDarkMode
+                  ? 'rgba(239, 68, 68, 0.42)'
+                  : 'rgba(220, 38, 38, 0.52)'
                 : isBusy
-                  ? 'rgba(59, 130, 246, 0.50)'
-                  : 'rgba(16, 185, 129, 0.42)';
+                  ? isDarkMode
+                    ? 'rgba(59, 130, 246, 0.50)'
+                    : 'rgba(37, 99, 235, 0.52)'
+                  : isDarkMode
+                    ? 'rgba(16, 185, 129, 0.42)'
+                    : 'rgba(22, 163, 74, 0.55)';
 
             const titleColor = isOut08
-              ? '#FCA5A5'
+              ? isDarkMode
+                ? '#FCA5A5'
+                : '#991B1B'
               : isBusy
-                ? '#93C5FD'
+                ? isDarkMode
+                  ? '#93C5FD'
+                  : '#1E3A8A'
                 : isDarkMode
                   ? '#FFFFFF'
                   : '#0F172A';
 
             const badgeColor = isOut08
-              ? '#F87171'
+              ? isDarkMode
+                ? '#F87171'
+                : '#B91C1C'
               : isBusy
-                ? '#60A5FA'
-                : '#34D399';
+                ? isDarkMode
+                  ? '#60A5FA'
+                  : '#1D4ED8'
+                : isDarkMode
+                  ? '#34D399'
+                  : '#14532D';
 
             return (
               <TouchableOpacity
@@ -2149,12 +2177,12 @@ export const MainHomeView = ({
                   setIsCommanderGpsModalOpen(true);
                 }}
                 style={{
-                  width: '31.3%',
-                  height: 52,
+                  width: '31.8%',
+                  height: 54,
                   backgroundColor: cardBg,
                   borderColor: cardBorder,
                   borderWidth: isFocusedUnit ? 1.6 : 1,
-                  borderRadius: 12,
+                  borderRadius: 14,
                   paddingHorizontal: 6,
                   alignItems: 'center',
                   justifyContent: 'center'
@@ -2190,158 +2218,54 @@ export const MainHomeView = ({
       );
     };
 
-    if (!isCommanderFleetExpanded) {
-      return (
-        <View
-          style={[
-            styles.glassCard,
-            {
-              backgroundColor: isDarkMode ? 'rgba(9, 13, 22, 0.95)' : '#FFFFFF',
-              borderColor: isDarkMode
-                ? 'rgba(255, 255, 255, 0.15)'
-                : 'rgba(15, 23, 42, 0.14)',
-              borderRadius: 16,
-              padding: 12,
-              marginBottom: 14
-            }
-          ]}
-        >
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 10
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-              <Truck size={15} color="#EF4444" />
-              <Text
-                style={{
-                  color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                  fontSize: 10.5,
-                  fontWeight: '900',
-                  letterSpacing: 0.6,
-                  flex: 1
-                }}
-                numberOfLines={2}
-              >
-                GPS DE UNIDADES Y PERSONAL EN SERVICIO
-              </Text>
-            </View>
-
-            <View
-              style={{
-                backgroundColor: 'rgba(239, 68, 68, 0.20)',
-                borderColor: 'rgba(239, 68, 68, 0.35)',
-                borderWidth: 1,
-                borderRadius: 8,
-                paddingHorizontal: 8,
-                paddingVertical: 3,
-                marginLeft: 8
-              }}
-            >
-              <Text style={{ color: '#F87171', fontSize: 10, fontWeight: '900' }}>
-                {availTotalCount}/{fleetList.length} DISP.
-              </Text>
-            </View>
-          </View>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <TouchableOpacity
-              onPress={() => {
-                triggerHaptic('medium');
-                setFocusedCommanderUnitRequest(null);
-                setIsCommanderGpsModalOpen(true);
-              }}
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                height: 44,
-                borderRadius: 12,
-                backgroundColor: '#0284C7',
-                borderWidth: 1,
-                borderColor: '#7DD3FC',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 7
-              }}
-            >
-              <Navigation size={15} color="#FFFFFF" />
-              <Text
-                style={{
-                  color: '#FFFFFF',
-                  fontSize: 11,
-                  fontWeight: '900',
-                  letterSpacing: 0.5
-                }}
-              >
-                VER UBICACIONES
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => {
-                triggerHaptic('medium');
-                setIsCommanderFleetExpanded(true);
-              }}
-              activeOpacity={0.85}
-              style={{
-                flex: 1,
-                height: 44,
-                borderRadius: 12,
-                backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : '#F1F5F9',
-                borderWidth: 1,
-                borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1',
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6
-              }}
-            >
-              <Truck size={15} color={isDarkMode ? '#F8FAFC' : '#0F172A'} />
-              <Text
-                style={{
-                  color: isDarkMode ? '#F8FAFC' : '#0F172A',
-                  fontSize: 11,
-                  fontWeight: '900',
-                  letterSpacing: 0.5
-                }}
-              >
-                VER UNIDADES
-              </Text>
-              <ChevronDown size={15} color="#94A3B8" />
-            </TouchableOpacity>
-          </View>
-        </View>
-      );
-    }
+    const handleToggleFleetExpand = () => {
+      triggerHaptic('medium');
+      if (!isCommanderFleetExpanded) {
+        setIsCommanderFleetExpanded(true);
+        commanderExpandAnim.stopAnimation();
+        commanderExpandAnim.setValue(0);
+        Animated.timing(commanderExpandAnim, {
+          toValue: 1,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }).start();
+      } else {
+        commanderExpandAnim.stopAnimation();
+        Animated.timing(commanderExpandAnim, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true
+        }).start(() => {
+          setIsCommanderFleetExpanded(false);
+        });
+      }
+    };
 
     return (
       <View
         style={[
           styles.glassCard,
           {
-            backgroundColor: isDarkMode ? 'rgba(9, 13, 22, 0.95)' : '#FFFFFF',
+            backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
             borderColor: isDarkMode
-              ? 'rgba(255, 255, 255, 0.15)'
-              : 'rgba(15, 23, 42, 0.14)',
-            borderRadius: 16,
-            padding: 12,
-            marginBottom: 14
+              ? 'rgba(255, 255, 255, 0.14)'
+              : 'rgba(15, 23, 42, 0.12)',
+            borderRadius: 20,
+            padding: 14,
+            minHeight: 108,
+            marginBottom: 12
           }
         ]}
       >
+        {/* Cabecera 100% idéntica en estado minimizado y maximizado */}
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
-            paddingBottom: 9,
-            marginBottom: 10,
-            borderBottomWidth: 1,
-            borderBottomColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : '#E2E8F0'
+            marginBottom: 10
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
@@ -2356,13 +2280,35 @@ export const MainHomeView = ({
               }}
               numberOfLines={2}
             >
-              GPS DE UNIDADES Y PERSONAL EN SERVICIO ({availTotalCount}/{fleetList.length})
+              GPS DE UNIDADES Y PERSONAL EN SERVICIO
+            </Text>
+          </View>
+
+          <View
+            style={{
+              backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.20)' : '#FEE2E2',
+              borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(220, 38, 38, 0.45)',
+              borderWidth: 1,
+              borderRadius: 8,
+              paddingHorizontal: 8,
+              paddingVertical: 3,
+              marginLeft: 8
+            }}
+          >
+            <Text
+              style={{
+                color: isDarkMode ? '#F87171' : '#B91C1C',
+                fontSize: 10,
+                fontWeight: '900'
+              }}
+            >
+              {availTotalCount}/{fleetList.length} DISP.
             </Text>
           </View>
         </View>
 
-        {/* Dos botones superiores de igual tamaño: VER UBICACIONES (abre GPS pantalla completa) y OCULTAR UNIDADES */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+        {/* Botonera gemela uniforme en ambos estados */}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <TouchableOpacity
             onPress={() => {
               triggerHaptic('medium');
@@ -2397,10 +2343,7 @@ export const MainHomeView = ({
           </TouchableOpacity>
 
           <TouchableOpacity
-            onPress={() => {
-              triggerHaptic('medium');
-              setIsCommanderFleetExpanded(false);
-            }}
+            onPress={handleToggleFleetExpand}
             activeOpacity={0.85}
             style={{
               flex: 1,
@@ -2415,7 +2358,7 @@ export const MainHomeView = ({
               gap: 6
             }}
           >
-            <ChevronUp size={15} color="#94A3B8" />
+            <Truck size={15} color={isDarkMode ? '#F8FAFC' : '#0F172A'} />
             <Text
               style={{
                 color: isDarkMode ? '#F8FAFC' : '#0F172A',
@@ -2424,30 +2367,51 @@ export const MainHomeView = ({
                 letterSpacing: 0.5
               }}
             >
-              MINIMIZAR
+              {isCommanderFleetExpanded ? 'MINIMIZAR' : 'VER UNIDADES'}
             </Text>
+            {isCommanderFleetExpanded ? (
+              <ChevronUp size={15} color="#94A3B8" />
+            ) : (
+              <ChevronDown size={15} color="#94A3B8" />
+            )}
           </TouchableOpacity>
         </View>
 
-        {isSingleCompanyInstitution ? (
-          /* MODO 1 COMPAÑÍA: Muestra todos los carros directamente en grilla de 3 columnas */
-          renderVehiclesThreeColGrid(fleetList)
-        ) : (
-          /* MODO MULTI-COMPAÑÍA: Lista por compañía; al abrir una compañía ve sus carros */
-          <View style={{ gap: 8 }}>
-            {institutionCompaniesList.map((comp) => {
-              const compIdStr = String(comp.id);
-              const isCompOpen = Boolean(expandedCommanderCompanyIds[compIdStr]);
-              const compUnits = fleetList.filter(
-                (v) =>
-                  String(resolveCompanyFromVehicleId(v.idCarro || v.id, v.compania)) === compIdStr
-              );
-              const compAvailCount = compUnits.filter((v) => resolveUnitStatus(v).isAvailable).length;
+        {isCommanderFleetExpanded ? (
+          <Animated.View
+            style={{
+              marginTop: 12,
+              paddingTop: 10,
+              borderTopWidth: 1,
+              borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)',
+              opacity: commanderExpandAnim,
+              transform: [
+                {
+                  translateY: commanderExpandAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-6, 0]
+                  })
+                }
+              ]
+            }}
+          >
+            {isSingleCompanyInstitution ? (
+              renderVehiclesThreeColGrid(fleetList)
+            ) : (
+              <View style={{ gap: 8 }}>
+                {institutionCompaniesList.map((comp) => {
+                  const compIdStr = String(comp.id);
+                  const isCompOpen = Boolean(expandedCommanderCompanyIds[compIdStr]);
+                  const compUnits = fleetList.filter(
+                    (v) =>
+                      String(resolveCompanyFromVehicleId(v.idCarro || v.id, v.compania)) === compIdStr
+                  );
+                  const compAvailCount = compUnits.filter((v) => resolveUnitStatus(v).isAvailable).length;
 
-              return (
-                <View
-                  key={compIdStr}
-                  style={{
+                  return (
+                    <View
+                      key={compIdStr}
+                      style={{
                     borderRadius: 12,
                     borderWidth: 1,
                     borderColor: isCompOpen
@@ -2517,12 +2481,20 @@ export const MainHomeView = ({
                         style={{
                           backgroundColor:
                             compAvailCount > 0
-                              ? 'rgba(16, 185, 129, 0.16)'
-                              : 'rgba(239, 68, 68, 0.16)',
+                              ? isDarkMode
+                                ? 'rgba(16, 185, 129, 0.16)'
+                                : '#DCFCE7'
+                              : isDarkMode
+                                ? 'rgba(239, 68, 68, 0.16)'
+                                : '#FEE2E2',
                           borderColor:
                             compAvailCount > 0
-                              ? 'rgba(16, 185, 129, 0.38)'
-                              : 'rgba(239, 68, 68, 0.38)',
+                              ? isDarkMode
+                                ? 'rgba(16, 185, 129, 0.38)'
+                                : 'rgba(22, 163, 74, 0.52)'
+                              : isDarkMode
+                                ? 'rgba(239, 68, 68, 0.38)'
+                                : 'rgba(220, 38, 38, 0.50)',
                           borderWidth: 1,
                           borderRadius: 7,
                           paddingHorizontal: 7,
@@ -2531,7 +2503,14 @@ export const MainHomeView = ({
                       >
                         <Text
                           style={{
-                            color: compAvailCount > 0 ? '#34D399' : '#F87171',
+                            color:
+                              compAvailCount > 0
+                                ? isDarkMode
+                                  ? '#34D399'
+                                  : '#14532D'
+                                : isDarkMode
+                                  ? '#F87171'
+                                  : '#B91C1C',
                             fontSize: 9.5,
                             fontWeight: '900'
                           }}
@@ -2563,8 +2542,10 @@ export const MainHomeView = ({
                 </View>
               );
             })}
-          </View>
-        )}
+              </View>
+            )}
+          </Animated.View>
+        ) : null}
       </View>
     );
   };
@@ -2755,21 +2736,27 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(30, 12, 16, 0.96)' : '#FFF1F2',
+                position: 'relative',
+                overflow: 'visible',
+                backgroundColor: isDarkMode ? 'rgba(24, 12, 20, 0.58)' : 'rgba(255, 241, 242, 0.78)',
                 borderColor:
-                  interCorpsAlert.estado === 'CONFIRMADA' || interCorpsAlert.estado === 'APOYO_OFRECIDO'
-                    ? '#10B981'
-                    : interCorpsAlert.estado === 'EN_ESPERA'
-                      ? '#F59E0B'
-                      : interCorpsAlert.estado === 'RECHAZADA'
-                        ? '#EF4444'
-                        : '#0EA5E9',
-                borderWidth: 1.5,
+                  interCorpsAlert.estado !== 'RECHAZADA'
+                    ? 'transparent'
+                    : '#EF4444',
+                borderWidth: 1,
                 padding: 14,
-                marginBottom: 14
+                minHeight: 108,
+                justifyContent: 'space-between',
+                marginBottom: 12
               }
             ]}
           >
+            {interCorpsAlert.estado !== 'RECHAZADA' ? (
+              <GeminiLiveRing
+                variant={interCorpsAlert.estado === 'PENDIENTE' ? 'emergency' : 'telemetry'}
+                borderRadius={20}
+              />
+            ) : null}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap', flex: 1 }}>
                 <View
@@ -2805,12 +2792,20 @@ export const MainHomeView = ({
                     style={{
                       color:
                         interCorpsAlert.estado === 'CONFIRMADA' || interCorpsAlert.estado === 'APOYO_OFRECIDO'
-                          ? '#34D399'
+                          ? isDarkMode
+                            ? '#34D399'
+                            : '#14532D'
                           : interCorpsAlert.estado === 'EN_ESPERA'
-                            ? '#FBBF24'
+                            ? isDarkMode
+                              ? '#FBBF24'
+                              : '#92400E'
                             : interCorpsAlert.estado === 'RECHAZADA'
-                              ? '#F87171'
-                              : '#FDE68A',
+                              ? isDarkMode
+                                ? '#F87171'
+                                : '#991B1B'
+                              : isDarkMode
+                                ? '#FDE68A'
+                                : '#92400E',
                       fontSize: 9,
                       fontWeight: '900'
                     }}
@@ -2872,13 +2867,14 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
                 borderColor: isDarkMode
-                  ? 'rgba(239, 68, 68, 0.10)'
+                  ? 'rgba(255, 255, 255, 0.14)'
                   : 'rgba(15, 23, 42, 0.12)',
-                paddingHorizontal: 18,
-                paddingVertical: 16,
-                marginBottom: 14
+                padding: 14,
+                minHeight: Array.isArray(telefonosContacto) && telefonosContacto.length > 0 ? 108 : 68,
+                justifyContent: 'center',
+                marginBottom: 12
               }
             ]}
           >
@@ -2887,7 +2883,7 @@ export const MainHomeView = ({
                 <View
                   style={[
                     styles.liveStatusDot,
-                    { backgroundColor: hasOperator ? '#4ADE80' : '#94A3B8' }
+                    { backgroundColor: hasOperator ? (isDarkMode ? '#4ADE80' : '#15803D') : '#94A3B8' }
                   ]}
                 />
                 <View style={{ flex: 1 }}>
@@ -2898,7 +2894,7 @@ export const MainHomeView = ({
                     ]}
                     numberOfLines={1}
                   >
-                    OPERADOR CAD: {formattedOpName}
+                    OPERADOR CAD: {hasOperator && centralOperatorRadial ? `[${centralOperatorRadial}] ${formattedOpName}` : formattedOpName}
                   </Text>
                 </View>
               </View>
@@ -2925,7 +2921,9 @@ export const MainHomeView = ({
                     {
                       color:
                         gateState === 'TOCADO'
-                          ? '#10B981'
+                          ? isDarkMode
+                            ? '#10B981'
+                            : '#14532D'
                           : isDarkMode
                             ? '#FCA5A5'
                             : '#DC2626'
@@ -2937,12 +2935,10 @@ export const MainHomeView = ({
               </TouchableOpacity>
             </View>
 
-            {/* Botones directos para Llamar o Hablar por WhatsApp con Central (configurados en la licencia) */}
+            {/* Botones directos para Llamar o Hablar por WhatsApp con Central (mismo tamaño exacto) */}
             {Array.isArray(telefonosContacto) && telefonosContacto.length > 0 ? (
               <View
                 style={{
-                  flexDirection: 'row',
-                  flexWrap: 'wrap',
                   gap: 8,
                   marginTop: 12,
                   paddingTop: 10,
@@ -2986,16 +2982,18 @@ export const MainHomeView = ({
                   };
 
                   return (
-                    <React.Fragment key={telItem.id || `tel-central-${tIdx}`}>
+                    <View
+                      key={telItem.id || `tel-central-${tIdx}`}
+                      style={{ flexDirection: 'row', gap: 8, width: '100%' }}
+                    >
                       <TouchableOpacity
                         onPress={() => openExternal(telHref)}
                         activeOpacity={0.82}
                         style={{
-                          flexGrow: 1,
-                          minWidth: '45%',
-                          height: 36,
+                          flex: 1,
+                          height: 44,
                           paddingHorizontal: 10,
-                          borderRadius: 10,
+                          borderRadius: 12,
                           backgroundColor:
                             telItem.tipo === 'EMERGENCIA_132' ? '#DC2626' : '#0369A1',
                           flexDirection: 'row',
@@ -3004,10 +3002,10 @@ export const MainHomeView = ({
                           gap: 6
                         }}
                       >
-                        <Phone size={13} color="#FFFFFF" />
+                        <Phone size={14} color="#FFFFFF" />
                         <Text
                           numberOfLines={1}
-                          style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}
+                          style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}
                         >
                           {`LLAMAR ${rawNum}`}
                         </Text>
@@ -3018,11 +3016,10 @@ export const MainHomeView = ({
                           onPress={() => openExternal(`https://wa.me/${waDigits}`)}
                           activeOpacity={0.82}
                           style={{
-                            flexGrow: 1,
-                            minWidth: '45%',
-                            height: 36,
+                            flex: 1,
+                            height: 44,
                             paddingHorizontal: 10,
-                            borderRadius: 10,
+                            borderRadius: 12,
                             backgroundColor: '#059669',
                             flexDirection: 'row',
                             alignItems: 'center',
@@ -3030,16 +3027,16 @@ export const MainHomeView = ({
                             gap: 6
                           }}
                         >
-                          <MessageSquare size={13} color="#FFFFFF" />
+                          <MessageSquare size={14} color="#FFFFFF" />
                           <Text
                             numberOfLines={1}
-                            style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}
+                            style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}
                           >
                             WHATSAPP
                           </Text>
                         </TouchableOpacity>
                       ) : null}
-                    </React.Fragment>
+                    </View>
                   );
                 })}
               </View>
@@ -3058,10 +3055,10 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? '#0B1120' : '#FFFFFF',
-                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.28)' : 'rgba(15, 23, 42, 0.15)',
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.58)' : 'rgba(255, 255, 255, 0.76)',
+                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.28)' : 'rgba(15, 23, 42, 0.14)',
                 padding: 14,
-                marginBottom: 16
+                marginBottom: 12
               }
             ]}
           >
@@ -3333,7 +3330,7 @@ export const MainHomeView = ({
                     <Text style={styles.consoleLabel}>
                       ¿POR CUÁL CLAVE SE VA A APOYO? {formSupportKey ? `(10-12 x ${formSupportKey})` : '(10-12 x ...)'}
                     </Text>
-                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 6, marginBottom: 8 }}>
                       {CHILEAN_SUPPORT_1012_SUBKEYS.map((sub) => {
                         const isPicked = formSupportKey === sub.key;
                         return (
@@ -3344,16 +3341,18 @@ export const MainHomeView = ({
                               setFormSupportKey(sub.key);
                             }}
                             style={{
-                              paddingHorizontal: 9,
-                              paddingVertical: 6,
+                              width: '23.5%',
+                              height: 36,
                               borderRadius: 9,
                               borderWidth: 1,
+                              alignItems: 'center',
+                              justifyContent: 'center',
                               backgroundColor: isPicked ? '#DC2626' : 'rgba(15,23,42,0.85)',
                               borderColor: isPicked ? '#F87171' : 'rgba(255,255,255,0.14)'
                             }}
                             activeOpacity={0.8}
                           >
-                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>
+                            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }} numberOfLines={1}>
                               {sub.short}
                             </Text>
                           </TouchableOpacity>
@@ -3590,9 +3589,12 @@ export const MainHomeView = ({
                       <TouchableOpacity
                         onPress={() => setCadMapLayer('streets')}
                         style={{
+                          minWidth: 68,
+                          height: 28,
                           paddingHorizontal: 8,
-                          paddingVertical: 4,
                           borderRadius: 6,
+                          alignItems: 'center',
+                          justifyContent: 'center',
                           backgroundColor:
                             cadMapLayer === 'streets' ? '#2563EB' : 'transparent'
                         }}
@@ -3610,9 +3612,12 @@ export const MainHomeView = ({
                       <TouchableOpacity
                         onPress={() => setCadMapLayer('satellite')}
                         style={{
+                          minWidth: 68,
+                          height: 28,
                           paddingHorizontal: 8,
-                          paddingVertical: 4,
                           borderRadius: 6,
+                          alignItems: 'center',
+                          justifyContent: 'center',
                           backgroundColor:
                             cadMapLayer === 'satellite' ? '#2563EB' : 'transparent'
                         }}
@@ -4125,10 +4130,10 @@ export const MainHomeView = ({
                                   style={[
                                     styles.unitSelectChip,
                                     {
-                                      minWidth: 96,
-                                      paddingVertical: 10,
-                                      paddingHorizontal: 10,
-                                      alignItems: 'center'
+                                      height: 74,
+                                      paddingHorizontal: 6,
+                                      alignItems: 'center',
+                                      justifyContent: 'center'
                                     },
                                     isSelected && styles.unitSelectChipActive,
                                     !avail.isAvailable && styles.unitSelectChipDisabled
@@ -4168,10 +4173,16 @@ export const MainHomeView = ({
                                       color: isSelected
                                         ? '#FECACA'
                                         : avail.is08Unit
-                                          ? '#F87171'
+                                          ? isDarkMode
+                                            ? '#F87171'
+                                            : '#B91C1C'
                                           : avail.isBusy
-                                            ? '#FBBF24'
-                                            : '#4ADE80'
+                                            ? isDarkMode
+                                              ? '#FBBF24'
+                                              : '#92400E'
+                                            : isDarkMode
+                                              ? '#4ADE80'
+                                              : '#14532D'
                                     }}
                                   >
                                     {avail.badgeLabel}
@@ -4237,21 +4248,14 @@ export const MainHomeView = ({
         {/* =================================================================== */}
         {/* MODAL PASO 2 CAD: ¿DESPACHAR CLAVE? (PreDispatchConfirmModal.jsx)   */}
         {/* =================================================================== */}
-        <Modal
+        <AnimatedBlurModal
           visible={Boolean(pendingCadKey)}
-          transparent
-          animationType="fade"
           onRequestClose={() => setPendingCadKey(null)}
+          blurPx={18}
+          saturatePct={150}
+          tintColor="rgba(2, 6, 23, 0.72)"
+          overlayStyle={{ padding: 18, justifyContent: 'center', alignItems: 'center' }}
         >
-          <View
-            style={{
-              flex: 1,
-              backgroundColor: 'rgba(2, 6, 23, 0.86)',
-              justifyContent: 'center',
-              alignItems: 'center',
-              padding: 18
-            }}
-          >
             <View
               style={{
                 width: '100%',
@@ -4518,16 +4522,17 @@ export const MainHomeView = ({
                 </View>
               </View>
 
-              {/* Botones Cancelar y Confirmar Pre-Despacho */}
+              {/* Botones Cancelar y Confirmar Pre-Despacho (mismo tamaño exacto) */}
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <TouchableOpacity
                   onPress={() => setPendingCadKey(null)}
                   style={{
                     flex: 1,
-                    paddingVertical: 13,
+                    height: 46,
                     borderRadius: 12,
                     backgroundColor: '#1E293B',
-                    alignItems: 'center'
+                    alignItems: 'center',
+                    justifyContent: 'center'
                   }}
                 >
                   <Text style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '800' }}>
@@ -4539,43 +4544,36 @@ export const MainHomeView = ({
                   disabled={confirmingInitialKey || (hasMultipleCadCompanies && cadActiveCompanies.length === 0)}
                   onPress={handleConfirmInitialCadKey}
                   style={{
-                    flex: 1.5,
-                    paddingVertical: 13,
+                    flex: 1,
+                    height: 46,
                     borderRadius: 12,
                     backgroundColor:
                       confirmingInitialKey || (hasMultipleCadCompanies && cadActiveCompanies.length === 0)
                         ? '#334155'
                         : '#DC2626',
-                    alignItems: 'center'
+                    alignItems: 'center',
+                    justifyContent: 'center'
                   }}
                 >
                   <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' }}>
-                    {confirmingInitialKey ? 'ACTIVANDO...' : 'CONFIRMAR Y CONFIGURAR'}
+                    {confirmingInitialKey ? 'ACTIVANDO...' : 'CONFIRMAR'}
                   </Text>
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
-        </Modal>
+        </AnimatedBlurModal>
 
         {/* =================================================================== */}
         {/* MODAL SENTINEL LINK: SOLICITAR UBICACIÓN GPS (SentinelLinkGeoModal.jsx) */}
         {/* =================================================================== */}
-        <Modal
+        <AnimatedBlurModal
           visible={isSentinelLinkModalOpen}
-          transparent
-          animationType="fade"
           onRequestClose={() => setIsSentinelLinkModalOpen(false)}
+          blurPx={18}
+          saturatePct={150}
+          tintColor="rgba(2, 6, 23, 0.72)"
+          overlayStyle={{ padding: 18, justifyContent: 'center', alignItems: 'center' }}
         >
-          <View
-            style={{
-              flex: 1,
-              backgroundColor: 'rgba(2, 6, 23, 0.86)',
-              justifyContent: 'center',
-              alignItems: 'center',
-              padding: 18
-            }}
-          >
             <View
               style={{
                 width: '100%',
@@ -4777,21 +4775,24 @@ export const MainHomeView = ({
                 </View>
               </View>
 
-              {/* Estado esperando o recibido */}
+              {/* Estado esperando o recibido en tiempo real (con Borde Luminoso Gemini) */}
               {waitingSentinelLinkGeo && !cadAlertanteGeo ? (
                 <View
                   style={{
+                    position: 'relative',
+                    overflow: 'visible',
                     padding: 10,
                     borderRadius: 12,
                     backgroundColor: 'rgba(245, 158, 11, 0.12)',
                     borderWidth: 1,
-                    borderColor: 'rgba(245, 158, 11, 0.35)',
+                    borderColor: 'transparent',
                     flexDirection: 'row',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 8
                   }}
                 >
+                  <GeminiLiveRing variant="telemetry" borderRadius={12} />
                   <Satellite size={15} color="#FBBF24" />
                   <Text style={{ color: '#FDE68A', fontSize: 10, fontWeight: '900' }}>
                     ESPERANDO QUE EL ALERTANTE ABRA EL ENLACE...
@@ -4802,14 +4803,17 @@ export const MainHomeView = ({
               {cadAlertanteGeo ? (
                 <View
                   style={{
+                    position: 'relative',
+                    overflow: 'visible',
                     padding: 12,
                     borderRadius: 14,
                     backgroundColor: 'rgba(8, 47, 73, 0.65)',
                     borderWidth: 1,
-                    borderColor: 'rgba(14, 165, 233, 0.45)',
+                    borderColor: 'transparent',
                     gap: 8
                   }}
                 >
+                  <GeminiLiveRing variant="telemetry" borderRadius={14} />
                   <View
                     style={{
                       flexDirection: 'row',
@@ -4840,15 +4844,16 @@ export const MainHomeView = ({
                       onPress={() => setIsSentinelLinkModalOpen(false)}
                       style={{
                         flex: 1,
-                        paddingVertical: 8,
+                        height: 40,
                         borderRadius: 10,
                         backgroundColor: '#1E293B',
                         borderWidth: 1,
                         borderColor: 'rgba(255,255,255,0.12)',
-                        alignItems: 'center'
+                        alignItems: 'center',
+                        justifyContent: 'center'
                       }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>
                         VER EN MAPA
                       </Text>
                     </TouchableOpacity>
@@ -4856,27 +4861,28 @@ export const MainHomeView = ({
                       onPress={handleCopyAlertanteToEmergencyLocation}
                       style={{
                         flex: 1,
-                        paddingVertical: 8,
+                        height: 40,
                         borderRadius: 10,
                         backgroundColor: '#059669',
-                        alignItems: 'center'
+                        alignItems: 'center',
+                        justifyContent: 'center'
                       }}
                     >
-                      <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}>
-                        COPIAR A EMERGENCIA
+                      <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '900' }}>
+                        USAR UBICACIÓN
                       </Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               ) : null}
 
-              {/* Botones WhatsApp y Enviar SMS */}
+              {/* Botones WhatsApp y Enviar SMS (mismo tamaño exacto) */}
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <TouchableOpacity
                   onPress={handleSendSentinelLinkWhatsApp}
                   style={{
                     flex: 1,
-                    paddingVertical: 12,
+                    height: 44,
                     borderRadius: 12,
                     backgroundColor: '#059669',
                     flexDirection: 'row',
@@ -4896,7 +4902,7 @@ export const MainHomeView = ({
                   onPress={handleSendSentinelLinkSms}
                   style={{
                     flex: 1,
-                    paddingVertical: 12,
+                    height: 44,
                     borderRadius: 12,
                     backgroundColor: '#0284C7',
                     flexDirection: 'row',
@@ -4913,14 +4919,13 @@ export const MainHomeView = ({
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
-        </Modal>
+        </AnimatedBlurModal>
 
         {/* =================================================================== */}
         {/* LISTA DE DESPACHOS ACTIVOS PARA BOMBEROS (SIEMPRE VISIBLE EN PANTALLA) */}
         {/* =================================================================== */}
         {allActiveDispatches.length > 0 ? (
-          <View style={{ gap: 14 }}>
+          <View style={{ gap: 12 }}>
             {allActiveDispatches.length > 1 ? (
               <View
                 style={{
@@ -4973,20 +4978,21 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
-                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.10)' : 'rgba(15, 23, 42, 0.12)',
-                paddingVertical: 32,
-                paddingHorizontal: 20,
-                alignItems: 'center'
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
+                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+                padding: 14,
+                minHeight: 108,
+                alignItems: 'center',
+                justifyContent: 'center'
               }
             ]}
           >
-            <Text style={{ fontSize: 32, marginBottom: 8 }}>🚒</Text>
+            <Text style={{ fontSize: 28, marginBottom: 6 }}>🚒</Text>
             <Text
               style={{
-                color: '#94A3B8',
+                color: isDarkMode ? '#CBD5E1' : '#475569',
                 fontSize: 13,
-                fontWeight: '500',
+                fontWeight: '700',
                 textAlign: 'center'
               }}
             >
@@ -5008,16 +5014,17 @@ export const MainHomeView = ({
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
-              borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.10)' : 'rgba(15, 23, 42, 0.12)',
-              paddingVertical: 32,
-              paddingHorizontal: 20,
-              alignItems: 'center'
+              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
+              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+              padding: 14,
+              minHeight: 108,
+              alignItems: 'center',
+              justifyContent: 'center'
             }
           ]}
         >
-          <Text style={{ fontSize: 32, marginBottom: 8 }}>📄</Text>
-          <Text style={{ color: '#94A3B8', fontSize: 13, fontWeight: '500' }}>
+          <Text style={{ fontSize: 28, marginBottom: 6 }}>📄</Text>
+          <Text style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700' }}>
             Sin Órdenes del Día
           </Text>
         </View>
@@ -5034,11 +5041,11 @@ export const MainHomeView = ({
                 style={[
                   styles.ordenGridCard,
                   {
-                    backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
+                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
                     borderColor: isSeen
-                      ? 'rgba(74, 222, 128, 0.35)'
+                      ? 'rgba(74, 222, 128, 0.42)'
                       : isDarkMode
-                        ? 'rgba(239, 68, 68, 0.10)'
+                        ? 'rgba(255, 255, 255, 0.14)'
                         : 'rgba(15, 23, 42, 0.12)'
                   }
                 ]}
@@ -5161,16 +5168,17 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
-                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.10)' : 'rgba(15, 23, 42, 0.12)',
-                paddingVertical: 32,
-                paddingHorizontal: 20,
-                alignItems: 'center'
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
+                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+                padding: 14,
+                minHeight: 108,
+                alignItems: 'center',
+                justifyContent: 'center'
               }
             ]}
           >
-            <Text style={{ fontSize: 32, marginBottom: 8 }}>🔔</Text>
-            <Text style={{ color: '#94A3B8', fontSize: 13, fontWeight: '600' }}>
+            <Text style={{ fontSize: 28, marginBottom: 6 }}>🔔</Text>
+            <Text style={{ color: isDarkMode ? '#CBD5E1' : '#475569', fontSize: 13, fontWeight: '700', textAlign: 'center' }}>
               No se registran alertas en el muro de comunicaciones.
             </Text>
           </View>
@@ -5230,17 +5238,19 @@ export const MainHomeView = ({
                   style={[
                     styles.glassCard,
                     {
-                      backgroundColor: isDarkMode ? 'rgba(20, 14, 18, 0.94)' : '#FFFFFF',
+                      backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
                       borderColor: isPinned
                         ? '#EF4444'
                         : !isSeen
                           ? '#38BDF8'
                           : isDarkMode
-                            ? 'rgba(239, 68, 68, 0.28)'
-                            : 'rgba(15, 23, 42, 0.14)',
+                            ? 'rgba(255, 255, 255, 0.14)'
+                            : 'rgba(15, 23, 42, 0.12)',
                       borderLeftWidth: 4,
                       borderLeftColor: '#EF4444',
                       padding: 14,
+                      minHeight: 132,
+                      justifyContent: 'space-between',
                       marginBottom: 12
                     }
                   ]}
@@ -5448,17 +5458,19 @@ export const MainHomeView = ({
                 style={[
                   styles.glassCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(18, 12, 16, 0.94)' : '#FFFFFF',
+                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
                     borderColor: isPinned
                       ? '#EF4444'
                       : isSeen
                         ? 'rgba(74, 222, 128, 0.38)'
                         : isDarkMode
-                          ? 'rgba(239, 68, 68, 0.18)'
-                          : 'rgba(15, 23, 42, 0.14)',
+                          ? 'rgba(255, 255, 255, 0.14)'
+                          : 'rgba(15, 23, 42, 0.12)',
                     borderLeftWidth: 4,
                     borderLeftColor: gradeColor,
                     padding: 14,
+                    minHeight: 132,
+                    justifyContent: 'space-between',
                     marginBottom: 12
                   }
                 ]}
@@ -5741,13 +5753,13 @@ export const MainHomeView = ({
                 style={[
                   styles.glassCard,
                   {
-                    backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.95)' : '#FFFFFF',
+                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
                     borderColor: isUnitRequest
                       ? '#F59E0B'
                       : isConfirmed
                         ? '#10B981'
                         : '#0EA5E9',
-                    borderWidth: 1.5,
+                    borderWidth: 1.2,
                     padding: 14,
                     marginBottom: 12
                   }
@@ -5833,10 +5845,16 @@ export const MainHomeView = ({
                     <Text
                       style={{
                         color: isConfirmed
-                          ? '#34D399'
+                          ? isDarkMode
+                            ? '#34D399'
+                            : '#14532D'
                           : isWaiting
-                            ? '#FBBF24'
-                            : '#F87171',
+                            ? isDarkMode
+                              ? '#FBBF24'
+                              : '#92400E'
+                            : isDarkMode
+                              ? '#F87171'
+                              : '#991B1B',
                         fontSize: 9.5,
                         fontWeight: '900'
                       }}
@@ -5962,8 +5980,8 @@ export const MainHomeView = ({
                   </Text>
                 ) : null}
 
-                {/* Botones de Acción de Comandancia */}
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {/* Botones de Acción de Comandancia (mismo alto y diseño uniforme) */}
+                <View style={{ gap: 8 }}>
                   {!isConfirmed ? (
                     <TouchableOpacity
                       disabled={isRespondingInterCorps}
@@ -5972,19 +5990,19 @@ export const MainHomeView = ({
                         await respondToInterCorpsAlert('CONFIRMADA', req);
                       }}
                       style={{
-                        flex: 1,
-                        minWidth: '100%',
+                        width: '100%',
+                        height: 42,
                         backgroundColor: '#10B981',
                         borderColor: '#34D399',
                         borderWidth: 1,
                         borderRadius: 10,
-                        paddingVertical: 10,
                         paddingHorizontal: 12,
-                        alignItems: 'center'
+                        alignItems: 'center',
+                        justifyContent: 'center'
                       }}
                       activeOpacity={0.85}
                     >
-                      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>
+                      <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }} numberOfLines={1}>
                         {isUnitRequest
                           ? `✅ CONFIRMAR APOYO (DESPACHAR ${req.idCarroSolicitado || 'UNIDAD'})`
                           : '✅ CONFIRMAR APOYO'}
@@ -5992,49 +6010,55 @@ export const MainHomeView = ({
                     </TouchableOpacity>
                   ) : null}
 
-                  <TouchableOpacity
-                    disabled={isRespondingInterCorps}
-                    onPress={async () => {
-                      triggerHaptic('medium');
-                      await respondToInterCorpsAlert('EN_ESPERA', req);
-                    }}
-                    style={{
-                      flex: 1,
-                      backgroundColor: isWaiting ? '#D97706' : 'rgba(245, 158, 11, 0.20)',
-                      borderColor: '#F59E0B',
-                      borderWidth: 1,
-                      borderRadius: 8,
-                      paddingVertical: 8,
-                      alignItems: 'center'
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}>
-                      {isUnitRequest ? '⏳ INDICAR QUE ESPEREN' : '⏳ EN ESPERA'}
-                    </Text>
-                  </TouchableOpacity>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <TouchableOpacity
+                      disabled={isRespondingInterCorps}
+                      onPress={async () => {
+                        triggerHaptic('medium');
+                        await respondToInterCorpsAlert('EN_ESPERA', req);
+                      }}
+                      style={{
+                        flex: 1,
+                        height: 42,
+                        backgroundColor: isWaiting ? '#D97706' : 'rgba(245, 158, 11, 0.20)',
+                        borderColor: '#F59E0B',
+                        borderWidth: 1,
+                        borderRadius: 10,
+                        paddingHorizontal: 8,
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }} numberOfLines={1}>
+                        {isUnitRequest ? '⏳ EN ESPERA' : '⏳ EN ESPERA'}
+                      </Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    disabled={isRespondingInterCorps}
-                    onPress={async () => {
-                      triggerHaptic('medium');
-                      await respondToInterCorpsAlert('RECHAZADA', req);
-                    }}
-                    style={{
-                      flex: 1,
-                      backgroundColor: isRejected ? '#DC2626' : 'rgba(239, 68, 68, 0.20)',
-                      borderColor: '#EF4444',
-                      borderWidth: 1,
-                      borderRadius: 8,
-                      paddingVertical: 8,
-                      alignItems: 'center'
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}>
-                      ❌ RECHAZAR
-                    </Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      disabled={isRespondingInterCorps}
+                      onPress={async () => {
+                        triggerHaptic('medium');
+                        await respondToInterCorpsAlert('RECHAZADA', req);
+                      }}
+                      style={{
+                        flex: 1,
+                        height: 42,
+                        backgroundColor: isRejected ? '#DC2626' : 'rgba(239, 68, 68, 0.20)',
+                        borderColor: '#EF4444',
+                        borderWidth: 1,
+                        borderRadius: 10,
+                        paddingHorizontal: 8,
+                        alignItems: 'center',
+                        justifyContent: 'center'
+                      }}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }} numberOfLines={1}>
+                        ❌ RECHAZAR
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               </View>
             );
@@ -6046,11 +6070,11 @@ export const MainHomeView = ({
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.94)' : '#FFFFFF',
+              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
               borderColor: 'rgba(239, 68, 68, 0.35)',
               borderWidth: 1.2,
               padding: 14,
-              marginBottom: 16
+              marginBottom: 12
             }
           ]}
         >
@@ -6408,50 +6432,50 @@ export const MainHomeView = ({
         switch (cleanStatus) {
           case 'ASISTE':
             return {
-              bg: 'rgba(10, 62, 46, 0.84)',
-              border: 'rgba(16, 185, 129, 0.50)',
+              bg: 'rgba(10, 62, 46, 0.54)',
+              border: 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ ASISTE'
             };
           case 'CDS':
             return {
-              bg: 'rgba(10, 62, 46, 0.84)',
-              border: 'rgba(16, 185, 129, 0.50)',
+              bg: 'rgba(10, 62, 46, 0.54)',
+              border: 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ CDS'
             };
           case 'FALTA':
             return {
-              bg: 'rgba(78, 18, 24, 0.84)',
-              border: 'rgba(239, 68, 68, 0.50)',
+              bg: 'rgba(78, 18, 24, 0.54)',
+              border: 'rgba(239, 68, 68, 0.45)',
               badge: '#EF4444',
               text: '✗ FALTA'
             };
           case 'PERMISO':
             return {
-              bg: 'rgba(82, 44, 12, 0.84)',
-              border: 'rgba(245, 158, 11, 0.50)',
+              bg: 'rgba(82, 44, 12, 0.54)',
+              border: 'rgba(245, 158, 11, 0.45)',
               badge: '#F59E0B',
               text: '✗ PERMISO'
             };
           case 'LICENCIA':
             return {
-              bg: 'rgba(14, 42, 82, 0.84)',
-              border: 'rgba(59, 130, 246, 0.50)',
+              bg: 'rgba(14, 42, 82, 0.54)',
+              border: 'rgba(59, 130, 246, 0.45)',
               badge: '#3B82F6',
               text: '✗ LICENCIA'
             };
           case 'SUSPENDIDO':
             return {
-              bg: 'rgba(56, 20, 86, 0.84)',
-              border: 'rgba(139, 92, 246, 0.50)',
+              bg: 'rgba(56, 20, 86, 0.54)',
+              border: 'rgba(139, 92, 246, 0.45)',
               badge: '#8B5CF6',
               text: 'SUSPENDIDO'
             };
           default:
             return {
-              bg: 'rgba(30, 41, 59, 0.86)',
-              border: 'rgba(255,255,255,0.18)',
+              bg: 'rgba(14, 18, 30, 0.56)',
+              border: 'rgba(255,255,255,0.16)',
               badge: '#94A3B8',
               text: cleanStatus
             };
@@ -6460,44 +6484,44 @@ export const MainHomeView = ({
         switch (cleanStatus) {
           case 'ASISTE':
             return {
-              bg: 'rgba(209, 250, 229, 0.88)',
-              border: 'rgba(16, 185, 129, 0.48)',
-              badge: '#059669',
+              bg: 'rgba(209, 250, 229, 0.62)',
+              border: 'rgba(22, 163, 74, 0.52)',
+              badge: '#14532D',
               text: '✓ ASISTE'
             };
           case 'CDS':
             return {
-              bg: 'rgba(209, 250, 229, 0.88)',
-              border: 'rgba(16, 185, 129, 0.48)',
-              badge: '#059669',
+              bg: 'rgba(209, 250, 229, 0.62)',
+              border: 'rgba(22, 163, 74, 0.52)',
+              badge: '#14532D',
               text: '✓ CDS'
             };
           case 'FALTA':
             return {
-              bg: 'rgba(254, 226, 226, 0.88)',
-              border: 'rgba(239, 68, 68, 0.48)',
-              badge: '#DC2626',
+              bg: 'rgba(254, 226, 226, 0.64)',
+              border: 'rgba(239, 68, 68, 0.52)',
+              badge: '#991B1B',
               text: '✗ FALTA'
             };
           case 'PERMISO':
             return {
-              bg: 'rgba(254, 243, 199, 0.88)',
-              border: 'rgba(245, 158, 11, 0.48)',
-              badge: '#D97706',
+              bg: 'rgba(254, 243, 199, 0.66)',
+              border: 'rgba(245, 158, 11, 0.52)',
+              badge: '#92400E',
               text: '✗ PERMISO'
             };
           case 'LICENCIA':
             return {
-              bg: 'rgba(219, 234, 254, 0.88)',
-              border: 'rgba(59, 130, 246, 0.48)',
-              badge: '#2563EB',
+              bg: 'rgba(219, 234, 254, 0.66)',
+              border: 'rgba(59, 130, 246, 0.52)',
+              badge: '#1E40AF',
               text: '✗ LICENCIA'
             };
           default:
             return {
-              bg: 'rgba(243, 232, 255, 0.88)',
-              border: 'rgba(139, 92, 246, 0.48)',
-              badge: '#7C3AED',
+              bg: 'rgba(243, 232, 255, 0.66)',
+              border: 'rgba(139, 92, 246, 0.52)',
+              badge: '#6B21A8',
               text: cleanStatus
             };
         }
@@ -6518,17 +6542,18 @@ export const MainHomeView = ({
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
               borderColor:
                 isDecemberVotingWindow && selectedAttendanceCycleView === 'current'
                   ? 'rgba(239, 68, 68, 0.55)'
                   : isDarkMode
-                    ? 'rgba(255, 255, 255, 0.15)'
+                    ? 'rgba(255, 255, 255, 0.14)'
                     : 'rgba(15, 23, 42, 0.12)',
-              borderRadius: 24,
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              marginBottom: 14
+              borderRadius: 20,
+              padding: 14,
+              minHeight: 96,
+              justifyContent: 'center',
+              marginBottom: 12
             }
           ]}
         >
@@ -6650,17 +6675,18 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : 'rgba(255, 255, 255, 0.94)',
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
                 borderColor:
                   selectedAttendanceCycleView === 'previous'
                     ? 'rgba(239, 68, 68, 0.55)'
                     : isDarkMode
-                      ? 'rgba(255, 255, 255, 0.15)'
+                      ? 'rgba(255, 255, 255, 0.14)'
                       : 'rgba(15, 23, 42, 0.12)',
-                borderRadius: 24,
-                paddingHorizontal: 14,
-                paddingVertical: 12,
-                marginBottom: 14
+                borderRadius: 20,
+                padding: 14,
+                minHeight: 96,
+                justifyContent: 'center',
+                marginBottom: 12
               }
             ]}
           >
@@ -6685,8 +6711,8 @@ export const MainHomeView = ({
                   <View style={{ flexDirection: 'row', gap: 4, marginTop: 4 }}>
                     <View
                       style={{
-                        backgroundColor: prevCycleStats.porcentaje >= 30 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                        borderColor: prevCycleStats.porcentaje >= 30 ? '#10B981' : '#EF4444',
+                        backgroundColor: prevCycleStats.porcentaje >= 30 ? 'rgba(16, 185, 129, 0.18)' : 'rgba(239, 68, 68, 0.15)',
+                        borderColor: prevCycleStats.porcentaje >= 30 ? (isDarkMode ? '#10B981' : '#15803D') : '#EF4444',
                         borderWidth: 1,
                         borderRadius: 4,
                         paddingHorizontal: 5,
@@ -6695,7 +6721,7 @@ export const MainHomeView = ({
                     >
                       <Text
                         style={{
-                          color: prevCycleStats.porcentaje >= 30 ? '#10B981' : '#EF4444',
+                          color: prevCycleStats.porcentaje >= 30 ? (isDarkMode ? '#10B981' : '#14532D') : '#DC2626',
                           fontSize: 8,
                           fontWeight: '800'
                         }}
@@ -6705,8 +6731,8 @@ export const MainHomeView = ({
                     </View>
                     <View
                       style={{
-                        backgroundColor: prevCycleStats.porcentaje >= 40 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-                        borderColor: prevCycleStats.porcentaje >= 40 ? '#10B981' : '#EF4444',
+                        backgroundColor: prevCycleStats.porcentaje >= 40 ? 'rgba(16, 185, 129, 0.18)' : 'rgba(239, 68, 68, 0.15)',
+                        borderColor: prevCycleStats.porcentaje >= 40 ? (isDarkMode ? '#10B981' : '#15803D') : '#EF4444',
                         borderWidth: 1,
                         borderRadius: 4,
                         paddingHorizontal: 5,
@@ -6715,7 +6741,7 @@ export const MainHomeView = ({
                     >
                       <Text
                         style={{
-                          color: prevCycleStats.porcentaje >= 40 ? '#10B981' : '#EF4444',
+                          color: prevCycleStats.porcentaje >= 40 ? (isDarkMode ? '#10B981' : '#14532D') : '#DC2626',
                           fontSize: 8,
                           fontWeight: '800'
                         }}
@@ -6767,101 +6793,110 @@ export const MainHomeView = ({
           </TouchableOpacity>
         ) : null}
 
-        {/* Fila HISTORIAL + Botones Aprobados / Por aprobar + Sincronizar */}
-        <View style={styles.historialHeaderRow}>
-          <View style={styles.historialLeftGroup}>
+        {/* Encabezado HISTORIAL a la izquierda y Sincronizar arriba de Por aprobar a la derecha */}
+        <View style={styles.historialHeaderBlock}>
+          <View style={styles.historialTopRow}>
             <Text style={[styles.historialTitle, { color: isDarkMode ? '#FFFFFF' : '#0F172A' }]}>
               {isDecemberVotingWindow ? `HISTORIAL ${activeHistoryCycleYear}` : 'HISTORIAL'}
             </Text>
 
-            <View
+            <TouchableOpacity
               style={[
-                styles.historyFilterPillGroup,
+                styles.sincronizarBtn,
                 {
-                  backgroundColor: isDarkMode
-                    ? 'rgba(15, 23, 42, 0.75)'
-                    : 'rgba(226, 232, 240, 0.85)',
-                  borderColor: isDarkMode
-                    ? 'rgba(255, 255, 255, 0.14)'
-                    : 'rgba(15, 23, 42, 0.12)'
+                  backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.14)' : 'rgba(239, 68, 68, 0.10)',
+                  borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.34)' : 'rgba(220, 38, 38, 0.35)'
                 }
               ]}
+              onPress={() => {
+                triggerHaptic('medium');
+                refreshAttendance();
+              }}
+              disabled={isAttendanceLoading}
+              activeOpacity={0.75}
             >
-              <TouchableOpacity
-                style={[
-                  styles.historyFilterBtn,
-                  attendanceHistoryFilter === 'aprobados' && styles.historyFilterBtnActiveApproved
-                ]}
-                onPress={() => {
-                  triggerHaptic('medium');
-                  setAttendanceHistoryFilter('aprobados');
-                }}
-                activeOpacity={0.8}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.historyFilterBtnText,
-                    {
-                      color:
-                        attendanceHistoryFilter === 'aprobados'
-                          ? '#FFFFFF'
-                          : isDarkMode
-                            ? '#94A3B8'
-                            : '#475569'
-                    }
-                  ]}
-                >
-                  Aprobados
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.historyFilterBtn,
-                  attendanceHistoryFilter === 'por_aprobar' && styles.historyFilterBtnActivePending
-                ]}
-                onPress={() => {
-                  triggerHaptic('medium');
-                  setAttendanceHistoryFilter('por_aprobar');
-                }}
-                activeOpacity={0.8}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.historyFilterBtnText,
-                    {
-                      color:
-                        attendanceHistoryFilter === 'por_aprobar'
-                          ? '#FFFFFF'
-                          : isDarkMode
-                            ? '#94A3B8'
-                            : '#475569'
-                    }
-                  ]}
-                >
-                  Por aprobar
-                  {pendingApprovalHistory.length > 0 ? ` (${pendingApprovalHistory.length})` : ''}
-                </Text>
-              </TouchableOpacity>
-            </View>
+              <RefreshCw size={12.5} color="#EF4444" style={{ marginRight: 5 }} />
+              <Text style={styles.sincronizarText} numberOfLines={1}>
+                {isAttendanceLoading ? 'Sincronizando...' : 'Sincronizar'}
+              </Text>
+            </TouchableOpacity>
           </View>
 
-          <TouchableOpacity
-            style={styles.sincronizarBtn}
-            onPress={() => {
-              triggerHaptic('medium');
-              refreshAttendance();
-            }}
-            disabled={isAttendanceLoading}
-            activeOpacity={0.7}
+          <View
+            style={[
+              styles.historyFilterPillGroup,
+              {
+                backgroundColor: isDarkMode
+                  ? 'rgba(15, 23, 42, 0.62)'
+                  : 'rgba(226, 232, 240, 0.85)',
+                borderColor: isDarkMode
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : 'rgba(15, 23, 42, 0.12)'
+              }
+            ]}
           >
-            <RefreshCw size={12.5} color="#EF4444" style={{ marginRight: 4 }} />
-            <Text style={styles.sincronizarText} numberOfLines={1}>
-              {isAttendanceLoading ? 'Sincronizando...' : 'Sincronizar'}
-            </Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.historyFilterBtn,
+                attendanceHistoryFilter === 'aprobados' &&
+                  (isDarkMode
+                    ? styles.historyFilterBtnActiveApproved
+                    : { backgroundColor: '#15803D' })
+              ]}
+              onPress={() => {
+                triggerHaptic('medium');
+                setAttendanceHistoryFilter('aprobados');
+              }}
+              activeOpacity={0.8}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.historyFilterBtnText,
+                  {
+                    color:
+                      attendanceHistoryFilter === 'aprobados'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#94A3B8'
+                          : '#475569'
+                  }
+                ]}
+              >
+                Aprobados
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.historyFilterBtn,
+                attendanceHistoryFilter === 'por_aprobar' && styles.historyFilterBtnActivePending
+              ]}
+              onPress={() => {
+                triggerHaptic('medium');
+                setAttendanceHistoryFilter('por_aprobar');
+              }}
+              activeOpacity={0.8}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.historyFilterBtnText,
+                  {
+                    color:
+                      attendanceHistoryFilter === 'por_aprobar'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#94A3B8'
+                          : '#475569'
+                  }
+                ]}
+              >
+                Por aprobar
+                {pendingApprovalHistory.length > 0 ? ` (${pendingApprovalHistory.length})` : ''}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {displayedHistory.length === 0 ? (
@@ -6869,11 +6904,12 @@ export const MainHomeView = ({
             style={[
               styles.glassCard,
               {
-                backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
-                borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.10)' : 'rgba(15, 23, 42, 0.12)',
-                paddingVertical: 32,
-                paddingHorizontal: 20,
-                alignItems: 'center'
+                backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
+                borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+                padding: 14,
+                minHeight: 108,
+                alignItems: 'center',
+                justifyContent: 'center'
               }
             ]}
           >
@@ -6967,6 +7003,46 @@ export const MainHomeView = ({
 
     const getFirefighterStatusStyle = (est) => {
       const s = String(est || '0-8').trim().toUpperCase();
+      if (!isDarkMode) {
+        switch (s) {
+          case '0-9':
+            return {
+              color: '#14532D',
+              bg: '#DCFCE7',
+              border: 'rgba(22, 163, 74, 0.55)'
+            };
+          case 'PERMISO':
+            return {
+              color: '#9A3412',
+              bg: '#FFEDD5',
+              border: 'rgba(234, 88, 12, 0.50)'
+            };
+          case 'LICENCIA':
+            return {
+              color: '#075985',
+              bg: '#E0F2FE',
+              border: 'rgba(2, 132, 199, 0.50)'
+            };
+          case 'CDS':
+            return {
+              color: '#854D0E',
+              bg: '#FEF9C3',
+              border: 'rgba(202, 138, 4, 0.55)'
+            };
+          case 'SUSPENDIDO':
+            return {
+              color: '#6B21A8',
+              bg: '#F3E8FF',
+              border: 'rgba(147, 51, 234, 0.50)'
+            };
+          default:
+            return {
+              color: '#991B1B',
+              bg: '#FEE2E2',
+              border: 'rgba(220, 38, 38, 0.52)'
+            };
+        }
+      }
       switch (s) {
         case '0-9':
           return {
@@ -7040,15 +7116,16 @@ export const MainHomeView = ({
           </View>
         ) : null}
 
-        {/* Tarjeta Superior En Servicio (0-9) idéntica a DisponiblesTab en TabScreens.kt */}
+        {/* Tarjeta Superior En Servicio (0-9) */}
         <View
           style={[
             styles.glassCard,
             {
-              backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
-              borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.10)' : 'rgba(15, 23, 42, 0.12)',
-              padding: 16,
-              marginBottom: 14,
+              backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.56)' : 'rgba(255, 255, 255, 0.76)',
+              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.14)' : 'rgba(15, 23, 42, 0.12)',
+              padding: 14,
+              minHeight: 68,
+              marginBottom: 12,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between'
@@ -7056,7 +7133,7 @@ export const MainHomeView = ({
           ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Users size={20} color="#4ADE80" />
+            <Users size={20} color={isDarkMode ? '#4ADE80' : '#15803D'} />
             <Text
               style={{
                 color: isDarkMode ? '#FFFFFF' : '#0F172A',
@@ -7071,15 +7148,21 @@ export const MainHomeView = ({
 
           <View
             style={{
-              backgroundColor: 'rgba(22, 101, 52, 0.40)',
-              borderColor: 'rgba(74, 222, 128, 0.40)',
+              backgroundColor: isDarkMode ? 'rgba(22, 101, 52, 0.40)' : '#DCFCE7',
+              borderColor: isDarkMode ? 'rgba(74, 222, 128, 0.40)' : 'rgba(22, 163, 74, 0.58)',
               borderWidth: 1,
               borderRadius: 12,
               paddingHorizontal: 12,
               paddingVertical: 4
             }}
           >
-            <Text style={{ color: '#4ADE80', fontSize: 14, fontWeight: '900' }}>
+            <Text
+              style={{
+                color: isDarkMode ? '#4ADE80' : '#14532D',
+                fontSize: 14,
+                fontWeight: '900'
+              }}
+            >
               {active09Count}
             </Text>
           </View>
@@ -7098,9 +7181,9 @@ export const MainHomeView = ({
                 style={[
                   styles.dispGridCard,
                   {
-                    backgroundColor: isDarkMode ? '#120A0A' : '#FFFFFF',
+                    backgroundColor: isDarkMode ? 'rgba(14, 18, 30, 0.54)' : 'rgba(255, 255, 255, 0.74)',
                     borderColor: isDarkMode
-                      ? 'rgba(239, 68, 68, 0.10)'
+                      ? 'rgba(255, 255, 255, 0.14)'
                       : 'rgba(15, 23, 42, 0.12)'
                   }
                 ]}
@@ -7196,8 +7279,17 @@ export const MainHomeView = ({
       </View>
 
       {/* ===================================================================== */}
-      {/* CABECERA FIJA SUPERIOR V2 (TopAppBarView en MainScreen.kt)            */}
+      {/* CORTINA DE BLUR PROGRESIVO SUPERIOR + CABECERA FLOTANTE LIQUID GLASS  */}
       {/* ===================================================================== */}
+      <ProgressiveBlurEdge
+        direction="top"
+        height={216}
+        isDarkMode={isDarkMode}
+        maxBlurPx={20}
+        tintAlpha={isDarkMode ? 0.60 : 0.68}
+        zIndex={32}
+      />
+
       <View style={styles.fixedHeaderSection}>
         {/* Logo SENTINEL ONE centrado sin texto adicional */}
         <View style={styles.v2BrandHeader}>
@@ -7283,149 +7375,9 @@ export const MainHomeView = ({
                 </Text>
               </View>
             </TouchableOpacity>
-
-            {/* Botones 09 y 08 (54x44, borderRadius: 8) o Estado Especial (Doble toque en LICENCIA / CDS / PERMISO habilita cambio a 0-8 o 0-9) */}
-            <View ref={tourStatusRef} collapsable={false}>
-            {isRestrictedStatus && !(isRemovableRestrictedStatus && unlockRestrictedToggle) ? (
-              isRemovableRestrictedStatus ? (
-                <TouchableOpacity
-                  style={[
-                    styles.restrictedStatusPill,
-                    {
-                      backgroundColor:
-                        userEstado === 'PERMISO'
-                          ? '#FF9500'
-                          : userEstado === 'LICENCIA'
-                            ? '#34A8DF'
-                            : '#D1A100'
-                    }
-                  ]}
-                  onPress={() => {
-                    const now = Date.now();
-                    const delta = now - lastRestrictedTapTsRef.current;
-                    if (delta >= 40 && delta <= 480) {
-                      lastRestrictedTapTsRef.current = 0;
-                      triggerHaptic('heavy');
-                      setUnlockRestrictedToggle(true);
-                      if (unlockRestrictedTimerRef.current) {
-                        clearTimeout(unlockRestrictedTimerRef.current);
-                      }
-                      unlockRestrictedTimerRef.current = setTimeout(() => {
-                        setUnlockRestrictedToggle(false);
-                        unlockRestrictedTimerRef.current = null;
-                      }, 10000);
-                    } else {
-                      lastRestrictedTapTsRef.current = now;
-                      triggerHaptic('medium');
-                    }
-                  }}
-                  activeOpacity={0.82}
-                >
-                  <Text style={styles.restrictedStatusPillText}>{userEstado}</Text>
-                </TouchableOpacity>
-              ) : (
-                <View
-                  style={[
-                    styles.restrictedStatusPill,
-                    {
-                      backgroundColor: '#8E24AA'
-                    }
-                  ]}
-                >
-                  <Text style={styles.restrictedStatusPillText}>{userEstado}</Text>
-                </View>
-              )
-            ) : (
-              <View style={styles.toggle0908Container}>
-                <TouchableOpacity
-                  style={[
-                    styles.btn0908Base,
-                    is09
-                      ? {
-                          backgroundColor: '#00B050',
-                          borderColor: '#00B050'
-                        }
-                      : {
-                          backgroundColor: 'rgba(0, 176, 80, 0.15)',
-                          borderColor: 'rgba(0, 176, 80, 0.50)'
-                        }
-                  ]}
-                  onPress={() => {
-                    if (inService) return;
-                    triggerHaptic('medium');
-                    if (unlockRestrictedTimerRef.current) {
-                      clearTimeout(unlockRestrictedTimerRef.current);
-                      unlockRestrictedTimerRef.current = null;
-                    }
-                    setUnlockRestrictedToggle(false);
-                    updateStatus('0-9');
-                  }}
-                  disabled={inService}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.btn0908Text,
-                      {
-                        color: is09
-                          ? '#FFFFFF'
-                          : isDarkMode
-                            ? 'rgba(255, 255, 255, 0.60)'
-                            : '#00B050'
-                      }
-                    ]}
-                  >
-                    09
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[
-                    styles.btn0908Base,
-                    is08
-                      ? {
-                          backgroundColor: '#FF3B30',
-                          borderColor: '#FF3B30'
-                        }
-                      : {
-                          backgroundColor: 'rgba(255, 59, 48, 0.15)',
-                          borderColor: 'rgba(255, 59, 48, 0.50)'
-                        }
-                  ]}
-                  onPress={() => {
-                    if (inService) return;
-                    triggerHaptic('medium');
-                    if (unlockRestrictedTimerRef.current) {
-                      clearTimeout(unlockRestrictedTimerRef.current);
-                      unlockRestrictedTimerRef.current = null;
-                    }
-                    setUnlockRestrictedToggle(false);
-                    updateStatus('0-8');
-                  }}
-                  disabled={inService}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.btn0908Text,
-                      {
-                        color: is08
-                          ? '#FFFFFF'
-                          : isDarkMode
-                            ? 'rgba(255, 255, 255, 0.60)'
-                            : '#FF3B30'
-                      }
-                    ]}
-                  >
-                    08
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-            </View>
           </View>
 
-          {/* Divisor horizontal + Título alineado a la izquierda (MainScreen.kt líneas 726-760) */}
+          {/* Divisor horizontal + Fila inferior con Título de Pestaña a la izquierda y Botones 09/08 a la derecha */}
           <View
             style={[
               styles.topCardDivider,
@@ -7436,11 +7388,157 @@ export const MainHomeView = ({
               }
             ]}
           />
-          {renderTabHeaderTitle(currentTab)}
+
+          <View style={styles.sectionFooterRow}>
+            {renderTabHeaderTitle(currentTab)}
+
+            <View ref={tourStatusRef} collapsable={false} style={styles.footerStatusRight}>
+              {isRestrictedStatus && !(isRemovableRestrictedStatus && unlockRestrictedToggle) ? (
+                isRemovableRestrictedStatus ? (
+                  <TouchableOpacity
+                    style={[
+                      styles.restrictedStatusPill,
+                      {
+                        backgroundColor:
+                          userEstado === 'PERMISO'
+                            ? '#FF9500'
+                            : userEstado === 'LICENCIA'
+                              ? '#34A8DF'
+                              : '#D1A100'
+                      }
+                    ]}
+                    onPress={() => {
+                      const now = Date.now();
+                      const delta = now - lastRestrictedTapTsRef.current;
+                      if (delta >= 40 && delta <= 480) {
+                        lastRestrictedTapTsRef.current = 0;
+                        triggerHaptic('heavy');
+                        setUnlockRestrictedToggle(true);
+                        if (unlockRestrictedTimerRef.current) {
+                          clearTimeout(unlockRestrictedTimerRef.current);
+                        }
+                        unlockRestrictedTimerRef.current = setTimeout(() => {
+                          setUnlockRestrictedToggle(false);
+                          unlockRestrictedTimerRef.current = null;
+                        }, 10000);
+                      } else {
+                        lastRestrictedTapTsRef.current = now;
+                        triggerHaptic('medium');
+                      }
+                    }}
+                    activeOpacity={0.82}
+                  >
+                    <Text style={styles.restrictedStatusPillText}>{userEstado}</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <View
+                    style={[
+                      styles.restrictedStatusPill,
+                      {
+                        backgroundColor: '#8E24AA'
+                      }
+                    ]}
+                  >
+                    <Text style={styles.restrictedStatusPillText}>{userEstado}</Text>
+                  </View>
+                )
+              ) : (
+                <View style={styles.toggle0908Container}>
+                  <TouchableOpacity
+                    style={[
+                      styles.btn0908Base,
+                      is09
+                        ? {
+                            backgroundColor: isDarkMode ? '#00B050' : '#15803D',
+                            borderColor: isDarkMode ? '#00B050' : '#166534'
+                          }
+                        : {
+                            backgroundColor: isDarkMode
+                              ? 'rgba(0, 176, 80, 0.15)'
+                              : 'rgba(21, 128, 61, 0.16)',
+                            borderColor: isDarkMode
+                              ? 'rgba(0, 176, 80, 0.50)'
+                              : 'rgba(21, 128, 61, 0.58)'
+                          }
+                    ]}
+                    onPress={() => {
+                      if (inService) return;
+                      triggerHaptic('medium');
+                      if (unlockRestrictedTimerRef.current) {
+                        clearTimeout(unlockRestrictedTimerRef.current);
+                        unlockRestrictedTimerRef.current = null;
+                      }
+                      setUnlockRestrictedToggle(false);
+                      updateStatus('0-9');
+                    }}
+                    disabled={inService}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.btn0908Text,
+                        {
+                          color: is09
+                            ? '#FFFFFF'
+                            : isDarkMode
+                              ? 'rgba(255, 255, 255, 0.60)'
+                              : '#14532D'
+                        }
+                      ]}
+                    >
+                      09
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[
+                      styles.btn0908Base,
+                      is08
+                        ? {
+                            backgroundColor: '#FF3B30',
+                            borderColor: '#FF3B30'
+                          }
+                        : {
+                            backgroundColor: 'rgba(255, 59, 48, 0.15)',
+                            borderColor: 'rgba(255, 59, 48, 0.50)'
+                          }
+                    ]}
+                    onPress={() => {
+                      if (inService) return;
+                      triggerHaptic('medium');
+                      if (unlockRestrictedTimerRef.current) {
+                        clearTimeout(unlockRestrictedTimerRef.current);
+                        unlockRestrictedTimerRef.current = null;
+                      }
+                      setUnlockRestrictedToggle(false);
+                      updateStatus('0-8');
+                    }}
+                    disabled={inService}
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.btn0908Text,
+                        {
+                          color: is08
+                            ? '#FFFFFF'
+                            : isDarkMode
+                              ? 'rgba(255, 255, 255, 0.60)'
+                              : '#FF3B30'
+                        }
+                      ]}
+                    >
+                      08
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          </View>
         </View>
       </View>
 
-      {/* Cuerpo desplazable con transición horizontal limpia (translateX + opacity sin scale) */}
+      {/* Cuerpo desplazable de borde a borde: las tarjetas pasan físicamente por detrás de la tarjeta superior y de la barra inferior recibiendo desenfoque óptico real */}
       <View style={styles.scrollBodyViewport}>
         <View
           ref={tourActivityRef}
@@ -7448,9 +7546,9 @@ export const MainHomeView = ({
           pointerEvents="none"
           style={{
             position: 'absolute',
-            top: 48,
-            left: 0,
-            right: 0,
+            top: 224,
+            left: 14,
+            right: 14,
             height: 176
           }}
         />
@@ -7463,11 +7561,70 @@ export const MainHomeView = ({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
         >
+          {/* Capa sticky interna al ScrollView para que cada tarjeta Liquid Glass desenfoque ópticamente el escudo institucional y el resplandor de fondo */}
+          {Platform.OS === 'web' ? (
+            <div
+              style={{
+                position: 'sticky',
+                top: 0,
+                height: 0,
+                width: '100%',
+                overflow: 'visible',
+                pointerEvents: 'none',
+                zIndex: 0
+              }}
+            >
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  height: '100vh',
+                  marginTop: -(Platform.OS === 'ios' ? 236 : 230),
+                  pointerEvents: 'none',
+                  overflow: 'visible'
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: '-12%',
+                    top: '28%',
+                    width: 280,
+                    height: 280,
+                    borderRadius: '50%',
+                    background: isDarkMode
+                      ? 'radial-gradient(circle, rgba(220,38,38,0.16) 0%, rgba(220,38,38,0) 70%)'
+                      : 'radial-gradient(circle, rgba(220,38,38,0.10) 0%, rgba(220,38,38,0) 70%)'
+                  }}
+                />
+                {logoUrl ? (
+                  <img
+                    src={logoUrl}
+                    alt=""
+                    draggable={false}
+                    style={{
+                      position: 'absolute',
+                      right: -34,
+                      bottom: 98,
+                      width: 240,
+                      height: 240,
+                      objectFit: 'contain',
+                      opacity: isDarkMode ? 0.16 : 0.13
+                    }}
+                  />
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           <Animated.View
-            style={{
-              opacity: tabFadeAnim,
-              transform: [{ translateX: tabSlideAnim }]
-            }}
+            style={[
+              {
+                opacity: tabFadeAnim,
+                zIndex: 2
+              },
+              isTabAnimating ? { transform: [{ translateX: tabSlideAnim }] } : null
+            ]}
           >
             {currentTab === 'actividad' && renderActividadTab()}
             {currentTab === 'ordenes' && renderOrdenesTab()}
@@ -7579,8 +7736,16 @@ export const MainHomeView = ({
       />
 
       {/* ===================================================================== */}
-      {/* BARRA DE NAVEGACIÓN INFERIOR V2 (BottomNavigationBarView MainScreen.kt)*/}
+      {/* CORTINA DE BLUR PROGRESIVO INFERIOR + BARRA DE NAVEGACIÓN LIQUID GLASS */}
       {/* ===================================================================== */}
+      <ProgressiveBlurEdge
+        direction="bottom"
+        height={122}
+        isDarkMode={isDarkMode}
+        maxBlurPx={22}
+        tintAlpha={0.80}
+        zIndex={42}
+      />
       <View style={styles.v2BottomBarContainer}>
         <View
           ref={tourBottomBarRef}
@@ -7588,8 +7753,19 @@ export const MainHomeView = ({
           style={[
             styles.v2BottomBar,
             {
-              backgroundColor: isDarkMode ? '#000000' : '#FFFFFF',
-              borderColor: isDarkMode ? '#450A0A' : 'rgba(15, 23, 42, 0.12)'
+              backgroundColor: isDarkMode
+                ? 'rgba(12, 16, 28, 0.62)'
+                : 'rgba(255, 255, 255, 0.68)',
+              borderColor: isDarkMode
+                ? 'rgba(248, 113, 113, 0.30)'
+                : 'rgba(15, 23, 42, 0.12)',
+              ...(Platform.OS === 'web'
+                ? {
+                    boxShadow: isDarkMode
+                      ? '0 14px 34px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.15)'
+                      : '0 12px 28px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85)'
+                  }
+                : {})
             }
           ]}
         >
@@ -8299,7 +8475,7 @@ export const MainHomeView = ({
 const styles = StyleSheet.create({
   mainContainer: {
     flex: 1,
-    paddingTop: Platform.OS === 'ios' ? 44 : 42
+    position: 'relative'
   },
   institutionalWatermark: {
     position: 'absolute',
@@ -8317,18 +8493,17 @@ const styles = StyleSheet.create({
     height: 280
   },
   fixedHeaderSection: {
+    position: 'absolute',
+    top: Platform.OS === 'ios' ? 44 : 42,
+    left: 0,
+    right: 0,
     paddingHorizontal: 14,
     paddingBottom: 0,
-    zIndex: 20
+    zIndex: 35
   },
   scrollBodyViewport: {
-    flex: 1,
-    minHeight: 0,
-    marginTop: -44,
-    marginHorizontal: 14,
-    overflow: 'hidden',
-    WebkitMaskImage: 'linear-gradient(to bottom, transparent 0px, black 6px, black 100%)',
-    maskImage: 'linear-gradient(to bottom, transparent 0px, black 6px, black 100%)'
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 10
   },
   scrollBody: {
     flex: 1,
@@ -8343,9 +8518,9 @@ const styles = StyleSheet.create({
       : {})
   },
   scrollBodyContent: {
-    paddingHorizontal: 0,
-    paddingTop: 56,
-    paddingBottom: 132
+    paddingHorizontal: 14,
+    paddingTop: Platform.OS === 'ios' ? 236 : 230,
+    paddingBottom: 136
   },
   v2BrandHeader: {
     alignItems: 'center',
@@ -8370,7 +8545,14 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.35,
     shadowRadius: 10,
-    elevation: 8
+    elevation: 8,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(26px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(26px) saturate(175%)',
+          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.16)'
+        }
+      : {})
   },
   cuerpoSingleLineTitle: {
     fontSize: 12.5,
@@ -8387,13 +8569,12 @@ const styles = StyleSheet.create({
   profileRowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    marginRight: 8
+    flex: 1
   },
   shieldAvatarContainer: {
-    width: 56,
-    height: 56,
-    borderRadius: 10,
+    width: 52,
+    height: 52,
+    borderRadius: 11,
     borderWidth: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.25)',
     alignItems: 'center',
@@ -8406,8 +8587,7 @@ const styles = StyleSheet.create({
     height: '100%'
   },
   profileInfo: {
-    flex: 1,
-    marginRight: 6
+    flex: 1
   },
   profileName: {
     fontSize: 16,
@@ -8419,59 +8599,76 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   restrictedStatusPill: {
-    height: 48,
-    paddingHorizontal: 14,
+    height: 36,
+    paddingHorizontal: 12,
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center'
   },
   restrictedStatusPillText: {
-    fontSize: 13,
+    fontSize: 11.5,
     fontWeight: '900',
     color: '#FFFFFF',
-    letterSpacing: 0.8
+    letterSpacing: 0.7
   },
   toggle0908Container: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8
+    gap: 6
   },
   btn0908Base: {
-    width: 58,
-    height: 48,
+    width: 48,
+    height: 36,
     borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center'
   },
   btn0908Text: {
-    fontSize: 18,
+    fontSize: 15.5,
     fontWeight: '900'
   },
   topCardDivider: {
     height: 1,
     width: '100%',
-    marginTop: 14
+    marginTop: 11
+  },
+  sectionFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 9,
+    gap: 10
+  },
+  footerStatusRight: {
+    flexShrink: 0
   },
   sectionFooterTitle: {
-    fontSize: 14.5,
-    paddingTop: 10,
-    paddingBottom: 2,
-    paddingLeft: 8
+    flex: 1,
+    minWidth: 0,
+    fontSize: 13.5,
+    paddingLeft: 4
   },
   titlePrefixGray: {
-    fontSize: 14.5,
-    fontWeight: '400'
+    fontSize: 13.5,
+    fontWeight: '500'
   },
   titleHighlightWhite: {
-    fontSize: 14.5,
+    fontSize: 13.5,
     fontWeight: '900'
   },
 
-  // GlassCard Base (Components.kt líneas 526-548 - sin sombra lateral para evitar corte junto al header)
+  // GlassCard Base Universal (Liquid Glass con refracción óptica real y borde especular)
   glassCard: {
     borderRadius: 20,
-    borderWidth: 1
+    borderWidth: 1,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          boxShadow: '0 10px 26px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+        }
+      : {})
   },
 
   // Barra Operador CAD (TabScreens.kt líneas 214-274)
@@ -8596,14 +8793,22 @@ const styles = StyleSheet.create({
     rowGap: 10
   },
 
-  // Tarjeta de Orden del Día en Grilla 2 Columnas (TabScreens.kt líneas 503-535)
+  // Tarjeta de Orden del Día en Grilla 2 Columnas (Liquid Glass uniforme)
   ordenGridCard: {
     width: '48.5%',
+    minHeight: 158,
     borderRadius: 20,
     borderWidth: 1,
     padding: 14,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'space-between',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+        }
+      : {})
   },
   ordenIconCircle: {
     width: 48,
@@ -8688,41 +8893,38 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     alignItems: 'center'
   },
-  historialHeaderRow: {
+  historialHeaderBlock: {
+    width: '100%',
+    marginBottom: 10,
+    gap: 8
+  },
+  historialTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
-    paddingHorizontal: 2,
-    gap: 6
-  },
-  historialLeftGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-    minWidth: 0
+    paddingHorizontal: 2
   },
   historialTitle: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '900',
     color: '#94A3B8',
-    letterSpacing: 0.5,
+    letterSpacing: 0.6,
     flexShrink: 0
   },
   historyFilterPillGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 10,
+    width: '100%',
+    borderRadius: 12,
     borderWidth: 1,
-    padding: 2,
-    gap: 2,
-    flexShrink: 1
+    padding: 3,
+    gap: 4
   },
   historyFilterBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
+    flex: 1,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -8733,30 +8935,38 @@ const styles = StyleSheet.create({
     backgroundColor: '#F59E0B'
   },
   historyFilterBtnText: {
-    fontSize: 9.5,
+    fontSize: 10.5,
     fontWeight: '800',
-    letterSpacing: 0.1
+    letterSpacing: 0.2
   },
   sincronizarBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
-    paddingLeft: 6,
-    paddingRight: 2,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    borderWidth: 1,
     flexShrink: 0
   },
   sincronizarText: {
     fontSize: 10.5,
-    fontWeight: '700',
+    fontWeight: '800',
     color: '#EF4444'
   },
   v2HistoryCard: {
     width: '48.5%',
+    minHeight: 112,
     borderRadius: 20,
-    padding: 12,
+    padding: 13,
     borderWidth: 1,
-    backdropFilter: 'blur(8px)',
-    WebkitBackdropFilter: 'blur(8px)'
+    justifyContent: 'space-between',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+        }
+      : {})
   },
   v2HistoryTop: {
     flexDirection: 'row',
@@ -8804,12 +9014,19 @@ const styles = StyleSheet.create({
   },
   compFilterBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#120A0A',
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: 'rgba(14, 18, 30, 0.54)',
     alignItems: 'center',
+    justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.20)'
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(18px) saturate(170%)',
+          WebkitBackdropFilter: 'blur(18px) saturate(170%)'
+        }
+      : {})
   },
   compFilterBtnActive: {
     backgroundColor: '#DC2626',
@@ -8831,12 +9048,21 @@ const styles = StyleSheet.create({
   },
   dispGridCard: {
     width: '31.8%',
+    height: 152,
+    minHeight: 152,
     borderRadius: 20,
     borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 4,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'space-between',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.12)'
+        }
+      : {})
   },
   dispAvatarBox: {
     width: 44,
@@ -8927,7 +9153,13 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
     shadowRadius: 16,
-    elevation: 16
+    elevation: 16,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(24px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(175%)'
+        }
+      : {})
   },
   v2TabTouchArea: {
     flex: 1,

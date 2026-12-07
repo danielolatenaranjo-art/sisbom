@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>SENTINEL ONE</title>
+    <title>SENTINEL</title>
     <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
     <style id="expo-reset">
       /* These styles make the body full-height */
@@ -60,6 +60,27 @@
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
       }
+      /* Eliminar cualquier anillo guía gris o fondo de track en ActivityIndicator y spinners CSS */
+      [role="progressbar"] svg circle:first-of-type:not(:only-of-type) {
+        display: none !important;
+        opacity: 0 !important;
+        stroke: transparent !important;
+      }
+      [role="progressbar"] svg circle:last-of-type {
+        stroke-linecap: round !important;
+      }
+      .animate-spin {
+        border-color: transparent !important;
+        border-top-color: #ef4444 !important;
+      }
+      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
+      @keyframes sentinelGlobalDialogFade {
+        from { opacity: 0; transform: scale(0.985); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      [role="dialog"], [aria-modal="true"] {
+        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
+      }
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
@@ -75,6 +96,6 @@
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
-  <script src="/expo_bundle/static/js/web/index-731e1ac471abcacdc4533ebf80bffc95.js" defer></script>
+  <script src="/expo_bundle/static/js/web/index-cfcd8db00c711e1689cc6a354e144d34.js" defer></script>
 </body>
 </html>

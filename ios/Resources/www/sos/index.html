@@ -18,8 +18,8 @@
       media="print"
       onload="this.media='all'"
     />
-    <script type="module" crossorigin src="./assets/index-CO5pp2lb.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Dv9Pn3fv.css">
+    <script type="module" crossorigin src="./assets/index-BYYsMsfP.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-g-obx4Vi.css">
   
     <style id="sentinel-mobile-lock">
       *, *::before, *::after {
@@ -56,6 +56,27 @@
       }
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
+      }
+      /* Eliminar cualquier anillo guía gris o fondo de track en ActivityIndicator y spinners CSS */
+      [role="progressbar"] svg circle:first-of-type:not(:only-of-type) {
+        display: none !important;
+        opacity: 0 !important;
+        stroke: transparent !important;
+      }
+      [role="progressbar"] svg circle:last-of-type {
+        stroke-linecap: round !important;
+      }
+      .animate-spin {
+        border-color: transparent !important;
+        border-top-color: #ef4444 !important;
+      }
+      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
+      @keyframes sentinelGlobalDialogFade {
+        from { opacity: 0; transform: scale(0.985); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      [role="dialog"], [aria-modal="true"] {
+        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
       }
     </style>
     <script>

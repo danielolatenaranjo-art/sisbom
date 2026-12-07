@@ -14,6 +14,7 @@ const DEFAULT_KEY_PATH = path.join(__dirname, 'play-service-account.json');
 const TERMINADOS_AAB = path.resolve(__dirname, '..', '..', 'TERMINADOS', 'SENTINEL_ONE_V3.aab');
 const FINAL_AAB = path.resolve(__dirname, '..', 'FINAL', 'SENTINEL_ONE_V3.aab');
 const GRADLE_AAB = path.join(__dirname, 'android', 'app', 'build', 'outputs', 'bundle', 'release', 'app-release.aab');
+const PLAY_ICON_512 = path.join(__dirname, 'play-store-icon-512.png');
 
 const args = process.argv.slice(2);
 const trackArg = args.find((a) => a.startsWith('--track='))?.split('=')[1] || 'production';
@@ -121,7 +122,8 @@ function resolveAabPath() {
 export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
-  releaseNotes = 'SENTINEL ONE V3.3.4: Botones rápidos de cambio de estado (0-9 / 0-8) en recordatorios diarios (08:00, 18:30 y 22:00), tarjeta ampliada del monitor multiparámetro EDAN iM20 en SENTINEL NAV, registro de PAM y botón Tomar Presión en SENTINEL MED, y apertura IoT de portón con reloj calibrado.'
+  appTitle = 'SENTINEL',
+  releaseNotes = 'SENTINEL V3.3.7: Desenfoque óptico Liquid Glass real y transiciones fluidas en todos los módulos, caché permanente del escudo institucional, contraste mejorado en modo claro, tarjeta GPS unificada, botón Sincronizar sobre Por aprobar y notificación de cumpleaños a las 10:00 AM.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -179,6 +181,75 @@ export async function uploadAabToPlayConsole({
   const editId = editData.id;
   console.log(`✅ Sesión de edición creada (ID: ${editId})`);
 
+  console.log('[2B/4] Actualizando ficha de Google Play (Nombre "SENTINEL" + Nuevo Logo Rojo Intenso 512x512)...');
+  try {
+    const listingsRes = await fetch(`${baseUrl}/edits/${editId}/listings`, {
+      method: 'GET',
+      headers: authHeaders
+    });
+    const listingsData = await listingsRes.json();
+    const listings = Array.isArray(listingsData?.listings) && listingsData.listings.length > 0
+      ? listingsData.listings
+      : [
+          {
+            language: 'es-419',
+            shortDescription: 'Plataforma operativa de emergencias, despacho, navegación y salud para Bomberos.',
+            fullDescription:
+              'SENTINEL es la aplicación operativa unificada para integrantes de Cuerpos de Bomberos y equipos de emergencia que operan con el ecosistema SENTINEL V3.'
+          }
+        ];
+
+    for (const item of listings) {
+      const lang = item.language || 'es-419';
+      const updatedListingBody = {
+        language: lang,
+        title: appTitle,
+        shortDescription:
+          item.shortDescription ||
+          'Plataforma operativa de emergencias, despacho, navegación y salud para Bomberos.',
+        fullDescription:
+          item.fullDescription ||
+          'SENTINEL es la aplicación operativa unificada para integrantes de Cuerpos de Bomberos y equipos de emergencia que operan con el ecosistema SENTINEL V3.'
+      };
+      if (item.video) updatedListingBody.video = item.video;
+
+      const putListingRes = await fetch(`${baseUrl}/edits/${editId}/listings/${encodeURIComponent(lang)}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify(updatedListingBody)
+      });
+      if (putListingRes.ok) {
+        console.log(`   ✅ Título de tienda actualizado a "${appTitle}" en idioma ${lang}`);
+      } else {
+        const errTxt = await putListingRes.text();
+        console.warn(`   ⚠️ No se pudo actualizar listing (${lang}): ${errTxt}`);
+      }
+
+      if (fs.existsSync(PLAY_ICON_512)) {
+        const iconBytes = fs.readFileSync(PLAY_ICON_512);
+        const iconUploadRes = await fetch(
+          `${uploadUrl}/edits/${editId}/listings/${encodeURIComponent(lang)}/icon?uploadType=media`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'image/png'
+            },
+            body: iconBytes
+          }
+        );
+        if (iconUploadRes.ok) {
+          console.log(`   ✅ Nuevo logo rojo intenso (512x512) subido a la ficha Google Play (${lang})`);
+        } else {
+          const iconErr = await iconUploadRes.text();
+          console.warn(`   ⚠️ Aviso al subir icono (${lang}): ${iconErr}`);
+        }
+      }
+    }
+  } catch (metaErr) {
+    console.warn(`   ⚠️ Aviso actualizando metadatos de tienda: ${metaErr.message}`);
+  }
+
   console.log('[3/4] Subiendo SENTINEL_ONE_V3.aab directo a Google Play Console...');
   const aabBuffer = fs.readFileSync(aabPath);
   const bundleRes = await fetch(`${uploadUrl}/edits/${editId}/bundles?uploadType=media`, {
@@ -205,7 +276,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.4 (${versionCode})`,
+        name: `3.3.7 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

@@ -15,6 +15,7 @@ import { Check, X } from 'lucide-react-native';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { normalizeEvacuarMap } from '../../shared/sentinelCore';
+import { GeminiLiveRing } from '../common/GeminiLiveRing';
 
 function latLngToTile(lat, lng, zoom = 15) {
   const n = Math.pow(2, zoom);
@@ -563,11 +564,21 @@ export const TacticalDispatchMap = ({
       style={[
         styles.cardContainer,
         {
-          backgroundColor: isDark ? '#140303' : '#FFFFFF',
-          borderColor: cardBorderColor
+          backgroundColor: isDark ? 'rgba(14, 18, 30, 0.62)' : 'rgba(255, 255, 255, 0.78)',
+          borderColor: !hora67 ? 'transparent' : cardBorderColor,
+          borderWidth: !hora67 ? 0 : 1
         }
       ]}
     >
+      {/* BORDE LUMINOSO EN TIEMPO REAL ESTILO GOOGLE STUDIO MIENTRAS LA EMERGENCIA ESTÁ ACTIVA */}
+      {!hora67 ? (
+        <GeminiLiveRing
+          variant={hasAssisted ? 'telemetry' : 'emergency'}
+          borderRadius={20}
+          flushInside
+        />
+      ) : null}
+
       {/* LAYER 0: MAP AS THE IMMERSIVE BACKGROUND CANVAS (Idéntico a DispatchItemCard en TabScreens.kt) */}
       {renderMapWithPendingGlassOverlay()}
 
@@ -583,8 +594,8 @@ export const TacticalDispatchMap = ({
           }}
           colors={
             isDark
-              ? ['rgba(45, 6, 6, 0.98)', 'rgba(37, 5, 5, 0.94)', 'rgba(30, 4, 4, 0.85)', 'rgba(22, 3, 3, 0.50)', 'transparent']
-              : ['rgba(255, 255, 255, 1)', 'rgba(255, 255, 255, 0.96)', 'rgba(255, 255, 255, 0.86)', 'rgba(255, 255, 255, 0.50)', 'transparent']
+              ? ['rgba(14, 18, 30, 0.88)', 'rgba(14, 18, 30, 0.78)', 'rgba(14, 18, 30, 0.56)', 'rgba(14, 18, 30, 0.22)', 'transparent']
+              : ['rgba(255, 255, 255, 0.94)', 'rgba(255, 255, 255, 0.86)', 'rgba(255, 255, 255, 0.65)', 'rgba(255, 255, 255, 0.25)', 'transparent']
           }
           style={styles.topGradientBlock}
         >
@@ -641,8 +652,8 @@ export const TacticalDispatchMap = ({
         <LinearGradient
           colors={
             isDark
-              ? ['transparent', 'rgba(22, 3, 3, 0.50)', 'rgba(26, 4, 4, 0.85)', 'rgba(21, 3, 3, 0.94)', 'rgba(16, 2, 2, 0.98)']
-              : ['transparent', 'rgba(255, 255, 255, 0.50)', 'rgba(255, 255, 255, 0.86)', 'rgba(255, 255, 255, 0.96)', 'rgba(255, 255, 255, 1)']
+              ? ['transparent', 'rgba(14, 18, 30, 0.28)', 'rgba(14, 18, 30, 0.68)', 'rgba(14, 18, 30, 0.86)', 'rgba(14, 18, 30, 0.92)']
+              : ['transparent', 'rgba(255, 255, 255, 0.30)', 'rgba(255, 255, 255, 0.72)', 'rgba(255, 255, 255, 0.90)', 'rgba(255, 255, 255, 0.96)']
           }
           style={styles.bottomGradientBlock}
         >
@@ -810,11 +821,18 @@ export const TacticalDispatchMap = ({
 const styles = StyleSheet.create({
   cardContainer: {
     width: '100%',
-    borderRadius: 24,
+    borderRadius: 20,
     overflow: 'hidden',
     position: 'relative',
-    borderWidth: 1.2,
-    marginBottom: 10
+    borderWidth: 1,
+    marginBottom: 0,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(22px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(22px) saturate(175%)',
+          boxShadow: '0 10px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        }
+      : {})
   },
   mapLayer: {
     ...StyleSheet.absoluteFillObject,
@@ -868,14 +886,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 17,
+    minHeight: 34,
     marginTop: 2
   },
   mapCenterViewport: {
-    height: 180,
+    height: 172,
     width: '100%'
   },
   bottomGradientBlock: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingTop: 14,
     paddingBottom: 14
   },
@@ -883,16 +902,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+    minHeight: 36,
     alignItems: 'center'
   },
   unitChipCard: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    height: 34,
+    minWidth: 74,
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    gap: 6
+    gap: 6,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(14px) saturate(160%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(160%)'
+        }
+      : {})
   },
   unitEmoji: {
     fontSize: 15
@@ -970,9 +998,9 @@ const styles = StyleSheet.create({
   },
   btnAsistirKotlin: {
     flex: 1,
-    height: 48,
+    height: 46,
     backgroundColor: '#881A1A',
-    borderRadius: 20,
+    borderRadius: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center'
@@ -984,9 +1012,9 @@ const styles = StyleSheet.create({
   },
   btnNoAsistirKotlin: {
     flex: 1,
-    height: 48,
-    backgroundColor: 'rgba(0, 0, 0, 0.10)',
-    borderRadius: 20,
+    height: 46,
+    backgroundColor: 'rgba(0, 0, 0, 0.14)',
+    borderRadius: 14,
     borderWidth: 1.2,
     borderColor: 'rgba(239, 68, 68, 0.50)',
     flexDirection: 'row',
@@ -1003,9 +1031,9 @@ const styles = StyleSheet.create({
   },
   btnCancelarAsistencia: {
     width: '100%',
-    height: 48,
+    height: 46,
     backgroundColor: 'rgba(239, 68, 68, 0.15)',
-    borderRadius: 20,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.50)',
     alignItems: 'center',

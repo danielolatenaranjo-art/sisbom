@@ -16,6 +16,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
 import { SentinelBackground } from '../common/SentinelBackground';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 import {
   parseCanonicalChatMessages,
   formatShortPersonName
@@ -315,7 +316,15 @@ export const ChatModal = ({ visible, onClose }) => {
   const isKeyboardOpen = keyboardOffset > 0 || isInputFocused;
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <AnimatedBlurModal
+      visible={Boolean(visible)}
+      onRequestClose={onClose}
+      blurPx={18}
+      saturatePct={150}
+      tintColor="rgba(4, 7, 15, 0.74)"
+      animationVariant="slide"
+      overlayStyle={{ padding: 0, justifyContent: 'flex-end', alignItems: 'stretch' }}
+    >
       <KeyboardAvoidingView
         style={[
           styles.overlay,
@@ -337,13 +346,19 @@ export const ChatModal = ({ visible, onClose }) => {
             <SentinelBackground stage="login" theme={isDarkMode ? 'dark' : 'light'} />
           </View>
 
-          {/* Header del Chat */}
+          {/* Header del Chat con cristal esmerilado */}
           <View
             style={[
               styles.header,
               {
-                backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)',
-                borderBottomColor: isDarkMode ? '#1e293b' : '#e2e8f0'
+                backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.68)' : 'rgba(255, 255, 255, 0.72)',
+                borderBottomColor: isDarkMode ? 'rgba(148, 163, 184, 0.16)' : 'rgba(15, 23, 42, 0.08)',
+                ...(Platform.OS === 'web'
+                  ? {
+                      backdropFilter: 'blur(22px) saturate(165%)',
+                      WebkitBackdropFilter: 'blur(22px) saturate(165%)'
+                    }
+                  : {})
               }
             ]}
           >
@@ -377,11 +392,17 @@ export const ChatModal = ({ visible, onClose }) => {
             </TouchableOpacity>
           </View>
 
-          {/* Lista de Mensajes con el Logo de SENTINEL estático que se desplaza al correr la conversación */}
+          {/* Zona central del chat: los mensajes pasan nítidos por detrás del header y barra inferior translúcidos */}
           <ScrollView
             ref={scrollRef}
             style={styles.messagesScroll}
-            contentContainerStyle={styles.messagesContent}
+            contentContainerStyle={[
+              styles.messagesContent,
+              {
+                paddingTop: 78,
+                paddingBottom: isKeyboardOpen ? 82 : 102
+              }
+            ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
@@ -491,15 +512,21 @@ export const ChatModal = ({ visible, onClose }) => {
             )}
           </ScrollView>
 
-          {/* Barra de Entrada con margen inferior holgado para no pegarse al borde inferior y visible sobre el teclado */}
+          {/* Barra de Entrada con cristal esmerilado y margen inferior holgado */}
           <View
             style={[
               styles.inputBar,
               {
-                backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.96)' : 'rgba(255, 255, 255, 0.96)',
-                borderTopColor: isDarkMode ? '#1e293b' : '#e2e8f0',
+                backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.76)',
+                borderTopColor: isDarkMode ? 'rgba(148, 163, 184, 0.18)' : 'rgba(15, 23, 42, 0.08)',
                 paddingTop: 12,
-                paddingBottom: isKeyboardOpen ? 12 : 30
+                paddingBottom: isKeyboardOpen ? 12 : 30,
+                ...(Platform.OS === 'web'
+                  ? {
+                      backdropFilter: 'blur(22px) saturate(165%)',
+                      WebkitBackdropFilter: 'blur(22px) saturate(165%)'
+                    }
+                  : {})
               }
             ]}
           >
@@ -537,14 +564,13 @@ export const ChatModal = ({ visible, onClose }) => {
           </View>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(4, 7, 15, 0.94)',
     paddingTop: 50
   },
   container: {
@@ -556,13 +582,17 @@ const styles = StyleSheet.create({
     position: 'relative'
   },
   header: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    zIndex: 2
+    zIndex: 10
   },
   headerLeft: {
     flexDirection: 'row',
@@ -697,12 +727,16 @@ const styles = StyleSheet.create({
     fontWeight: '600'
   },
   inputBar: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     borderTopWidth: 1,
     gap: 8,
-    zIndex: 2
+    zIndex: 10
   },
   textInput: {
     flex: 1,

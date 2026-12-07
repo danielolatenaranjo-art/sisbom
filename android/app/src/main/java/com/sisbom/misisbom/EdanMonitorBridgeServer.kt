@@ -56,6 +56,9 @@ object EdanMonitorBridgeServer {
     @Volatile private var latestMonitorIp: String = ""
     @Volatile private var latestUpdatedAt: Long = 0L
     @Volatile private var latestNibpAt: Long = 0L
+    @Volatile private var latestCriticalAlertActive: Boolean = false
+    @Volatile private var latestCriticalAlertReason: String = ""
+    @Volatile private var latestCriticalAlertAt: Long = 0L
     @Volatile private var rapidNibpPollUntilMs: Long = 0L
     @Volatile private var activeClientsCount: Int = 0
     @Volatile private var lastRtdbPublishAt: Long = 0L
@@ -70,6 +73,9 @@ object EdanMonitorBridgeServer {
     @Volatile private var lastHexPreview: String = ""
     private val cmsHandshakeAttempt = AtomicInteger(0)
     @Volatile private var lockedCmsAckVariant: Int = -1
+    @Volatile private var cachedRemoteNavJsonStr: String = ""
+    @Volatile private var cachedRemoteNavAt: Long = 0L
+    private val navGatewayRefreshInFlight = AtomicBoolean(false)
 
     var onVitalsUpdatedListener: ((Map<String, Any>) -> Unit)? = null
 
@@ -608,9 +614,25 @@ object EdanMonitorBridgeServer {
             val method = parts.getOrElse(0) { "GET" }.uppercase(Locale.ROOT)
             val path = parts.getOrElse(1) { "/" }.substringBefore("?")
 
+            var contentLength = 0
             while (true) {
                 val h = reader.readLine() ?: break
                 if (h.isEmpty()) break
+                if (h.startsWith("Content-Length:", ignoreCase = true)) {
+                    contentLength = h.substringAfter(":").trim().toIntOrNull()?.coerceIn(0, 8192) ?: 0
+                }
+            }
+            val reqBody = if (contentLength > 0) {
+                val cbuf = CharArray(contentLength)
+                var totalRead = 0
+                while (totalRead < contentLength) {
+                    val r = reader.read(cbuf, totalRead, contentLength - totalRead)
+                    if (r <= 0) break
+                    totalRead += r
+                }
+                String(cbuf, 0, totalRead)
+            } else {
+                ""
             }
 
             if (method == "OPTIONS") {
@@ -622,6 +644,30 @@ object EdanMonitorBridgeServer {
                     "Content-Length: 0\r\n\r\n"
                 socket.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
                 socket.getOutputStream().flush()
+                return
+            }
+
+            if (path == "/api/monitor/critical" || path == "/critical") {
+                try {
+                    val j = if (reqBody.trim().startsWith("{")) JSONObject(reqBody.trim()) else JSONObject()
+                    val active = j.optBoolean("active", false)
+                    val reason = j.optString("reason", "").trim()
+                    latestCriticalAlertActive = active
+                    latestCriticalAlertReason = if (active) reason else ""
+                    latestCriticalAlertAt = System.currentTimeMillis()
+                    publishUpdateIfNeeded(context, force = true)
+                } catch (_: Throwable) {}
+                val bodyBytes = buildStatusJson(context).toByteArray(Charsets.UTF_8)
+                val header = "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/json; charset=utf-8\r\n" +
+                    "Access-Control-Allow-Origin: *\r\n" +
+                    "Access-Control-Allow-Private-Network: true\r\n" +
+                    "Cache-Control: no-store, no-cache, must-revalidate, max-age=0\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n\r\n"
+                val out = socket.getOutputStream()
+                out.write(header.toByteArray(Charsets.UTF_8))
+                out.write(bodyBytes)
+                out.flush()
                 return
             }
 
@@ -879,42 +925,103 @@ object EdanMonitorBridgeServer {
     }
 
     fun triggerNibpMeasurementJson(context: Context, explicitHost: String? = null): String {
+        val appCtx = context.applicationContext
         val now = System.currentTimeMillis()
         rapidNibpPollUntilMs = now + 65_000L
         val ownIp = resolveLocalHotspotOrLanIp()
-        val gwIp = resolveConnectedWifiGatewayIp(context)
+        val gwIp = resolveConnectedWifiGatewayIp(appCtx)
         val candidates = linkedSetOf<String>()
         if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
         if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
         if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
 
-        var gatewayResp: JSONObject? = null
-        for (host in candidates) {
-            if (host.isBlank()) continue
-            try {
-                val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/nibp")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 700
-                    readTimeout = 1200
-                    requestMethod = "POST"
-                    setRequestProperty("Accept", "application/json")
-                }
-                if (conn.responseCode in 200..299) {
-                    val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    if (txt.trim().startsWith("{")) {
-                        gatewayResp = JSONObject(txt)
-                        gatewayResp.put("gatewayReached", true)
-                        break
+        executor.execute {
+            for (host in candidates) {
+                if (host.isBlank()) continue
+                try {
+                    val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/nibp")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 550
+                        readTimeout = 900
+                        requestMethod = "POST"
+                        setRequestProperty("Accept", "application/json")
                     }
-                }
-            } catch (_: Throwable) {}
+                    if (conn.responseCode in 200..299) {
+                        val txt = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        if (txt.trim().startsWith("{")) {
+                            cachedRemoteNavJsonStr = txt
+                            cachedRemoteNavAt = System.currentTimeMillis()
+                            break
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            triggerLocalMonitorNibp(appCtx)
         }
 
-        val localStr = triggerLocalMonitorNibp(context)
-        if (gatewayResp != null && gatewayResp.optBoolean("conectado", false)) {
-            return gatewayResp.toString()
+        val map = buildStatusMap(appCtx)
+        val obj = JSONObject()
+        obj.put("ok", true)
+        obj.put("triggeredAt", now)
+        obj.put("rapidPollActive", true)
+        for ((k, v) in map) {
+            obj.put(k, v)
         }
-        return localStr
+        return obj.toString()
+    }
+
+    fun setCriticalAlertJson(
+        context: Context,
+        active: Boolean,
+        reason: String? = null,
+        explicitHost: String? = null
+    ): String {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val cleanReason = if (active) (reason ?: "").trim() else ""
+        latestCriticalAlertActive = active
+        latestCriticalAlertReason = cleanReason
+        latestCriticalAlertAt = now
+        publishUpdateIfNeeded(appCtx, force = true)
+
+        val ownIp = resolveLocalHotspotOrLanIp()
+        val gwIp = resolveConnectedWifiGatewayIp(appCtx)
+        val candidates = linkedSetOf<String>()
+        if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
+        if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
+        if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
+
+        val postPayload = JSONObject()
+            .put("active", active)
+            .put("reason", cleanReason)
+            .put("timestamp", now)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+        executor.execute {
+            for (host in candidates) {
+                if (host.isBlank() || host == ownIp) continue
+                try {
+                    val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/critical")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 500
+                        readTimeout = 750
+                        requestMethod = "POST"
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Accept", "application/json")
+                    }
+                    conn.outputStream.use { it.write(postPayload) }
+                    if (conn.responseCode in 200..299) {
+                        break
+                    }
+                } catch (_: Throwable) {}
+            }
+        }
+
+        return JSONObject(buildStatusJson(appCtx))
+            .put("gatewayNotified", true)
+            .toString()
     }
 
     private fun sanitizeRange(raw: String?, min: Double, max: Double, decimals: Int): String? {
@@ -999,68 +1106,82 @@ object EdanMonitorBridgeServer {
         return ""
     }
 
+    private fun refreshNavGatewayInBackground(context: Context, explicitHost: String?) {
+        if (!navGatewayRefreshInFlight.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        executor.execute {
+            try {
+                val ownIp = resolveLocalHotspotOrLanIp()
+                val gwIp = resolveConnectedWifiGatewayIp(appCtx)
+                val candidates = linkedSetOf<String>()
+                if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
+                if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
+                if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
+
+                var bestJson: JSONObject? = null
+                for (host in candidates) {
+                    if (host.isBlank()) continue
+                    try {
+                        val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/vitals")
+                        val conn = (url.openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 480
+                            readTimeout = 650
+                            requestMethod = "GET"
+                            setRequestProperty("Accept", "application/json")
+                        }
+                        if (conn.responseCode in 200..299) {
+                            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            if (text.trim().startsWith("{")) {
+                                val remoteJson = JSONObject(text)
+                                remoteJson.put("localMedIp", ownIp)
+                                bestJson = remoteJson
+                                if (remoteJson.optBoolean("conectado", false)) {
+                                    break
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+
+                if (bestJson != null) {
+                    val nowTs = System.currentTimeMillis()
+                    val remoteTcpTs = bestJson.optLong("lastTcpConnectAt", 0L)
+                    if (lastTcpConnectAt > remoteTcpTs && (nowTs - lastTcpConnectAt) <= 35_000L) {
+                        bestJson.put("tcpLinkAlive", true)
+                        bestJson.put("monitorIp", latestMonitorIp)
+                        bestJson.put("lastConnectedPort", lastConnectedPort)
+                        bestJson.put("lastTcpConnectAt", lastTcpConnectAt)
+                        bestJson.put("tcpConnectCount", tcpConnectCounter.get())
+                        bestJson.put("lastPacketBytes", lastPacketBytes)
+                        bestJson.put("lastProtocolHint", lastProtocolHint)
+                        bestJson.put("lastHexPreview", lastHexPreview)
+                    }
+                    cachedRemoteNavJsonStr = bestJson.toString()
+                    cachedRemoteNavAt = nowTs
+                }
+            } finally {
+                navGatewayRefreshInFlight.set(false)
+            }
+        }
+    }
+
     fun fetchMonitorFromNavGatewayJson(context: Context, explicitHost: String? = null): String {
         val now = System.currentTimeMillis()
-        val ownIp = resolveLocalHotspotOrLanIp()
         // 1. Si este propio dispositivo recibió datos directos del EDAN iM20 hace <= 45s, devolverlos de inmediato
         if (latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L) {
             return buildStatusJson(context)
         }
 
-        // 2. Consultar por Wi-Fi local la tablet NAV (Gateway del Hotspot) en :18740
-        val candidates = linkedSetOf<String>()
-        if (!explicitHost.isNullOrBlank()) candidates.add(explicitHost.trim())
+        // 2. Sondear por Wi-Fi local la tablet NAV (:18740) en hilo de fondo sin bloquear jamás el hilo JS del WebView
+        refreshNavGatewayInBackground(context, explicitHost)
+
+        val cachedStr = cachedRemoteNavJsonStr
+        if (cachedStr.isNotEmpty() && (now - cachedRemoteNavAt) <= 20_000L) {
+            return cachedStr
+        }
+
+        val ownIp = resolveLocalHotspotOrLanIp()
         val gwIp = resolveConnectedWifiGatewayIp(context)
-        if (gwIp.isNotEmpty() && gwIp != ownIp) candidates.add(gwIp)
-        if ("192.168.43.1" != ownIp) candidates.add("192.168.43.1")
-
-        var fallbackRemoteJson: JSONObject? = null
-        for (host in candidates) {
-            if (host.isBlank()) continue
-            try {
-                val url = URL("http://$host:$LAN_HTTP_PORT/api/monitor/vitals")
-                val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 700
-                    readTimeout = 950
-                    requestMethod = "GET"
-                    setRequestProperty("Accept", "application/json")
-                }
-                if (conn.responseCode in 200..299) {
-                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    if (text.trim().startsWith("{")) {
-                        val remoteJson = JSONObject(text)
-                        remoteJson.put("localMedIp", ownIp)
-                        if (remoteJson.optBoolean("conectado", false)) {
-                            return remoteJson.toString()
-                        }
-                        fallbackRemoteJson = remoteJson
-                    }
-                }
-            } catch (_: Throwable) {}
-        }
-
-        // 3. Si la tablet NAV aún no reporta signos activos, consultar directamente el puerto 9100 del monitor EDAN iM20 en la subred
-        for (monIp in collectCandidateMonitorIps(context)) {
-            if (probeMonitorServerPortOnce(context, monIp, 9100) && latestUpdatedAt > 0L) {
-                return buildStatusJson(context)
-            }
-        }
-
-        if (fallbackRemoteJson != null) {
-            val remoteTcpTs = fallbackRemoteJson.optLong("lastTcpConnectAt", 0L)
-            if (lastTcpConnectAt > remoteTcpTs && (now - lastTcpConnectAt) <= 35_000L) {
-                fallbackRemoteJson.put("tcpLinkAlive", true)
-                fallbackRemoteJson.put("monitorIp", latestMonitorIp)
-                fallbackRemoteJson.put("lastConnectedPort", lastConnectedPort)
-                fallbackRemoteJson.put("lastTcpConnectAt", lastTcpConnectAt)
-                fallbackRemoteJson.put("tcpConnectCount", tcpConnectCounter.get())
-                fallbackRemoteJson.put("lastPacketBytes", lastPacketBytes)
-                fallbackRemoteJson.put("lastProtocolHint", lastProtocolHint)
-                fallbackRemoteJson.put("lastHexPreview", lastHexPreview)
-            }
-            return fallbackRemoteJson.toString()
-        }
-
         val localTcpAlive = activeClientsCount > 0 || (lastTcpConnectAt > 0L && (now - lastTcpConnectAt) <= 35_000L)
         return JSONObject()
             .put("ok", localTcpAlive)
@@ -1087,6 +1208,7 @@ object EdanMonitorBridgeServer {
         val now = System.currentTimeMillis()
         val hasFreshVitals = latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L
         val tcpLinkAlive = activeClientsCount > 0 || (lastTcpConnectAt > 0L && (now - lastTcpConnectAt) <= 35_000L)
+        val critValid = latestCriticalAlertActive && (latestCriticalAlertAt == 0L || (now - latestCriticalAlertAt) <= 600_000L)
         val ownIp = resolveLocalHotspotOrLanIp()
         val gwIp = resolveConnectedWifiGatewayIp(context)
         return hashMapOf(
@@ -1119,6 +1241,9 @@ object EdanMonitorBridgeServer {
             "etco2" to latestEtco2,
             "updatedAt" to latestUpdatedAt,
             "lastNibpAt" to latestNibpAt,
+            "alertaCriticaActiva" to critValid,
+            "alertaCriticaMotivo" to (if (critValid) latestCriticalAlertReason else ""),
+            "alertaCriticaAt" to latestCriticalAlertAt,
             "origen" to "LAN_NAV_WIFI"
         )
     }
@@ -1135,7 +1260,7 @@ object EdanMonitorBridgeServer {
 
     private fun publishUpdateIfNeeded(context: Context, force: Boolean) {
         val now = System.currentTimeMillis()
-        val sig = "$latestFc|$latestFr|$latestPaSist|$latestPaDiast|$latestPam|$latestSatO2|$latestTemp"
+        val sig = "$latestFc|$latestFr|$latestPaSist|$latestPaDiast|$latestPam|$latestSatO2|$latestTemp|$latestCriticalAlertActive|$latestCriticalAlertReason"
         if (!force && (now - lastRtdbPublishAt) < 1500L && sig == lastRtdbSignature) {
             return
         }

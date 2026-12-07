@@ -1360,19 +1360,28 @@ final class IOSRealtimeService {
             let clean = self.sanitizeDoc(raw)
 
             let estadoCentral = ((clean["estado"] as? String) ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            let isClosed = estadoCentral.isEmpty || estadoCentral == "cerrado" || estadoCentral == "inactivo"
+            let isClosed = estadoCentral.isEmpty || estadoCentral == "cerrado" || estadoCentral == "inactivo" || estadoCentral == "finalizado"
             let rawOpId = clean["idRegistro"]
             let opId = isClosed ? "" : (rawOpId != nil && !(rawOpId is NSNull) ? "\(rawOpId!)" : "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let opName = isClosed ? "" : ((clean["operador"] as? String) ?? (clean["nombreBombero"] as? String) ?? "").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawOpRadial = clean["idRadial"]
+            let opRadial = isClosed ? "" : (rawOpRadial != nil && !(rawOpRadial is NSNull) ? "\(rawOpRadial!)" : "").trimmingCharacters(in: .whitespacesAndNewlines)
 
             let defaults = UserDefaults.standard
             let myId = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let myName = (defaults.string(forKey: "USER_NOMBRE") ?? "").uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let myRadial = (defaults.string(forKey: "USER_ID_RADIAL") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let isMeCentral = !isClosed && (
-                (!opId.isEmpty && !myId.isEmpty && opId == myId) ||
-                (!opName.isEmpty && !myName.isEmpty && opName == myName)
-            )
+            let isMeCentral: Bool
+            if isClosed {
+                isMeCentral = false
+            } else if !opId.isEmpty && !myId.isEmpty {
+                let idMatches = opId.caseInsensitiveCompare(myId) == .orderedSame
+                let radialConflict = !opRadial.isEmpty && !myRadial.isEmpty && opRadial.caseInsensitiveCompare(myRadial) != .orderedSame
+                isMeCentral = idMatches && !radialConflict
+            } else if !opRadial.isEmpty && !myRadial.isEmpty {
+                isMeCentral = opRadial.caseInsensitiveCompare(myRadial) == .orderedSame
+            } else {
+                isMeCentral = false
+            }
             defaults.set(isMeCentral, forKey: "IS_CENTRAL_ACTIVE")
             if isMeCentral {
                 IOSSoundPlayer.shared.stop()
@@ -2676,6 +2685,66 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             let nightReq = UNNotificationRequest(identifier: "sentinel_reminder_2200", content: nightContent, trigger: nightTrigger)
             center.add(nightReq, withCompletionHandler: nil)
         }
+
+        // 3. 10:00 AM (Anual) -> Saludo institucional de Feliz Cumpleaños al bombero
+        scheduleBirthdayReminder()
+    }
+
+    static func scheduleBirthdayReminder() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["sentinel_birthday_1000"])
+
+        let defaults = UserDefaults.standard
+        if defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO") { return }
+        let uid = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if uid.isEmpty { return }
+
+        let bDay = defaults.integer(forKey: "USER_BIRTH_DAY_\(uid)")
+        let bMonth = defaults.integer(forKey: "USER_BIRTH_MONTH_\(uid)")
+        guard (1...31).contains(bDay), (1...12).contains(bMonth) else { return }
+
+        let shortName = (defaults.string(forKey: "USER_BIRTH_SHORT_NAME_\(uid)")
+            ?? defaults.string(forKey: "USER_NOMBRE")
+            ?? "Bombero").trimmingCharacters(in: .whitespacesAndNewlines)
+        let corpsTitle = (defaults.string(forKey: "USER_BIRTH_CORPS_TITLE_\(uid)")
+            ?? "Cuerpo de Bomberos").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let bdayContent = UNMutableNotificationContent()
+        bdayContent.title = "🎂 ¡Feliz Cumpleaños, \(shortName.isEmpty ? "Bombero" : shortName)!"
+        bdayContent.body = "Todo el \(corpsTitle.isEmpty ? "Cuerpo de Bomberos" : corpsTitle) te desea un excelente día y agradece tu entrega y vocación de servicio. 🚒"
+        bdayContent.sound = .default
+
+        var bdayComps = DateComponents()
+        bdayComps.month = bMonth
+        bdayComps.day = bDay
+        bdayComps.hour = 10
+        bdayComps.minute = 0
+        let bdayTrigger = UNCalendarNotificationTrigger(dateMatching: bdayComps, repeats: true)
+        let bdayReq = UNNotificationRequest(identifier: "sentinel_birthday_1000", content: bdayContent, trigger: bdayTrigger)
+        center.add(bdayReq, withCompletionHandler: nil)
+
+        // Si hoy mismo ya es su cumpleaños y abrió sesión entre las 10:00 y 21:59 sin haber recibido el saludo este año, mostrarlo una sola vez
+        let nowCal = Calendar.current
+        let nowDate = Date()
+        let curYear = nowCal.component(.year, from: nowDate)
+        let curMonth = nowCal.component(.month, from: nowDate)
+        let curDay = nowCal.component(.day, from: nowDate)
+        let curHour = nowCal.component(.hour, from: nowDate)
+        let isLeap = ((curYear % 4 == 0) && (curYear % 100 != 0)) || (curYear % 400 == 0)
+        let effectiveDay = (bMonth == 2 && bDay == 29 && !isLeap) ? 28 : bDay
+        let yearKey = "LAST_BIRTHDAY_NOTIF_YEAR_\(uid)"
+        if curMonth == bMonth && curDay == effectiveDay && (10...21).contains(curHour) {
+            if defaults.integer(forKey: yearKey) != curYear {
+                defaults.set(curYear, forKey: yearKey)
+                let immTrigger = UNTimeIntervalNotificationTrigger(timeInterval: 1.5, repeats: false)
+                let immReq = UNNotificationRequest(
+                    identifier: "sentinel_birthday_now_\(curYear)",
+                    content: bdayContent,
+                    trigger: immTrigger
+                )
+                center.add(immReq, withCompletionHandler: nil)
+            }
+        }
     }
 
     static func applyNativeStatusChangeFromNotification(targetStatus: String, completion: @escaping () -> Void) {
@@ -3922,11 +3991,14 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         let storageKeys = [
             "@sentinel_one_v3_license_cache",
             "@sentinel_one_v3_logo_data_uri",
+            "@sentinel_one_v3_logo_source_url",
             "@sentinel_one_v3_user_session",
             "@sentinel_one_v3_user_prefs",
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
             "@sentinel_one_guided_tour_seen_v3",
+            "sentinel_med_v3_logo_data_uri",
+            "sentinel_med_v3_logo_data_uri_src",
             "sentinel_sos_v3_license_cache",
             "sentinel_sos_v3_logo_data_uri",
             "sentinel_sos_v3_logo_data_uri_src",
@@ -3937,6 +4009,17 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         for k in storageKeys {
             if let val = defaults.string(forKey: "WEBSTORAGE_\(k)"), !val.isEmpty {
                 storageMap[k] = val
+            }
+        }
+        if storageMap["@sentinel_one_v3_logo_data_uri"] == nil {
+            if let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let logoFile = docsDir.appendingPathComponent("sentinel_client_logo.b64")
+                if let savedLogo = try? String(contentsOf: logoFile, encoding: .utf8),
+                   savedLogo.hasPrefix("data:") {
+                    storageMap["@sentinel_one_v3_logo_data_uri"] = savedLogo
+                    storageMap["sentinel_med_v3_logo_data_uri"] = savedLogo
+                    storageMap["sentinel_sos_v3_logo_data_uri"] = savedLogo
+                }
             }
         }
         // Asegurar que la sesión inyectada tenga siempre el último USER_ESTADO conocido en UserDefaults
@@ -4155,6 +4238,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             }
             SentinelKeychain.remove("last_user_id")
             defaults.removeObject(forKey: "USER_ID")
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["sentinel_birthday_1000"])
             IOSSoundPlayer.shared.stop()
             IOSSoundPlayer.shared.stopBackgroundKeepAlive()
             IOSLocationService.shared.stopTracking()
@@ -4353,32 +4437,64 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                 }
                 Self.refreshBootUserScript(on: AppDelegate.sharedWebView)
             }
+        case "syncUserBirthdate":
+            let uid = AppDelegate.stringFromAny(dict["userId"])
+            let day = (dict["day"] as? Int) ?? (dict["day"] as? NSNumber)?.intValue ?? 0
+            let month = (dict["month"] as? Int) ?? (dict["month"] as? NSNumber)?.intValue ?? 0
+            let shortName = AppDelegate.stringFromAny(dict["shortName"], fallback: "Bombero")
+            let corpsTitle = AppDelegate.stringFromAny(dict["corpsTitle"], fallback: "Cuerpo de Bomberos")
+            if !uid.isEmpty && (1...31).contains(day) && (1...12).contains(month) {
+                defaults.set(day, forKey: "USER_BIRTH_DAY_\(uid)")
+                defaults.set(month, forKey: "USER_BIRTH_MONTH_\(uid)")
+                defaults.set(shortName, forKey: "USER_BIRTH_SHORT_NAME_\(uid)")
+                defaults.set(corpsTitle, forKey: "USER_BIRTH_CORPS_TITLE_\(uid)")
+                AppDelegate.scheduleBirthdayReminder()
+            }
         case "cacheInstitutionLogo":
-            if let rawUrl = dict["url"] as? String,
-               let url = URL(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                URLSession.shared.dataTask(with: url) { data, response, error in
-                    guard let data = data, !data.isEmpty, error == nil else { return }
-                    let mime = response?.mimeType ?? "image/png"
-                    let b64 = data.base64EncodedString()
-                    let dataUri = "data:\(mime);base64,\(b64)"
-                    UserDefaults.standard.set(dataUri, forKey: "WEBSTORAGE_@sentinel_one_v3_logo_data_uri")
-                    DispatchQueue.main.async {
-                        guard let wv = AppDelegate.sharedWebView else { return }
-                        let escaped = dataUri.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-                        let js = """
-                        (function() {
-                            try {
-                                var uri = "\(escaped)";
-                                if (window.localStorage) {
-                                    window.localStorage.setItem('@sentinel_one_v3_logo_data_uri', uri);
-                                }
-                                window.dispatchEvent(new CustomEvent('sentinelNativeLogoCached', { detail: { dataUri: uri } }));
-                            } catch (e) {}
-                        })();
-                        """
-                        wv.evaluateJavaScript(js, completionHandler: nil)
-                    }
-                }.resume()
+            if let rawUrl = dict["url"] as? String {
+                let cleanSrc = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: cleanSrc) {
+                    URLSession.shared.dataTask(with: url) { data, response, error in
+                        guard let data = data, !data.isEmpty, error == nil else { return }
+                        let mime = response?.mimeType ?? "image/png"
+                        let b64 = data.base64EncodedString()
+                        let dataUri = "data:\(mime);base64,\(b64)"
+                        if let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                            let logoFile = docsDir.appendingPathComponent("sentinel_client_logo.b64")
+                            try? dataUri.write(to: logoFile, atomically: true, encoding: .utf8)
+                        }
+                        UserDefaults.standard.set(dataUri, forKey: "WEBSTORAGE_@sentinel_one_v3_logo_data_uri")
+                        UserDefaults.standard.set(cleanSrc, forKey: "WEBSTORAGE_@sentinel_one_v3_logo_source_url")
+                        UserDefaults.standard.set(dataUri, forKey: "WEBSTORAGE_sentinel_med_v3_logo_data_uri")
+                        UserDefaults.standard.set(cleanSrc, forKey: "WEBSTORAGE_sentinel_med_v3_logo_data_uri_src")
+                        UserDefaults.standard.set(dataUri, forKey: "WEBSTORAGE_sentinel_sos_v3_logo_data_uri")
+                        UserDefaults.standard.set(cleanSrc, forKey: "WEBSTORAGE_sentinel_sos_v3_logo_data_uri_src")
+                        DispatchQueue.main.async {
+                            guard let wv = AppDelegate.sharedWebView else { return }
+                            Self.refreshBootUserScript(on: wv)
+                            let escaped = dataUri.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                            let escapedSrc = cleanSrc.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                            let js = """
+                            (function() {
+                                try {
+                                    var uri = "\(escaped)";
+                                    var src = "\(escapedSrc)";
+                                    if (window.localStorage) {
+                                        window.localStorage.setItem('@sentinel_one_v3_logo_data_uri', uri);
+                                        window.localStorage.setItem('@sentinel_one_v3_logo_source_url', src);
+                                        window.localStorage.setItem('sentinel_med_v3_logo_data_uri', uri);
+                                        window.localStorage.setItem('sentinel_med_v3_logo_data_uri_src', src);
+                                        window.localStorage.setItem('sentinel_sos_v3_logo_data_uri', uri);
+                                        window.localStorage.setItem('sentinel_sos_v3_logo_data_uri_src', src);
+                                    }
+                                    window.dispatchEvent(new CustomEvent('sentinelNativeLogoCached', { detail: { dataUri: uri, sourceUrl: src } }));
+                                } catch (e) {}
+                            })();
+                            """
+                            wv.evaluateJavaScript(js, completionHandler: nil)
+                        }
+                    }.resume()
+                }
             }
         case "printDocument":
             let jobTitle = AppDelegate.stringFromAny(dict["title"], fallback: "SENTINEL_MED_Documento")
@@ -4723,11 +4839,14 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         let storageKeys = [
             "@sentinel_one_v3_license_cache",
             "@sentinel_one_v3_logo_data_uri",
+            "@sentinel_one_v3_logo_source_url",
             "@sentinel_one_v3_user_session",
             "@sentinel_one_v3_user_prefs",
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
             "@sentinel_one_guided_tour_seen_v3",
+            "sentinel_med_v3_logo_data_uri",
+            "sentinel_med_v3_logo_data_uri_src",
             "sentinel_sos_v3_license_cache",
             "sentinel_sos_v3_logo_data_uri",
             "sentinel_sos_v3_logo_data_uri_src",
@@ -4738,6 +4857,17 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         for k in storageKeys {
             if let val = defaults.string(forKey: "WEBSTORAGE_\(k)"), !val.isEmpty {
                 storageMap[k] = val
+            }
+        }
+        if storageMap["@sentinel_one_v3_logo_data_uri"] == nil {
+            if let docsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let logoFile = docsDir.appendingPathComponent("sentinel_client_logo.b64")
+                if let savedLogo = try? String(contentsOf: logoFile, encoding: .utf8),
+                   savedLogo.hasPrefix("data:") {
+                    storageMap["@sentinel_one_v3_logo_data_uri"] = savedLogo
+                    storageMap["sentinel_med_v3_logo_data_uri"] = savedLogo
+                    storageMap["sentinel_sos_v3_logo_data_uri"] = savedLogo
+                }
             }
         }
         let syncPerms = IOSLocationService.shared.currentSynchronousPerms()

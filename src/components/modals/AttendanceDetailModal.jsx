@@ -1,9 +1,15 @@
-import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView } from 'react-native';
+import React, { useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CheckCircle, XCircle, X } from 'lucide-react-native';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 
-export const AttendanceDetailModal = ({ visible, item, onClose }) => {
+export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
+  const lastItemRef = useRef(rawItem);
+  if (rawItem) {
+    lastItemRef.current = rawItem;
+  }
+  const item = rawItem || lastItemRef.current;
   if (!item) return null;
 
   const rawSt = String(item.userEstado || item.estado || 'ASISTE').toUpperCase();
@@ -86,13 +92,20 @@ export const AttendanceDetailModal = ({ visible, item, onClose }) => {
   )}`;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.card}>
-          <LinearGradient
-            colors={['#1c1822', '#11131a']}
-            style={styles.gradient}
-          >
+    <AnimatedBlurModal
+      visible={Boolean(visible && rawItem)}
+      onRequestClose={onClose}
+      blurPx={18}
+      saturatePct={150}
+      tintColor="rgba(4, 7, 15, 0.66)"
+      dismissOnBackdropPress={true}
+      overlayStyle={styles.overlay}
+    >
+      <View style={styles.card}>
+        <LinearGradient
+          colors={['rgba(24, 20, 34, 0.58)', 'rgba(13, 16, 26, 0.68)']}
+          style={styles.gradient}
+        >
             {/* Header del Modal */}
             <View style={styles.header}>
               <View style={styles.headerLeft}>
@@ -198,15 +211,13 @@ export const AttendanceDetailModal = ({ visible, item, onClose }) => {
             </TouchableOpacity>
           </LinearGradient>
         </View>
-      </View>
-    </Modal>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20
@@ -215,13 +226,20 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 390,
     borderRadius: 22,
-    overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: 'rgba(255,255,255,0.12)'
+    borderColor: 'rgba(255,255,255,0.18)',
+    ...(typeof window !== 'undefined'
+      ? {
+          backdropFilter: 'blur(28px) saturate(185%)',
+          WebkitBackdropFilter: 'blur(28px) saturate(185%)',
+          boxShadow: '0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16)'
+        }
+      : {})
   },
   gradient: {
     padding: 20,
-    maxHeight: 560
+    maxHeight: 560,
+    borderRadius: 21
   },
   header: {
     flexDirection: 'row',

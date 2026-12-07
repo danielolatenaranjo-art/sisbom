@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Platform, Animated, Easing } from 'react-native';
 import { ref, onValue } from 'firebase/database';
 import {
   Truck,
@@ -8,8 +8,7 @@ import {
   LocateFixed,
   Plus,
   Minus,
-  Navigation,
-  X
+  ChevronUp
 } from 'lucide-react-native';
 import { getRtdb, ensureFirebaseAuth } from '../../config/firebase';
 import { useLicenseStore } from '../../store/useLicenseStore';
@@ -18,6 +17,7 @@ import {
   resolveCoreUnitStatusInfo,
   formatShortPersonName
 } from '../../shared/sentinelCore';
+import { ProgressiveBlurEdge } from '../common/ProgressiveBlurEdge';
 
 function buildCommanderNavMapHtml() {
   return `<!DOCTYPE html>
@@ -546,6 +546,52 @@ export const CommanderTacticalNavMap = ({
   const [showUnits, setShowUnits] = useState(true);
   const [showBomberos, setShowBomberos] = useState(true);
   const [onlyServiceUnits, setOnlyServiceUnits] = useState(false);
+  const [isRendered, setIsRendered] = useState(Boolean(visible));
+  const modalFadeAnim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const modalScaleAnim = useRef(new Animated.Value(visible ? 1 : 0.968)).current;
+
+  useEffect(() => {
+    if (visible) {
+      setIsRendered(true);
+      modalFadeAnim.stopAnimation();
+      modalScaleAnim.stopAnimation();
+      modalFadeAnim.setValue(0);
+      modalScaleAnim.setValue(0.968);
+      Animated.parallel([
+        Animated.timing(modalFadeAnim, {
+          toValue: 1,
+          duration: 230,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(modalScaleAnim, {
+          toValue: 1,
+          duration: 240,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        })
+      ]).start();
+    } else if (isRendered) {
+      modalFadeAnim.stopAnimation();
+      modalScaleAnim.stopAnimation();
+      Animated.parallel([
+        Animated.timing(modalFadeAnim, {
+          toValue: 0,
+          duration: 195,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(modalScaleAnim, {
+          toValue: 0.972,
+          duration: 195,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true
+        })
+      ]).start(({ finished }) => {
+        if (finished) setIsRendered(false);
+      });
+    }
+  }, [visible]);
 
   const modalIframeRef = useRef(null);
   const syncPayloadRef = useRef(null);
@@ -1038,6 +1084,17 @@ export const CommanderTacticalNavMap = ({
     return count;
   }, [fleetList, activeDispatches]);
 
+  const availUnitsCount = useMemo(() => {
+    let count = 0;
+    for (const v of fleetList) {
+      const info = resolveCoreUnitStatusInfo(v, activeDispatches, fleetList);
+      const isOut = Boolean(info.is08 || info.isOut08 || info.is08Unit);
+      const isBusy = Boolean(info.isInService || info.isBusy);
+      if (info.isAvailable && !isOut && !isBusy) count += 1;
+    }
+    return count;
+  }, [fleetList, activeDispatches]);
+
   const syncPayload = useMemo(
     () => ({
       mapLayer,
@@ -1120,18 +1177,32 @@ export const CommanderTacticalNavMap = ({
     postToIframe({ type: 'SENTINEL_CMD_MAP_ACTION', action, ...extra });
   };
 
-  if (!visible) return null;
+  if (!isRendered && !visible) return null;
+
+  const glassSurfaceBg = isDarkMode ? 'rgba(14, 18, 30, 0.62)' : 'rgba(255, 255, 255, 0.78)';
+  const glassSurfaceBorder = isDarkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)';
+  const primaryText = isDarkMode ? '#FFFFFF' : '#0F172A';
+  const secondaryBtnBg = isDarkMode ? 'rgba(30, 41, 59, 0.92)' : '#F1F5F9';
+  const secondaryBtnBorder = isDarkMode ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1';
 
   return (
     <Modal
-      visible={visible}
-      animationType="fade"
-      transparent={false}
+      visible={isRendered}
+      animationType="none"
+      transparent={true}
       statusBarTranslucent={true}
       onRequestClose={onClose}
     >
-      <View style={styles.fullscreenModalRoot}>
-        {/* Lienzo GPS 100% Pantalla Completa Inmersivo (borde a borde tipo iOS) */}
+      <Animated.View
+        style={[
+          styles.fullscreenModalRoot,
+          {
+            opacity: modalFadeAnim,
+            transform: [{ scale: modalScaleAnim }]
+          }
+        ]}
+      >
+        {/* Lienzo GPS 100% Pantalla Completa Inmersivo */}
         <View style={styles.mapWrapperFullscreen}>
           {Platform.OS === 'web' ? (
             <iframe
@@ -1158,138 +1229,298 @@ export const CommanderTacticalNavMap = ({
                 width: '100%',
                 height: '100%',
                 border: 'none',
-                backgroundColor: '#060911',
+                backgroundColor: isDarkMode ? '#060911' : '#E2E8F0',
                 display: 'block'
               }}
             />
           ) : null}
 
-          {/* Encabezado Flotante Translúcido Tipo iOS (el mapa continúa detrás de extremo a extremo) */}
+          {/* Cortinas de Blur Progresivo Superior e Inferior sobre el Mapa */}
+          <ProgressiveBlurEdge
+            direction="top"
+            height={118}
+            isDarkMode={isDarkMode}
+            maxBlurPx={16}
+            tintAlpha={isDarkMode ? 0.46 : 0.52}
+            zIndex={22}
+          />
+          <ProgressiveBlurEdge
+            direction="bottom"
+            height={168}
+            isDarkMode={isDarkMode}
+            maxBlurPx={20}
+            tintAlpha={isDarkMode ? 0.62 : 0.66}
+            zIndex={22}
+          />
+
+          {/* Tarjeta Superior Unificada (100% misma identidad Liquid Glass que la tarjeta minimizada en MainHomeView) */}
           <View style={styles.immersiveTopOverlay} pointerEvents="box-none">
-            <View style={styles.immersiveTitlePill} pointerEvents="none">
-              <Navigation size={15} color="#38BDF8" />
-              <Text style={styles.fullscreenTitle} numberOfLines={2}>
-                GPS DE UNIDADES Y PERSONAL EN SERVICIO
-              </Text>
-            </View>
-
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={onClose}
-              style={styles.closeSquareBtn}
-            >
-              <X size={20} color="#FFFFFF" />
-            </TouchableOpacity>
-          </View>
-
-          {/* Filtro opcional si hay despacho activo */}
-          {activeDispatches.length > 0 ? (
-            <View style={styles.topLeftHud} pointerEvents="box-none">
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setOnlyServiceUnits((prev) => !prev)}
-                style={[
-                  styles.filterChip,
-                  onlyServiceUnits && styles.filterChipActive
-                ]}
-              >
-                <Text style={styles.filterChipText}>
-                  {onlyServiceUnits ? 'SOLO EN SERVICIO' : 'TODA LA FLOTA'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          {/* Dock Inferior Inmersivo Tipo iOS: Botonera Horizontal Uniforme (46x46) Arriba + Tarjeta de Totales Ocupando Todo el Borde Inferior */}
-          <View style={styles.bottomImmersiveCluster} pointerEvents="box-none">
-            <View style={styles.bottomControlsDockRow} pointerEvents="box-none">
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setShowUnits((p) => !p)}
-                style={[
-                  styles.uniformMapBtn,
-                  showUnits && styles.uniformMapBtnUnitsActive
-                ]}
-              >
-                <Truck size={18} color={showUnits ? '#FFFFFF' : '#CBD5E1'} />
-                <Text style={[styles.uniformBtnBadgeText, showUnits && { color: '#FFFFFF' }]}>
-                  {vehiclesPayload.length}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => setShowBomberos((p) => !p)}
-                style={[
-                  styles.uniformMapBtn,
-                  showBomberos && styles.uniformMapBtnBomberosActive
-                ]}
-              >
-                <Users size={18} color={showBomberos ? '#FFFFFF' : '#CBD5E1'} />
-                <Text style={[styles.uniformBtnBadgeText, showBomberos && { color: '#FFFFFF' }]}>
-                  {bomberosPayload.length}
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() =>
-                  setMapLayer((prev) => (prev === 'streets' ? 'satellite' : 'streets'))
+            <View
+              style={[
+                styles.unifiedHeaderCard,
+                {
+                  backgroundColor: glassSurfaceBg,
+                  borderColor: glassSurfaceBorder
                 }
-                style={[
-                  styles.uniformMapBtn,
-                  mapLayer === 'satellite' && styles.uniformMapBtnSatActive
-                ]}
-              >
-                <Satellite size={19} color="#FFFFFF" />
-              </TouchableOpacity>
+              ]}
+            >
+              <View style={styles.unifiedHeaderTopRow}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <Truck size={15} color="#EF4444" />
+                  <Text
+                    style={[styles.fullscreenTitle, { color: primaryText }]}
+                    numberOfLines={2}
+                  >
+                    GPS DE UNIDADES Y PERSONAL EN SERVICIO
+                  </Text>
+                </View>
 
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => sendMapAction('RECENTER')}
-                style={styles.uniformMapBtn}
-              >
-                <LocateFixed size={19} color="#38BDF8" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => sendMapAction('ZOOM_IN')}
-                style={styles.uniformMapBtn}
-              >
-                <Plus size={20} color="#F8FAFC" />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={() => sendMapAction('ZOOM_OUT')}
-                style={styles.uniformMapBtn}
-              >
-                <Minus size={20} color="#F8FAFC" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Tarjeta de Totales en Servicio Ocupando Todo el Borde Inferior (Sin subtítulo, solo totales) */}
-            <View style={styles.bottomFullTotalsBar} pointerEvents="none">
-              <View style={styles.totalBlock}>
-                <Text style={styles.totalNumberUnits}>
-                  {inServiceUnitsCount} / {fleetList.length}
-                </Text>
-                <Text style={styles.totalLabel}>UNIDADES EN SERVICIO</Text>
+                <View
+                  style={{
+                    backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.20)' : '#FEE2E2',
+                    borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(220, 38, 38, 0.45)',
+                    borderWidth: 1,
+                    borderRadius: 8,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    marginLeft: 8
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: isDarkMode ? '#F87171' : '#B91C1C',
+                      fontSize: 10,
+                      fontWeight: '900'
+                    }}
+                  >
+                    {availUnitsCount}/{fleetList.length} DISP.
+                  </Text>
+                </View>
               </View>
 
-              <View style={styles.totalDivider} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
+                {activeDispatches.length > 0 ? (
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() => setOnlyServiceUnits((prev) => !prev)}
+                    style={[
+                      styles.headerActionBtn,
+                      onlyServiceUnits
+                        ? {
+                            backgroundColor: '#DC2626',
+                            borderColor: '#FCA5A5'
+                          }
+                        : {
+                            backgroundColor: '#0284C7',
+                            borderColor: '#7DD3FC'
+                          }
+                    ]}
+                  >
+                    <Text style={styles.headerActionBtnLightText}>
+                      {onlyServiceUnits ? 'SOLO EN SERVICIO' : 'TODA LA FLOTA'}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
 
-              <View style={styles.totalBlock}>
-                <Text style={styles.totalNumberPersonnel}>
-                  {inServicePersonnelCount}
-                </Text>
-                <Text style={styles.totalLabel}>PERSONAL EN SERVICIO</Text>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={onClose}
+                  style={[
+                    styles.headerActionBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    }
+                  ]}
+                >
+                  <ChevronUp size={15} color="#94A3B8" />
+                  <Text style={[styles.headerActionBtnText, { color: primaryText }]}>
+                    MINIMIZAR
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+
+          {/* Tarjeta Flotante Inferior Unificada Liquid Glass (misma estética redondeada de 20px de la tarjeta minimizada) */}
+          <View style={styles.bottomImmersiveCluster} pointerEvents="box-none">
+            <View
+              style={[
+                styles.bottomUnifiedCard,
+                {
+                  backgroundColor: glassSurfaceBg,
+                  borderColor: glassSurfaceBorder
+                }
+              ]}
+            >
+              <View style={styles.bottomControlsDockRow}>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setShowUnits((p) => !p)}
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    },
+                    showUnits && styles.uniformMapBtnUnitsActive
+                  ]}
+                >
+                  <Truck size={17} color={showUnits ? '#FFFFFF' : primaryText} />
+                  <Text
+                    style={[
+                      styles.uniformBtnBadgeText,
+                      { color: showUnits ? '#FFFFFF' : primaryText }
+                    ]}
+                  >
+                    {vehiclesPayload.length}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => setShowBomberos((p) => !p)}
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    },
+                    showBomberos && styles.uniformMapBtnBomberosActive
+                  ]}
+                >
+                  <Users size={17} color={showBomberos ? '#FFFFFF' : primaryText} />
+                  <Text
+                    style={[
+                      styles.uniformBtnBadgeText,
+                      { color: showBomberos ? '#FFFFFF' : primaryText }
+                    ]}
+                  >
+                    {bomberosPayload.length}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() =>
+                    setMapLayer((prev) => (prev === 'streets' ? 'satellite' : 'streets'))
+                  }
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    },
+                    mapLayer === 'satellite' && styles.uniformMapBtnSatActive
+                  ]}
+                >
+                  <Satellite size={18} color={mapLayer === 'satellite' ? '#FFFFFF' : primaryText} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => sendMapAction('RECENTER')}
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    }
+                  ]}
+                >
+                  <LocateFixed size={18} color="#EF4444" />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => sendMapAction('ZOOM_IN')}
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    }
+                  ]}
+                >
+                  <Plus size={19} color={primaryText} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={() => sendMapAction('ZOOM_OUT')}
+                  style={[
+                    styles.uniformMapBtn,
+                    {
+                      backgroundColor: secondaryBtnBg,
+                      borderColor: secondaryBtnBorder
+                    }
+                  ]}
+                >
+                  <Minus size={19} color={primaryText} />
+                </TouchableOpacity>
+              </View>
+
+              <View
+                style={[
+                  styles.bottomTotalsRow,
+                  {
+                    borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)'
+                  }
+                ]}
+              >
+                <View style={styles.totalBlock}>
+                  <Text
+                    style={[
+                      styles.totalNumberUnits,
+                      { color: isDarkMode ? '#F87171' : '#B91C1C' }
+                    ]}
+                  >
+                    {inServiceUnitsCount} / {fleetList.length}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.totalLabel,
+                      { color: isDarkMode ? '#CBD5E1' : '#334155' }
+                    ]}
+                  >
+                    UNIDADES EN SERVICIO
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.totalDivider,
+                    {
+                      backgroundColor: isDarkMode
+                        ? 'rgba(148, 163, 184, 0.24)'
+                        : 'rgba(15, 23, 42, 0.12)'
+                    }
+                  ]}
+                />
+
+                <View style={styles.totalBlock}>
+                  <Text
+                    style={[
+                      styles.totalNumberPersonnel,
+                      { color: isDarkMode ? '#34D399' : '#14532D' }
+                    ]}
+                  >
+                    {inServicePersonnelCount}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.totalLabel,
+                      { color: isDarkMode ? '#CBD5E1' : '#334155' }
+                    ]}
+                  >
+                    PERSONAL EN SERVICIO
+                  </Text>
+                </View>
               </View>
             </View>
           </View>
         </View>
-      </View>
+      </Animated.View>
     </Modal>
   );
 };
@@ -1324,183 +1555,123 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     zIndex: 30,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: Platform.OS === 'web' ? 'max(38px, env(safe-area-inset-top, 38px))' : Platform.OS === 'ios' ? 48 : 38,
-    paddingHorizontal: 14,
-    paddingBottom: 8,
-    gap: 10
+    paddingTop: Platform.OS === 'web' ? 'max(42px, env(safe-area-inset-top, 42px))' : Platform.OS === 'ios' ? 48 : 42,
+    paddingHorizontal: 14
   },
-  immersiveTitlePill: {
-    flex: 1,
-    minHeight: 46,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 14,
-    backgroundColor: 'rgba(9, 13, 22, 0.80)',
+  unifiedHeaderCard: {
+    width: '100%',
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.34)',
+    padding: 14,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    elevation: 6,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.36,
+    shadowRadius: 14,
+    elevation: 8,
     ...(Platform.OS === 'web'
       ? {
-          backdropFilter: 'blur(18px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(18px) saturate(160%)'
+          backdropFilter: 'blur(24px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+          boxShadow: '0 10px 26px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
         }
       : {})
+  },
+  unifiedHeaderTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
   },
   fullscreenTitle: {
-    color: '#F8FAFC',
-    fontSize: 12,
+    fontSize: 10.5,
     fontWeight: '900',
-    letterSpacing: 0.55,
+    letterSpacing: 0.6,
     flex: 1
   },
-  closeSquareBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: 'rgba(220, 38, 38, 0.88)',
+  headerActionBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(252, 165, 165, 0.85)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-    elevation: 6,
-    ...(Platform.OS === 'web'
-      ? {
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)'
-        }
-      : {})
-  },
-  topLeftHud: {
-    position: 'absolute',
-    top: Platform.OS === 'web' ? 'calc(max(38px, env(safe-area-inset-top, 38px)) + 56px)' : Platform.OS === 'ios' ? 104 : 94,
-    left: 14,
-    zIndex: 25,
     flexDirection: 'row',
-    alignItems: 'center'
-  },
-  filterChip: {
-    height: 46,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: 'rgba(9, 13, 22, 0.80)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.36)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.4,
-    shadowRadius: 6,
-    elevation: 5,
-    ...(Platform.OS === 'web'
-      ? {
-          backdropFilter: 'blur(16px)',
-          WebkitBackdropFilter: 'blur(16px)'
-        }
-      : {})
+    gap: 6
   },
-  filterChipActive: {
-    backgroundColor: 'rgba(220, 38, 38, 0.88)',
-    borderColor: '#FCA5A5'
+  headerActionBtnText: {
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.5
   },
-  filterChipText: {
-    color: '#F8FAFC',
+  headerActionBtnLightText: {
+    color: '#FFFFFF',
     fontSize: 10.5,
     fontWeight: '900',
     letterSpacing: 0.5
   },
   bottomImmersiveCluster: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 28,
-    alignItems: 'stretch'
+    left: 14,
+    right: 14,
+    bottom: Platform.OS === 'web' ? 'max(16px, env(safe-area-inset-bottom, 16px))' : Platform.OS === 'ios' ? 24 : 16,
+    zIndex: 28
+  },
+  bottomUnifiedCard: {
+    width: '100%',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.42,
+    shadowRadius: 16,
+    elevation: 10,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(24px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+          boxShadow: '0 12px 30px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        }
+      : {})
   },
   bottomControlsDockRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-    gap: 8,
-    marginBottom: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 18,
-    backgroundColor: 'rgba(9, 13, 22, 0.76)',
-    borderWidth: 1,
-    borderColor: 'rgba(148, 163, 184, 0.28)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.5,
-    shadowRadius: 12,
-    elevation: 8,
-    ...(Platform.OS === 'web'
-      ? {
-          backdropFilter: 'blur(20px) saturate(165%)',
-          WebkitBackdropFilter: 'blur(20px) saturate(165%)'
-        }
-      : {})
+    justifyContent: 'space-between',
+    gap: 6
   },
   uniformMapBtn: {
-    width: 46,
-    height: 46,
-    borderRadius: 13,
-    backgroundColor: 'rgba(15, 23, 42, 0.88)',
-    borderWidth: 1.2,
-    borderColor: 'rgba(148, 163, 184, 0.36)',
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center'
   },
   uniformMapBtnUnitsActive: {
-    backgroundColor: 'rgba(2, 132, 199, 0.92)',
+    backgroundColor: '#0284C7',
     borderColor: '#7DD3FC'
   },
   uniformMapBtnBomberosActive: {
-    backgroundColor: 'rgba(5, 150, 105, 0.92)',
-    borderColor: '#6EE7B7'
+    backgroundColor: '#15803D',
+    borderColor: '#86EFAC'
   },
   uniformMapBtnSatActive: {
-    backgroundColor: 'rgba(37, 99, 235, 0.92)',
+    backgroundColor: '#2563EB',
     borderColor: '#93C5FD'
   },
   uniformBtnBadgeText: {
-    color: '#CBD5E1',
     fontSize: 9.5,
     fontWeight: '900',
     marginTop: 1
   },
-  bottomFullTotalsBar: {
+  bottomTotalsRow: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(9, 13, 22, 0.84)',
-    borderTopWidth: 1.2,
-    borderTopColor: 'rgba(56, 189, 248, 0.34)',
-    paddingTop: 12,
-    paddingBottom: Platform.OS === 'web' ? 'max(16px, env(safe-area-inset-bottom, 16px))' : Platform.OS === 'ios' ? 26 : 14,
-    paddingHorizontal: 16,
-    ...(Platform.OS === 'web'
-      ? {
-          backdropFilter: 'blur(22px) saturate(170%)',
-          WebkitBackdropFilter: 'blur(22px) saturate(170%)'
-        }
-      : {})
+    borderTopWidth: 1,
+    marginTop: 10,
+    paddingTop: 10
   },
   totalBlock: {
     flex: 1,
@@ -1509,27 +1680,23 @@ const styles = StyleSheet.create({
   },
   totalDivider: {
     width: 1,
-    height: 38,
-    backgroundColor: 'rgba(148, 163, 184, 0.28)',
+    height: 34,
     marginHorizontal: 10
   },
   totalNumberUnits: {
-    color: '#38BDF8',
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: '900',
-    letterSpacing: 0.5
+    letterSpacing: 0.4
   },
   totalNumberPersonnel: {
-    color: '#34D399',
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: '900',
-    letterSpacing: 0.5
+    letterSpacing: 0.4
   },
   totalLabel: {
-    color: '#F8FAFC',
-    fontSize: 11,
+    fontSize: 9.5,
     fontWeight: '900',
-    letterSpacing: 0.7,
-    marginTop: 3
+    letterSpacing: 0.6,
+    marginTop: 2
   }
 });

@@ -8,7 +8,6 @@ import {
   TouchableWithoutFeedback, 
   Image, 
   ScrollView, 
-  Switch, 
   TextInput, 
   Animated, 
   Easing,
@@ -20,18 +19,23 @@ import {
   Lock, 
   LockOpen, 
   Moon, 
-  BellOff, 
+  Sun,
+  Plane, 
   CheckCircle, 
   AlertCircle,
   HeartPulse,
-  Compass,
-  Power
+  Compass
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
-import { hasCommanderPrivileges, hasMedSystemAccess } from '../../shared/sentinelCore';
+import {
+  hasCommanderPrivileges,
+  hasMedSystemAccess,
+  isUserActiveCentralOperator,
+  formatCanonicalInstitutionTitle
+} from '../../shared/sentinelCore';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = Math.min(320, SCREEN_WIDTH * 0.82);
@@ -46,12 +50,13 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     changePassword,
     refreshUserProfile
   } = useAuthStore();
-  const { logoUrl } = useLicenseStore();
+  const { logoUrl, clientName, nombreMostrar } = useLicenseStore();
   const { 
     openDoorIoT, 
     closeCentralOperatorSession, 
     centralOperatorName, 
     centralOperatorId, 
+    centralOperatorRadial,
     isCentralActive,
     firefightersList
   } = useDispatchStore();
@@ -59,6 +64,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
   const slideAnim = useRef(new Animated.Value(-DRAWER_WIDTH)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [isRendered, setIsRendered] = useState(visible);
+  const [isBackdropBlurred, setIsBackdropBlurred] = useState(false);
   const isClosingRef = useRef(false);
 
   const [showPasswordChange, setShowPasswordChange] = useState(false);
@@ -73,6 +79,16 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     if (visible) {
       isClosingRef.current = false;
       setIsRendered(true);
+      setIsBackdropBlurred(false);
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.requestAnimationFrame) {
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            if (!isClosingRef.current) setIsBackdropBlurred(true);
+          });
+        });
+      } else {
+        setIsBackdropBlurred(true);
+      }
       slideAnim.stopAnimation();
       fadeAnim.stopAnimation();
       slideAnim.setValue(-DRAWER_WIDTH);
@@ -93,6 +109,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
       ]).start();
     } else if (isRendered && !isClosingRef.current) {
       isClosingRef.current = true;
+      setIsBackdropBlurred(false);
       slideAnim.stopAnimation();
       fadeAnim.stopAnimation();
       Animated.parallel([
@@ -118,6 +135,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
   const handleAnimatedClose = () => {
     if (isClosingRef.current) return;
     isClosingRef.current = true;
+    setIsBackdropBlurred(false);
     slideAnim.stopAnimation();
     fadeAnim.stopAnimation();
     Animated.parallel([
@@ -220,21 +238,17 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
     String(idRad).trim() === '1' ||
     String(idRad).trim() === '01' ||
     displayCargo.toUpperCase().includes('COMANDANTE');
-  const normStr = (s) =>
-    String(s || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toUpperCase();
   const isMyCentralTurn =
     Boolean(isCentralActive) ||
-    Boolean(
-      centralOperatorId &&
-        (String(centralOperatorId).trim() === String(idReg).trim() ||
-          String(centralOperatorId).trim() === String(idRad).trim())
-    ) ||
-    Boolean(
-      centralOperatorName && normStr(centralOperatorName) === normStr(displayName)
+    isUserActiveCentralOperator(
+      liveUser || user,
+      {
+        estado: centralOperatorId || centralOperatorName ? 'activo' : 'cerrado',
+        idRegistro: String(centralOperatorId ?? '').trim(),
+        idRadial: String(centralOperatorRadial ?? '').trim(),
+        nombreBombero: String(centralOperatorName || '').trim()
+      },
+      firefightersList
     );
 
   const hasPuertaPermission =
@@ -254,22 +268,73 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
   const canCloseOp = Boolean(centralOperatorName) && (isComandante || isMyCentralTurn || displayCargo.toUpperCase().includes('OPERADOR'));
 
   const photoUri = formatProfilePhotoUrl(liveUser?.foto || user?.foto);
+  const institutionTitle = formatCanonicalInstitutionTitle(
+    nombreMostrar || clientName || 'CUERPO DE BOMBEROS'
+  );
+
+  const unifiedBtnSurface = isDarkMode
+    ? {
+        backgroundColor: 'rgba(15, 23, 42, 0.44)',
+        borderColor: 'rgba(255, 255, 255, 0.16)'
+      }
+    : {
+        backgroundColor: 'rgba(255, 255, 255, 0.62)',
+        borderColor: 'rgba(15, 23, 42, 0.14)'
+      };
+
+  const unifiedPrimaryText = isDarkMode ? '#F8FAFC' : '#0F172A';
+  const unifiedMutedText = isDarkMode ? '#CBD5E1' : '#475569';
 
   return (
     <Modal visible={isRendered} transparent animationType="none" onRequestClose={handleAnimatedClose}>
       <View style={styles.overlayContainer}>
-        {/* Backdrop oscuro con fade */}
-        <TouchableWithoutFeedback onPress={handleAnimatedClose}>
-          <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
-        </TouchableWithoutFeedback>
+        {/* Backdrop translúcido con desenfoque progresivo real (sin contenedor opacidad intermedia) */}
+        {Platform.OS === 'web' ? (
+          <div
+            onClick={handleAnimatedClose}
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              zIndex: 0,
+              backgroundColor: isBackdropBlurred
+                ? isDarkMode
+                  ? 'rgba(4, 7, 15, 0.56)'
+                  : 'rgba(15, 23, 42, 0.34)'
+                : 'rgba(4, 7, 15, 0)',
+              backdropFilter: isBackdropBlurred
+                ? 'blur(16px) saturate(165%)'
+                : 'blur(0px) saturate(100%)',
+              WebkitBackdropFilter: isBackdropBlurred
+                ? 'blur(16px) saturate(165%)'
+                : 'blur(0px) saturate(100%)',
+              transition:
+                'backdrop-filter 270ms cubic-bezier(0.22, 1, 0.36, 1), -webkit-backdrop-filter 270ms cubic-bezier(0.22, 1, 0.36, 1), background-color 270ms cubic-bezier(0.22, 1, 0.36, 1)',
+              willChange: 'backdrop-filter, background-color'
+            }}
+          />
+        ) : (
+          <TouchableWithoutFeedback onPress={handleAnimatedClose}>
+            <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
+          </TouchableWithoutFeedback>
+        )}
 
-        {/* Contenedor del Drawer deslizante desde la izquierda */}
+        {/* Contenedor del Drawer con desenfoque Liquid Glass real */}
         <Animated.View
           style={[
             styles.drawerPanel,
             {
-              backgroundColor: isDarkMode ? '#0A0505' : '#FFFFFF',
-              borderRightColor: isDarkMode ? '#1e293b' : '#E2E8F0',
+              zIndex: 2,
+              backgroundColor: isDarkMode ? 'rgba(10, 15, 26, 0.50)' : 'rgba(248, 250, 252, 0.72)',
+              borderRightColor: isDarkMode ? 'rgba(255, 255, 255, 0.18)' : 'rgba(15, 23, 42, 0.12)',
+              ...(Platform.OS === 'web'
+                ? {
+                    backdropFilter: 'blur(34px) saturate(205%)',
+                    WebkitBackdropFilter: 'blur(34px) saturate(205%)'
+                  }
+                : {}),
               transform: [{ translateX: slideAnim }]
             }
           ]}
@@ -279,313 +344,315 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
             contentContainerStyle={styles.scrollContent} 
             showsVerticalScrollIndicator={false}
           >
-            {/* Cabecera del Perfil con Foto, Nombre y Botón Cerrar (X) */}
-            <View style={styles.headerRow}>
-              <View style={styles.headerInfoLeft}>
-                <View style={styles.avatarBorder}>
-                  {photoUri ? (
-                    <Image source={{ uri: photoUri }} style={styles.avatarImage} />
-                  ) : logoUrl ? (
-                    <Image source={{ uri: logoUrl }} style={styles.avatarImage} />
-                  ) : (
-                    <Image source={require('../../../assets/LOGO_SENTINEL.png')} style={styles.avatarImage} />
-                  )}
-                </View>
-
-                <View style={styles.nameContainer}>
-                  <Text
-                    style={[
-                      styles.userNameText,
-                      { color: isDarkMode ? '#ffffff' : '#0F172A' }
-                    ]}
-                    numberOfLines={2}
-                  >
-                    {displayName.toUpperCase()}
-                  </Text>
-                  <Text style={styles.userCargoText} numberOfLines={1}>
-                    {displayCargo.toUpperCase()}
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity 
+            <View style={styles.mainStack}>
+              {/* Nombre del Cuerpo de Bomberos justo bajo la barra de notificaciones */}
+              <Text
                 style={[
-                  styles.closeBtn,
-                  {
-                    backgroundColor: isDarkMode ? '#1e293b' : '#F1F5F9',
-                    borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                  }
+                  styles.corpsHeaderTitle,
+                  { color: isDarkMode ? 'rgba(248, 250, 252, 0.85)' : '#334155' }
                 ]}
-                onPress={() => {
-                  triggerHaptic('light');
-                  handleAnimatedClose();
-                }}
-                activeOpacity={0.7}
+                numberOfLines={1}
               >
-                <X size={16} color={isDarkMode ? '#ffffff' : '#0F172A'} />
-              </TouchableOpacity>
-            </View>
+                {institutionTitle}
+              </Text>
 
-            <View
-              style={[
-                styles.divider,
-                { backgroundColor: isDarkMode ? '#1e293b' : '#E2E8F0' }
-              ]}
-            />
+              {/* Cabecera del Perfil */}
+              <View style={styles.headerRow}>
+                <View style={styles.headerInfoLeft}>
+                  <View style={styles.avatarBorder}>
+                    {photoUri ? (
+                      <Image source={{ uri: photoUri }} style={styles.avatarImage} />
+                    ) : logoUrl ? (
+                      <Image source={{ uri: logoUrl }} style={styles.avatarImage} />
+                    ) : (
+                      <Image source={require('../../../assets/LOGO_SENTINEL.png')} style={styles.avatarImage} />
+                    )}
+                  </View>
 
-            {/* SECCIÓN 1: IDENTIFICACIÓN OFICIAL */}
-            <Text style={styles.sectionTitle}>IDENTIFICACIÓN OFICIAL</Text>
-            <View style={styles.idCardsRow}>
-              {/* N° Registro */}
-              <View
-                style={[
-                  styles.idBoxGrey,
-                  {
-                    backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.4)' : '#F8FAFC',
-                    borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                  }
-                ]}
-              >
-                <Text style={styles.idBoxLabel}>N° REGISTRO</Text>
-                <Text
-                  style={[
-                    styles.idBoxValueGrey,
-                    { color: isDarkMode ? '#ffffff' : '#0F172A' }
-                  ]}
-                >
-                  {idReg}
-                </Text>
-              </View>
-
-              {/* ID Radial */}
-              <View
-                style={[
-                  styles.idBoxRed,
-                  {
-                    backgroundColor: isDarkMode ? 'rgba(69, 10, 10, 0.35)' : '#FEF2F2',
-                    borderColor: 'rgba(239, 68, 68, 0.4)'
-                  }
-                ]}
-              >
-                <Text style={styles.idBoxLabelRed}>ID RADIAL</Text>
-                <Text style={styles.idBoxValueRed}>{idRad}</Text>
-              </View>
-            </View>
-
-            {/* SECCIÓN 2: APARIENCIA DE LA APP */}
-            <Text style={styles.sectionTitle}>APARIENCIA DE LA APP</Text>
-            <View
-              style={[
-                styles.optionCard,
-                {
-                  backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.35)' : '#F8FAFC',
-                  borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                }
-              ]}
-            >
-              <View style={styles.optionRow}>
-                <View style={styles.optionLeft}>
-                  <Moon size={18} color={isDarkMode ? '#94a3b8' : '#475569'} />
-                  <Text
-                    style={[
-                      styles.optionLabel,
-                      { color: isDarkMode ? '#ffffff' : '#0F172A' }
-                    ]}
-                  >
-                    Modo Visual Oscuro
-                  </Text>
-                </View>
-                <Switch
-                  value={isDarkMode}
-                  onValueChange={(val) => {
-                    triggerHaptic('medium');
-                    setDarkMode(val);
-                  }}
-                  trackColor={{ false: '#CBD5E1', true: '#3b82f6' }}
-                  thumbColor="#ffffff"
-                />
-              </View>
-            </View>
-
-            {/* SECCIÓN 3: MODO DE NOTIFICACIONES */}
-            <Text style={styles.sectionTitle}>MODO DE NOTIFICACIONES</Text>
-            <View
-              style={[
-                styles.optionCard,
-                {
-                  backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.35)' : '#F8FAFC',
-                  borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                }
-              ]}
-            >
-              <View style={styles.optionRow}>
-                <View style={styles.optionColumn}>
-                  <View style={styles.optionLeft}>
-                    <BellOff size={18} color={isAirplaneMode ? '#ef4444' : (isDarkMode ? '#94a3b8' : '#475569')} />
+                  <View style={styles.nameContainer}>
                     <Text
                       style={[
-                        styles.optionLabel,
-                        { color: isDarkMode ? '#ffffff' : '#0F172A' }
+                        styles.userNameText,
+                        { color: unifiedPrimaryText }
                       ]}
+                      numberOfLines={2}
                     >
-                      Modo Avión (0-8 Absoluto)
+                      {displayName.toUpperCase()}
+                    </Text>
+                    <Text style={styles.userCargoText} numberOfLines={1}>
+                      {displayCargo.toUpperCase()}
                     </Text>
                   </View>
-                  <Text style={styles.optionSubtitle}>Silencia y bloquea toda alerta</Text>
                 </View>
-                <Switch
-                  value={isAirplaneMode}
-                  onValueChange={(val) => {
-                    triggerHaptic('heavy');
-                    setAirplaneMode(val);
-                  }}
-                  trackColor={{ false: '#CBD5E1', true: '#ef4444' }}
-                  thumbColor="#ffffff"
-                />
-              </View>
-            </View>
 
-            {/* SECCIÓN 4: SEGURIDAD (CAMBIAR CONTRASEÑA) */}
-            <Text style={styles.sectionTitle}>SEGURIDAD</Text>
-            {!showPasswordChange ? (
-              <TouchableOpacity 
-                style={[
-                  styles.changePassBtn,
-                  {
-                    backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.35)' : '#F8FAFC',
-                    borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                  }
-                ]}
-                onPress={() => {
-                  triggerHaptic('medium');
-                  setShowPasswordChange(true);
-                }}
-                activeOpacity={0.8}
-              >
-                <Lock size={15} color={isDarkMode ? '#cbd5e1' : '#334155'} style={{ marginRight: 8 }} />
-                <Text
-                  style={[
-                    styles.changePassBtnText,
-                    { color: isDarkMode ? '#cbd5e1' : '#334155' }
-                  ]}
+                <TouchableOpacity 
+                  style={[styles.closeBtn, unifiedBtnSurface]}
+                  onPress={() => {
+                    triggerHaptic('light');
+                    handleAnimatedClose();
+                  }}
+                  activeOpacity={0.75}
                 >
-                  CAMBIAR CONTRASEÑA
-                </Text>
-              </TouchableOpacity>
-            ) : (
+                  <X size={16} color={unifiedPrimaryText} />
+                </TouchableOpacity>
+              </View>
+
               <View
                 style={[
-                  styles.passChangeCard,
-                  {
-                    backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.7)' : '#F8FAFC',
-                    borderColor: isDarkMode ? '#334155' : '#CBD5E1'
-                  }
+                  styles.divider,
+                  { backgroundColor: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0' }
                 ]}
-              >
-                <Text style={styles.passInputLabel}>Contraseña Actual</Text>
-                <TextInput
+              />
+
+              {/* SECCIÓN 1: IDENTIFICACIÓN OFICIAL (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
+              <Text style={[styles.sectionTitle, { marginTop: 0 }]}>IDENTIFICACIÓN OFICIAL</Text>
+              <View style={styles.twoColRow}>
+                <View style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
+                  <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>REGISTRO</Text>
+                  <Text style={[styles.idInlineValue, { color: unifiedPrimaryText }]}>{idReg}</Text>
+                </View>
+
+                <View style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
+                  <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>ID RADIAL</Text>
+                  <Text style={[styles.idInlineValue, { color: '#EF4444' }]}>{idRad}</Text>
+                </View>
+              </View>
+
+              {/* SECCIÓN 2: MODO VISUAL Y MODO AVIÓN LADO A LADO (SOLO ÍCONO, MISMO DISEÑO DE BOTÓN) */}
+              <Text style={styles.sectionTitle}>MODO VISUAL Y NOTIFICACIONES</Text>
+              <View style={styles.twoColRow}>
+                <TouchableOpacity
                   style={[
-                    styles.passInput,
-                    {
-                      backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#334155' : '#CBD5E1',
-                      color: isDarkMode ? '#ffffff' : '#0F172A'
-                    }
+                    styles.unifiedBtn,
+                    styles.halfBtn,
+                    unifiedBtnSurface
                   ]}
-                  secureTextEntry
-                  value={currentPass}
-                  onChangeText={setCurrentPass}
-                  placeholder="••••"
-                  placeholderTextColor="#64748b"
-                />
-
-                <Text style={styles.passInputLabel}>Contraseña Nueva</Text>
-                <TextInput
-                  style={[
-                    styles.passInput,
-                    {
-                      backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#334155' : '#CBD5E1',
-                      color: isDarkMode ? '#ffffff' : '#0F172A'
-                    }
-                  ]}
-                  secureTextEntry
-                  value={newPass}
-                  onChangeText={setNewPass}
-                  placeholder="••••"
-                  placeholderTextColor="#64748b"
-                />
-
-                <Text style={styles.passInputLabel}>Repetir Contraseña</Text>
-                <TextInput
-                  style={[
-                    styles.passInput,
-                    {
-                      backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
-                      borderColor: isDarkMode ? '#334155' : '#CBD5E1',
-                      color: isDarkMode ? '#ffffff' : '#0F172A'
-                    }
-                  ]}
-                  secureTextEntry
-                  value={confirmPass}
-                  onChangeText={setConfirmPass}
-                  placeholder="••••"
-                  placeholderTextColor="#64748b"
-                />
-
-                {passError ? (
-                  <View style={styles.passFeedbackRow}>
-                    <AlertCircle size={14} color="#ef4444" />
-                    <Text style={styles.passErrorText}>{passError}</Text>
-                  </View>
-                ) : null}
-
-                {passSuccess ? (
-                  <View style={styles.passFeedbackRow}>
-                    <CheckCircle size={14} color="#10b981" />
-                    <Text style={styles.passSuccessText}>{passSuccess}</Text>
-                  </View>
-                ) : null}
-
-                <TouchableOpacity 
-                  style={styles.btnSavePass} 
-                  onPress={handleChangePassword}
+                  onPress={() => {
+                    triggerHaptic('medium');
+                    setDarkMode(!isDarkMode);
+                  }}
+                  accessibilityLabel={isDarkMode ? 'Modo visual oscuro activo' : 'Modo visual claro activo'}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.btnSavePassText}>ACTUALIZAR CLAVE</Text>
+                  {isDarkMode ? (
+                    <Moon size={20} color="#60A5FA" />
+                  ) : (
+                    <Sun size={20} color="#D97706" />
+                  )}
                 </TouchableOpacity>
 
-                <TouchableOpacity 
-                  style={styles.btnCancelPass} 
-                  onPress={() => setShowPasswordChange(false)}
-                  activeOpacity={0.7}
+                <TouchableOpacity
+                  style={[
+                    styles.unifiedBtn,
+                    styles.halfBtn,
+                    isAirplaneMode
+                      ? {
+                          backgroundColor: 'rgba(239, 68, 68, 0.20)',
+                          borderColor: 'rgba(248, 113, 113, 0.60)'
+                        }
+                      : unifiedBtnSurface
+                  ]}
+                  onPress={() => {
+                    triggerHaptic('heavy');
+                    setAirplaneMode(!isAirplaneMode);
+                  }}
+                  accessibilityLabel="Modo avión (0-8 absoluto)"
+                  activeOpacity={0.8}
                 >
-                  <Text style={styles.btnCancelPassText}>OCULTAR</Text>
+                  <Plane
+                    size={20}
+                    color={isAirplaneMode ? '#F87171' : unifiedMutedText}
+                  />
                 </TouchableOpacity>
               </View>
-            )}
 
-            {/* SECCIÓN 5: ACCESOS (APERTURA DE PUERTA IOT Y SENTINEL MED) */}
-            {canOpenDoor || canOpenMed ? (
-              <>
-                <Text style={styles.sectionTitle}>ACCESOS</Text>
-                {canOpenDoor ? (
-                  <TouchableOpacity 
-                    style={[styles.btnDoor, isDoorOpening && styles.btnDoorActive]} 
-                    onPress={handleOpenDoor}
-                    disabled={isDoorOpening}
-                    activeOpacity={0.8}
-                  >
-                    <LockOpen size={16} color="#ffffff" style={{ marginRight: 8 }} />
-                    <Text style={styles.btnDoorText}>
-                      {isDoorOpening ? 'ABRIENDO PUERTA...' : 'APERTURA DE PUERTA'}
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
+              {/* SECCIÓN 3: SEGURIDAD (CAMBIAR CONTRASEÑA) */}
+              <Text style={styles.sectionTitle}>SEGURIDAD</Text>
+              {!showPasswordChange ? (
+                <TouchableOpacity 
+                  style={[styles.unifiedBtn, unifiedBtnSurface]}
+                  onPress={() => {
+                    triggerHaptic('medium');
+                    setShowPasswordChange(true);
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <Lock size={16} color="#60A5FA" style={styles.btnIconLeft} />
+                  <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                    CAMBIAR CONTRASEÑA
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <View
+                  style={[
+                    styles.passChangeCard,
+                    {
+                      backgroundColor: isDarkMode ? 'rgba(22, 29, 44, 0.86)' : '#F8FAFC',
+                      borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.22)' : '#CBD5E1'
+                    }
+                  ]}
+                >
+                  <Text style={styles.passInputLabel}>Contraseña Actual</Text>
+                  <TextInput
+                    style={[
+                      styles.passInput,
+                      {
+                        backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
+                        borderColor: isDarkMode ? '#334155' : '#CBD5E1',
+                        color: unifiedPrimaryText
+                      }
+                    ]}
+                    secureTextEntry
+                    value={currentPass}
+                    onChangeText={setCurrentPass}
+                    placeholder="••••"
+                    placeholderTextColor="#64748b"
+                  />
 
-                {canOpenMed ? (
+                  <Text style={styles.passInputLabel}>Contraseña Nueva</Text>
+                  <TextInput
+                    style={[
+                      styles.passInput,
+                      {
+                        backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
+                        borderColor: isDarkMode ? '#334155' : '#CBD5E1',
+                        color: unifiedPrimaryText
+                      }
+                    ]}
+                    secureTextEntry
+                    value={newPass}
+                    onChangeText={setNewPass}
+                    placeholder="••••"
+                    placeholderTextColor="#64748b"
+                  />
+
+                  <Text style={styles.passInputLabel}>Repetir Contraseña</Text>
+                  <TextInput
+                    style={[
+                      styles.passInput,
+                      {
+                        backgroundColor: isDarkMode ? '#0b0f17' : '#FFFFFF',
+                        borderColor: isDarkMode ? '#334155' : '#CBD5E1',
+                        color: unifiedPrimaryText
+                      }
+                    ]}
+                    secureTextEntry
+                    value={confirmPass}
+                    onChangeText={setConfirmPass}
+                    placeholder="••••"
+                    placeholderTextColor="#64748b"
+                  />
+
+                  {passError ? (
+                    <View style={styles.passFeedbackRow}>
+                      <AlertCircle size={14} color="#ef4444" />
+                      <Text style={styles.passErrorText}>{passError}</Text>
+                    </View>
+                  ) : null}
+
+                  {passSuccess ? (
+                    <View style={styles.passFeedbackRow}>
+                      <CheckCircle size={14} color="#10b981" />
+                      <Text style={styles.passSuccessText}>{passSuccess}</Text>
+                    </View>
+                  ) : null}
+
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                    <TouchableOpacity 
+                      style={[styles.btnCancelPass, unifiedBtnSurface]} 
+                      onPress={() => setShowPasswordChange(false)}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={[styles.btnCancelPassText, { color: unifiedPrimaryText }]}>CANCELAR</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity 
+                      style={styles.btnSavePass} 
+                      onPress={handleChangePassword}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.btnSavePassText}>GUARDAR CLAVE</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              {/* SECCIÓN 4: ACCESOS (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
+              {canOpenDoor || canOpenMed ? (
+                <>
+                  <Text style={styles.sectionTitle}>ACCESOS</Text>
+                  {canOpenDoor ? (
+                    <TouchableOpacity 
+                      style={[
+                        styles.unifiedBtn,
+                        isDoorOpening
+                          ? {
+                              backgroundColor: 'rgba(16, 185, 129, 0.20)',
+                              borderColor: 'rgba(52, 211, 153, 0.60)'
+                            }
+                          : unifiedBtnSurface
+                      ]} 
+                      onPress={handleOpenDoor}
+                      disabled={isDoorOpening}
+                      activeOpacity={0.8}
+                    >
+                      <LockOpen size={16} color="#34D399" style={styles.btnIconLeft} />
+                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                        {isDoorOpening ? 'ABRIENDO PUERTA...' : 'APERTURA DE PUERTA'}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  {canOpenMed ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.unifiedBtn,
+                        unifiedBtnSurface,
+                        canOpenDoor && { marginTop: 8 }
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('medium');
+                        if (isClosingRef.current) return;
+                        isClosingRef.current = true;
+                        slideAnim.stopAnimation();
+                        fadeAnim.stopAnimation();
+                        Animated.parallel([
+                          Animated.timing(slideAnim, {
+                            toValue: -DRAWER_WIDTH,
+                            duration: 220,
+                            easing: Easing.inOut(Easing.cubic),
+                            useNativeDriver: true
+                          }),
+                          Animated.timing(fadeAnim, {
+                            toValue: 0,
+                            duration: 220,
+                            easing: Easing.inOut(Easing.cubic),
+                            useNativeDriver: true
+                          })
+                        ]).start(() => {
+                          isClosingRef.current = false;
+                          setIsRendered(false);
+                          if (onClose) onClose();
+                          if (onOpenSentinelMed) onOpenSentinelMed();
+                        });
+                      }}
+                      activeOpacity={0.82}
+                    >
+                      <HeartPulse size={16} color="#F87171" style={styles.btnIconLeft} />
+                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                        SENTINEL MED
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </>
+              ) : null}
+
+              {/* SECCIÓN 5: GUÍA DE USO (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
+              {onStartGuidedTour ? (
+                <>
+                  <Text style={styles.sectionTitle}>GUÍA DE USO</Text>
                   <TouchableOpacity
-                    style={[styles.btnSentinelMed, canOpenDoor && { marginTop: 10 }]}
+                    style={[styles.unifiedBtn, unifiedBtnSurface]}
                     onPress={() => {
                       triggerHaptic('medium');
                       if (isClosingRef.current) return;
@@ -609,76 +676,25 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                         isClosingRef.current = false;
                         setIsRendered(false);
                         if (onClose) onClose();
-                        if (onOpenSentinelMed) onOpenSentinelMed();
+                        onStartGuidedTour();
                       });
                     }}
                     activeOpacity={0.82}
                   >
-                    <HeartPulse size={17} color="#ffffff" style={{ marginRight: 8 }} />
-                    <Text style={styles.btnSentinelMedText}>SENTINEL MED</Text>
+                    <Compass
+                      size={16}
+                      color={isDarkMode ? '#FB923C' : '#EA580C'}
+                      style={styles.btnIconLeft}
+                    />
+                    <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                      RECORRIDO INTERACTIVO
+                    </Text>
                   </TouchableOpacity>
-                ) : null}
-              </>
-            ) : null}
+                </>
+              ) : null}
+            </View>
 
-            {/* SECCIÓN 6: AYUDA Y RECORRIDO GUIADO */}
-            {onStartGuidedTour ? (
-              <>
-                <Text style={styles.sectionTitle}>GUÍA DE USO</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.btnGuidedTour,
-                    {
-                      backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.55)' : '#F8FAFC',
-                      borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.35)' : '#CBD5E1'
-                    }
-                  ]}
-                  onPress={() => {
-                    triggerHaptic('medium');
-                    if (isClosingRef.current) return;
-                    isClosingRef.current = true;
-                    slideAnim.stopAnimation();
-                    fadeAnim.stopAnimation();
-                    Animated.parallel([
-                      Animated.timing(slideAnim, {
-                        toValue: -DRAWER_WIDTH,
-                        duration: 220,
-                        easing: Easing.inOut(Easing.cubic),
-                        useNativeDriver: true
-                      }),
-                      Animated.timing(fadeAnim, {
-                        toValue: 0,
-                        duration: 220,
-                        easing: Easing.inOut(Easing.cubic),
-                        useNativeDriver: true
-                      })
-                    ]).start(() => {
-                      isClosingRef.current = false;
-                      setIsRendered(false);
-                      if (onClose) onClose();
-                      onStartGuidedTour();
-                    });
-                  }}
-                  activeOpacity={0.82}
-                >
-                  <Compass
-                    size={16}
-                    color={isDarkMode ? '#F87171' : '#DC2626'}
-                    style={{ marginRight: 8 }}
-                  />
-                  <Text
-                    style={[
-                      styles.btnGuidedTourText,
-                      { color: isDarkMode ? '#FFFFFF' : '#0F172A' }
-                    ]}
-                  >
-                    RECORRIDO INTERACTIVO
-                  </Text>
-                </TouchableOpacity>
-              </>
-            ) : null}
-
-            {/* FOOTER DE VERSIÓN CON LOGO SENTINEL ONE OFICIAL + V.3.2.0 */}
+            {/* FOOTER DE VERSIÓN CON LOGO SENTINEL ONE OFICIAL + V.3.3.7 */}
             <View style={styles.versionFooter}>
               <Image
                 source={
@@ -689,7 +705,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                 style={styles.footerLogoImage}
                 resizeMode="contain"
               />
-              <Text style={styles.versionTitle}>V.3.2.0</Text>
+              <Text style={styles.versionTitle}>V.3.3.7</Text>
             </View>
           </ScrollView>
         </Animated.View>
@@ -705,34 +721,67 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)'
+    backgroundColor: 'rgba(2, 6, 14, 0.26)',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(4px)',
+          WebkitBackdropFilter: 'blur(4px)'
+        }
+      : {})
   },
   drawerPanel: {
     width: DRAWER_WIDTH,
     height: '100%',
-    backgroundColor: '#07090e',
+    backgroundColor: 'rgba(10, 15, 26, 0.42)',
     borderRightWidth: 1,
-    borderRightColor: '#1e293b',
+    borderRightColor: 'rgba(255, 255, 255, 0.18)',
     shadowColor: '#000',
-    shadowOffset: { width: 4, height: 0 },
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
-    elevation: 20
+    shadowOffset: { width: 8, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 22,
+    elevation: 20,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(34px) saturate(205%)',
+          WebkitBackdropFilter: 'blur(34px) saturate(205%)',
+          boxShadow: '12px 0 36px rgba(0, 0, 0, 0.48), inset -1px 0 0 rgba(255, 255, 255, 0.14)'
+        }
+      : {})
   },
   scrollBody: {
     flex: 1,
     minHeight: 0
   },
   scrollContent: {
-    paddingTop: Platform.OS === 'ios' ? 50 : 40,
-    paddingBottom: 36,
+    flexGrow: 1,
+    justifyContent: 'space-between',
+    paddingTop:
+      Platform.OS === 'web'
+        ? 'calc(max(var(--sentinel-safe-top, 0px), 32px) + 6px)'
+        : Platform.OS === 'ios'
+          ? 48
+          : 40,
+    paddingBottom:
+      Platform.OS === 'web'
+        ? 'calc(max(var(--sentinel-safe-bottom, 0px), 16px) + 16px)'
+        : 24,
     paddingHorizontal: 16
+  },
+  mainStack: {
+    width: '100%'
+  },
+  corpsHeaderTitle: {
+    fontSize: 10.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    textAlign: 'center',
+    marginBottom: 8
   },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 16
+    marginBottom: 12
   },
   headerInfoLeft: {
     flexDirection: 'row',
@@ -741,16 +790,16 @@ const styles = StyleSheet.create({
     paddingRight: 8
   },
   avatarBorder: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2,
-    borderColor: '#ef4444',
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(239, 68, 68, 0.55)',
     overflow: 'hidden',
     backgroundColor: '#0f172a',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12
+    marginRight: 11
   },
   avatarImage: {
     width: '100%',
@@ -768,137 +817,78 @@ const styles = StyleSheet.create({
     lineHeight: 17
   },
   userCargoText: {
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '800',
     color: '#ef4444',
     marginTop: 2,
-    letterSpacing: 0.2
+    letterSpacing: 0.3
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#1e293b',
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#334155',
     alignItems: 'center',
     justifyContent: 'center'
   },
   divider: {
     height: 1,
-    backgroundColor: '#1e293b',
-    marginVertical: 14
+    marginBottom: 12
   },
   sectionTitle: {
-    fontSize: 10,
+    fontSize: 9.5,
     fontWeight: '900',
     color: '#94a3b8',
-    letterSpacing: 0.8,
-    marginTop: 14,
-    marginBottom: 8
+    letterSpacing: 0.9,
+    marginTop: 12,
+    marginBottom: 6
   },
-  idCardsRow: {
+  twoColRow: {
     flexDirection: 'row',
-    gap: 10
+    gap: 8,
+    width: '100%'
   },
-  idBoxGrey: {
-    flex: 1,
-    backgroundColor: 'rgba(30, 41, 59, 0.4)',
-    borderWidth: 1,
-    borderColor: '#334155',
+  unifiedBtn: {
+    width: '100%',
+    height: 48,
     borderRadius: 14,
-    paddingVertical: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    paddingHorizontal: 12
   },
-  idBoxLabel: {
-    fontSize: 9,
+  halfBtn: {
+    flex: 1,
+    width: 'auto'
+  },
+  idUnifiedCard: {
+    flex: 1,
+    width: 'auto',
+    flexDirection: 'column',
+    paddingVertical: 4
+  },
+  idInlineLabel: {
+    fontSize: 8.5,
     fontWeight: '800',
-    color: '#94a3b8',
-    letterSpacing: 0.5
+    letterSpacing: 0.6
   },
-  idBoxValueGrey: {
-    fontSize: 19,
+  idInlineValue: {
+    fontSize: 16,
     fontWeight: '900',
-    color: '#ffffff',
-    marginTop: 2
+    lineHeight: 19,
+    marginTop: 1
   },
-  idBoxRed: {
-    flex: 1,
-    backgroundColor: 'rgba(69, 10, 10, 0.35)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-    borderRadius: 14,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center'
+  btnIconLeft: {
+    marginRight: 8
   },
-  idBoxLabelRed: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#f87171',
-    letterSpacing: 0.5
-  },
-  idBoxValueRed: {
-    fontSize: 19,
+  unifiedBtnText: {
+    fontSize: 11.5,
     fontWeight: '900',
-    color: '#ef4444',
-    marginTop: 2
-  },
-  optionCard: {
-    backgroundColor: 'rgba(30, 41, 59, 0.35)',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12
-  },
-  optionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  optionLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10
-  },
-  optionColumn: {
-    flex: 1,
-    paddingRight: 8
-  },
-  optionLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#ffffff'
-  },
-  optionSubtitle: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#64748b',
-    marginTop: 2,
-    marginLeft: 28
-  },
-  changePassBtn: {
-    backgroundColor: 'rgba(30, 41, 59, 0.35)',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 14,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  changePassBtnText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#cbd5e1',
-    letterSpacing: 0.5
+    letterSpacing: 0.6
   },
   passChangeCard: {
-    backgroundColor: 'rgba(15, 23, 42, 0.7)',
     borderWidth: 1,
-    borderColor: '#334155',
     borderRadius: 14,
     padding: 14
   },
@@ -937,11 +927,12 @@ const styles = StyleSheet.create({
     color: '#10b981'
   },
   btnSavePass: {
+    flex: 1,
+    height: 44,
     backgroundColor: '#dc2626',
-    borderRadius: 10,
-    paddingVertical: 10,
+    borderRadius: 12,
     alignItems: 'center',
-    marginTop: 12
+    justifyContent: 'center'
   },
   btnSavePassText: {
     fontSize: 11,
@@ -950,93 +941,25 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5
   },
   btnCancelPass: {
-    backgroundColor: '#1e293b',
-    borderRadius: 10,
-    paddingVertical: 8,
-    alignItems: 'center',
-    marginTop: 6
-  },
-  btnCancelPassText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#94a3b8'
-  },
-  btnDoor: {
-    backgroundColor: '#10B981',
-    borderRadius: 16,
-    paddingVertical: 13,
-    flexDirection: 'row',
+    flex: 1,
+    height: 44,
+    borderWidth: 1,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center'
   },
-  btnDoorActive: {
-    backgroundColor: '#059669'
-  },
-  btnDoorText: {
+  btnCancelPassText: {
     fontSize: 11,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 0.5
-  },
-  btnSentinelMed: {
-    backgroundColor: '#DC2626',
-    borderRadius: 16,
-    paddingVertical: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.45)',
-    shadowColor: '#DC2626',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 5
-  },
-  btnSentinelMedText: {
-    fontSize: 11,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 0.6
-  },
-  btnGuidedTour: {
-    borderRadius: 16,
-    paddingVertical: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1
-  },
-  btnGuidedTourText: {
-    fontSize: 11,
-    fontWeight: '900',
-    letterSpacing: 0.6
-  },
-  btnCloseCentral: {
-    backgroundColor: '#b91c1c',
-    borderRadius: 14,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10
-  },
-  btnCloseCentralText: {
-    fontSize: 10.5,
-    fontWeight: '900',
-    color: '#ffffff',
-    letterSpacing: 0.4,
-    textAlign: 'center'
+    fontWeight: '800'
   },
   versionFooter: {
-    marginTop: 24,
+    paddingTop: 20,
     alignItems: 'center',
     justifyContent: 'center'
   },
   footerLogoImage: {
-    width: 170,
-    height: 34,
+    width: 164,
+    height: 32,
     marginBottom: 4
   },
   versionTitle: {

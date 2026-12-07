@@ -871,20 +871,26 @@ class NavGpsTrackingService : Service(), LocationListener {
 
             if (unitId.isEmpty()) return
             val cleanKey = unitId.replace(Regex("[.#$/\\[\\]]"), "_")
-            val rtdbMap = HashMap<String, Any>(snapshotMap)
+            val rtdbMap = HashMap<String, Any?>(snapshotMap)
             rtdbMap["idCarro"] = unitId
+            val critTs = (snapshotMap["alertaCriticaAt"] as? Number)?.toLong() ?: 0L
+            if (critTs <= 0L) {
+                rtdbMap.remove("alertaCriticaActiva")
+                rtdbMap.remove("alertaCriticaMotivo")
+                rtdbMap.remove("alertaCriticaAt")
+            }
 
             ensureNavFirebaseAuthenticated {
                 try {
                     val rtdb = MainActivity.getActiveRtdb(applicationContext) ?: return@ensureNavFirebaseAuthenticated
                     rtdb.getReference("telemetria/monitores")
                         .child(cleanKey)
-                        .setValue(rtdbMap)
+                        .updateChildren(rtdbMap)
                         .addOnFailureListener {
                             try {
                                 rtdb.getReference("telemetria/carros")
                                     .child("MON_$cleanKey")
-                                    .setValue(rtdbMap)
+                                    .updateChildren(rtdbMap)
                             } catch (_: Throwable) {}
                         }
                 } catch (_: Throwable) {}

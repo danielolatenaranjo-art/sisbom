@@ -23,6 +23,7 @@ import {
 import {
   ref as rtdbRef,
   set as rtdbSet,
+  update as rtdbUpdate,
   remove as rtdbRemove,
   onValue as rtdbOnValue
 } from 'firebase/database';
@@ -366,11 +367,42 @@ export async function publishPatientMonitorTelemetryRtdb(rtdb, idCarro, vitals =
   };
 
   try {
-    await rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.monitor(cleanUnit)), payload);
+    await rtdbUpdate(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.monitor(cleanUnit)), payload);
   } catch {
-    await rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.legacyCarroMonitor(cleanUnit)), payload);
+    await rtdbUpdate(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.legacyCarroMonitor(cleanUnit)), payload);
   }
   lastMonitorTelemetryByUnit.set(cleanUnit, { ts: now, sig });
+  return true;
+}
+
+/**
+ * Publica o limpia en RTDB el estado de alerta crítica de paciente (`SENTINEL MED` -> `SENTINEL NAV`)
+ * preservando signos vitales y solicitudes NIBP existentes en `telemetria/monitores/{idCarro}`.
+ */
+export async function publishPatientCriticalAlertRtdb(
+  rtdb,
+  idCarro,
+  { active = false, reason = '' } = {}
+) {
+  const cleanUnit = String(idCarro || '')
+    .trim()
+    .toUpperCase()
+    .replace(/^MON_/, '');
+  if (!rtdb || !cleanUnit) return false;
+
+  const now = Date.now();
+  const payload = {
+    idCarro: cleanUnit,
+    alertaCriticaActiva: Boolean(active),
+    alertaCriticaMotivo: active ? String(reason || 'PACIENTE EN ESTADO GRAVE').trim() : '',
+    alertaCriticaAt: now
+  };
+
+  try {
+    await rtdbUpdate(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.monitor(cleanUnit)), payload);
+  } catch {
+    await rtdbUpdate(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.legacyCarroMonitor(cleanUnit)), payload);
+  }
   return true;
 }
 
@@ -456,8 +488,25 @@ export function subscribeTenantTelemetryRtdb(
         const norm = normalizePatientMonitorTelemetry(k, v);
         if (!norm.idCarro) return;
         const prev = merged[norm.idCarro];
-        if (!prev || norm.updatedAt >= prev.updatedAt) {
+        const normMaxTs = Math.max(norm.updatedAt || 0, norm.alertaCriticaAt || 0, norm.solicitudNibpAt || 0);
+        const prevMaxTs = prev ? Math.max(prev.updatedAt || 0, prev.alertaCriticaAt || 0, prev.solicitudNibpAt || 0) : 0;
+        if (!prev) {
           merged[norm.idCarro] = norm;
+        } else if (norm.updatedAt >= prev.updatedAt) {
+          const newerAlert = (prev.alertaCriticaAt || 0) > (norm.alertaCriticaAt || 0) ? prev : norm;
+          merged[norm.idCarro] = {
+            ...norm,
+            alertaCriticaActiva: newerAlert.alertaCriticaActiva,
+            alertaCriticaMotivo: newerAlert.alertaCriticaMotivo,
+            alertaCriticaAt: newerAlert.alertaCriticaAt
+          };
+        } else if (normMaxTs > prevMaxTs && (norm.alertaCriticaAt || 0) > (prev.alertaCriticaAt || 0)) {
+          merged[norm.idCarro] = {
+            ...prev,
+            alertaCriticaActiva: norm.alertaCriticaActiva,
+            alertaCriticaMotivo: norm.alertaCriticaMotivo,
+            alertaCriticaAt: norm.alertaCriticaAt
+          };
         }
       });
       onMonitors(merged);

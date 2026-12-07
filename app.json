@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "SENTINEL ONE",
+    "name": "SENTINEL",
     "slug": "sentinel-one",
-    "version": "3.3.4",
+    "version": "3.3.7",
     "orientation": "portrait",
     "icon": "./assets/Logo.png",
     "userInterfaceStyle": "dark",
@@ -14,9 +14,9 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.misisbom.sisbom.NFR3L3CC3L",
-      "buildNumber": "3046",
+      "buildNumber": "3048",
       "infoPlist": {
-        "CFBundleDisplayName": "SENTINEL ONE",
+        "CFBundleDisplayName": "SENTINEL",
         "NSLocationWhenInUseUsageDescription": "SENTINEL ONE utiliza su ubicación para rutar la respuesta hacia la emergencia de bomberos y confirmar llegada al cuartel.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "SENTINEL ONE recopila datos de ubicación durante un despacho activo para el cálculo de rutas tácticas y seguridad del bombero, incluso con la app cerrada.",
         "UIBackgroundModes": [
@@ -29,7 +29,7 @@
     },
     "android": {
       "package": "com.sisbom.misisbom",
-      "versionCode": 3034,
+      "versionCode": 3048,
       "adaptiveIcon": {
         "foregroundImage": "./assets/Logo.png",
         "backgroundColor": "#060911"

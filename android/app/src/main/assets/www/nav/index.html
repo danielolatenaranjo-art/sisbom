@@ -7,15 +7,81 @@
     <link rel="shortcut icon" type="image/png" href="./logo 2.png" />
     <link rel="preload" as="image" href="./MODULE_LOGO.png" fetchpriority="high" />
     <link rel="preload" as="image" href="./LOGO_SENTINEL.png" fetchpriority="high" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>SENTINEL NAV V3 — Navegador Táctico Vehicular</title>
     <!-- Inter & JetBrains Mono Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700;800&display=swap" rel="stylesheet">
-    <script type="module" crossorigin src="./assets/index-DTq3zUW9.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BpVF1Gx4.css">
-  </head>
+    <script type="module" crossorigin src="./assets/index-Dyp9GA2Z.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DPUI9wzq.css">
+  
+    <style id="sentinel-mobile-lock">
+      *, *::before, *::after {
+        -webkit-user-select: none !important;
+        user-select: none !important;
+        -webkit-touch-callout: none !important;
+        -webkit-user-drag: none !important;
+        -webkit-tap-highlight-color: transparent !important;
+        outline: none !important;
+        outline-width: 0 !important;
+        outline-style: none !important;
+        outline-color: transparent !important;
+      }
+      input, textarea, input:focus, textarea:focus, input:focus-visible, textarea:focus-visible {
+        -webkit-user-select: text !important;
+        user-select: text !important;
+        outline: none !important;
+        outline-width: 0 !important;
+        outline-style: none !important;
+        outline-color: transparent !important;
+        box-shadow: none !important;
+      }
+      html, body, #root {
+        position: fixed !important;
+        inset: 0 !important;
+        width: 100% !important;
+        height: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        overscroll-behavior: none !important;
+        touch-action: pan-y !important;
+        background-color: #060911 !important;
+      }
+      .leaflet-container, .leaflet-container * {
+        touch-action: none !important;
+      }
+      /* Eliminar cualquier anillo guía gris o fondo de track en ActivityIndicator y spinners CSS */
+      [role="progressbar"] svg circle:first-of-type:not(:only-of-type) {
+        display: none !important;
+        opacity: 0 !important;
+        stroke: transparent !important;
+      }
+      [role="progressbar"] svg circle:last-of-type {
+        stroke-linecap: round !important;
+      }
+      .animate-spin {
+        border-color: transparent !important;
+        border-top-color: #ef4444 !important;
+      }
+      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
+      @keyframes sentinelGlobalDialogFade {
+        from { opacity: 0; transform: scale(0.985); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      [role="dialog"], [aria-modal="true"] {
+        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+    </style>
+    <script>
+      document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
+      document.addEventListener('selectstart', function(e) {
+        var tag = e.target && e.target.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA') e.preventDefault();
+      }, { passive: false });
+      document.addEventListener('dragstart', function(e) { e.preventDefault(); }, { passive: false });
+    </script></head>
   <body class="h-full w-full overflow-hidden bg-[#090B0E] text-slate-100 antialiased font-sans select-none">
     <div id="root" class="h-full w-full"></div>
   </body>

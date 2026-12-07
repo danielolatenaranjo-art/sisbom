@@ -1829,7 +1829,8 @@ export function normalizeCentralSessionDoc(raw = {}) {
   return {
     idInicio: !isNaN(idInicioNum) && idInicioNum > 0 ? idInicioNum : String(idInicioRaw || ''),
     idAcceso: String(idInicioRaw || ''),
-    idRegistro: String(raw.idRegistro || '').trim(),
+    idRegistro: String(raw.idRegistro ?? '').trim(),
+    idRadial: String(raw.idRadial ?? '').trim(),
     nombreBombero: String(raw.nombreBombero || raw.operador || '').trim().toUpperCase(),
     cargo: String(raw.cargo || 'OPERADOR CENTRAL').trim().toUpperCase(),
     estado,
@@ -1839,6 +1840,78 @@ export function normalizeCentralSessionDoc(raw = {}) {
     horaIngresoStr: formatEpochToHHMM(tsIngreso) || String(raw.horaIngreso || '').substring(0, 5),
     fechaIngresoStr: formatEpochToDDMMYYYY(tsIngreso) || String(raw.fechaIngreso || '')
   };
+}
+
+/**
+ * 12B. Evaluador estricto de identidad del Operador Central activo (`accesos/central`).
+ * Impide colisiones por homonimia (ej. dos voluntarios llamados "José Gonzalez" con idRadial "71" vs "C1")
+ * o por comparación cruzada entre `idRegistro` e `idRadial`.
+ */
+export function isUserActiveCentralOperator(user, centralData, personnelList = null) {
+  if (!user || typeof user !== 'object' || !centralData || typeof centralData !== 'object') {
+    return false;
+  }
+  const estado = String(centralData.estado || '').trim().toLowerCase();
+  if (!estado || estado === 'cerrado' || estado === 'inactivo' || estado === 'finalizado') {
+    return false;
+  }
+
+  const myReg = String(user.idRegistro ?? user.id ?? '').trim();
+  const myRad = String(user.idRadial ?? '').trim();
+
+  const opReg = String(centralData.idRegistro ?? '').trim();
+  let opRad = String(centralData.idRadial ?? '').trim();
+
+  if (opReg && !opRad && Array.isArray(personnelList) && personnelList.length > 0) {
+    const matchedOp = personnelList.find(
+      (p) => p && String(p.idRegistro ?? p.id ?? '').trim().toUpperCase() === opReg.toUpperCase()
+    );
+    if (matchedOp) {
+      opRad = String(matchedOp.idRadial ?? '').trim();
+    }
+  }
+
+  // 1. Regla primaria canónica: si accesos/central registra idRegistro, exigir coincidencia exacta con user.idRegistro
+  if (opReg) {
+    if (!myReg) return false;
+    if (opReg.toUpperCase() !== myReg.toUpperCase()) return false;
+    if (opRad && myRad && opRad.toUpperCase() !== myRad.toUpperCase()) return false;
+    return true;
+  }
+
+  // 2. Respaldo secundario si un documento legado carece de idRegistro pero posee idRadial explícito
+  if (opRad) {
+    if (!myRad) return false;
+    return opRad.toUpperCase() === myRad.toUpperCase();
+  }
+
+  // 3. Respaldo legado extremo sin IDs: solo aceptar si existe una única persona con ese nombre completo exacto en personal
+  const rawOpName = String(centralData.nombreBombero || centralData.operador || '').trim();
+  if (!rawOpName || rawOpName.toUpperCase() === 'SIN OPERADOR' || !myReg) {
+    return false;
+  }
+  const normFull = (s) =>
+    String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+  const targetFull = normFull(rawOpName);
+  if (!targetFull) return false;
+
+  if (Array.isArray(personnelList) && personnelList.length > 0) {
+    const exactMatches = personnelList.filter(
+      (p) => p && normFull(p.nombreBombero || p.nombre) === targetFull
+    );
+    if (exactMatches.length !== 1) return false;
+    return (
+      String(exactMatches[0].idRegistro ?? exactMatches[0].id ?? '').trim().toUpperCase() ===
+      myReg.toUpperCase()
+    );
+  }
+
+  return false;
 }
 
 // ============================================================================
@@ -2695,6 +2768,15 @@ export const MED_LUGARES_SUCESO = [
   'OTRO'
 ];
 
+export const MED_MAPA_CORPORAL_TIPOS = [
+  { key: 'DOLOR', label: 'DOLOR', short: 'D', color: '#F59E0B' },
+  { key: 'GOLPE', label: 'GOLPE / CONTUSIÓN', short: 'G', color: '#38BDF8' },
+  { key: 'HERIDA', label: 'HERIDA / SANGRADO', short: 'H', color: '#EF4444' },
+  { key: 'FRACTURA', label: 'FRACTURA / DEFORMIDAD', short: 'F', color: '#F97316' },
+  { key: 'QUEMADURA', label: 'QUEMADURA', short: 'Q', color: '#EC4899' },
+  { key: 'OTRO', label: 'OTRO DAÑO', short: 'O', color: '#14B8A6' }
+];
+
 export const MED_CINCINNATI_INTERVENCIONES = {
   0: { codigo: '0/3', interpretacion: 'SIN SIGNOS OBSERVABLES DE ACV', nivel: 'VERDE' },
   1: { codigo: '1/3', interpretacion: 'ALTA SOSPECHA - ACTIVAR CR Y MONITOREO', nivel: 'AMARILLO' },
@@ -3332,8 +3414,70 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
     .toUpperCase();
   const medioTraslado = String(trRaw.medioTraslado || raw.unidadTraslado || '').trim().toUpperCase();
   const centroAsistencial = String(trRaw.centroAsistencial || raw.centroAsistencialDestino || '').trim().toUpperCase();
-  const responsableRecepcion = String(trRaw.responsableRecepcion || raw.medicoReceptor || '').trim().toUpperCase();
+  const recibidoPorNombre = String(
+    raw.recibidoPorNombre ?? trRaw.responsableRecepcion ?? raw.medicoReceptor ?? ''
+  )
+    .trim()
+    .toUpperCase();
+  const responsableRecepcion = recibidoPorNombre;
   const evaluadorNombre = String(atPorRaw.nombre || firmasRaw.quienRealizoParte || raw.evaluador || raw.atendidoPorNombre || raw.operador || '').trim().toUpperCase();
+
+  const mapaRaw = raw.mapaCorporal && typeof raw.mapaCorporal === 'object' ? raw.mapaCorporal : {};
+  const rawHallazgos = Array.isArray(mapaRaw.hallazgos) ? mapaRaw.hallazgos : [];
+  const validTipoKeys = new Set(MED_MAPA_CORPORAL_TIPOS.map((t) => t.key));
+  const hallazgosCorporal = rawHallazgos
+    .filter((h) => h && typeof h === 'object')
+    .map((h, idx) => {
+      const vistaClean =
+        String(h.vista || 'FRONTAL').trim().toUpperCase() === 'POSTERIOR' ? 'POSTERIOR' : 'FRONTAL';
+      const rawTipo = String(h.tipo || 'DOLOR').trim().toUpperCase();
+      const tipoClean = validTipoKeys.has(rawTipo) ? rawTipo : 'OTRO';
+      const numX = Number(h.xPct);
+      const numY = Number(h.yPct);
+      const xPct = Number.isFinite(numX) ? Math.min(100, Math.max(0, Number(numX.toFixed(2)))) : 50;
+      const yPct = Number.isFinite(numY) ? Math.min(100, Math.max(0, Number(numY.toFixed(2)))) : 50;
+      return {
+        id: String(h.id || `les_${nowMs}_${idx}`).trim(),
+        vista: vistaClean,
+        tipo: tipoClean,
+        zona: String(h.zona || '').trim().toUpperCase(),
+        xPct,
+        yPct,
+        detalle: String(h.detalle || '').trim().toUpperCase(),
+        timestamp: Number(h.timestamp || nowMs)
+      };
+    });
+  const mapaCorporal = {
+    activo: Boolean(mapaRaw.activo || hallazgosCorporal.length > 0),
+    hallazgos: hallazgosCorporal
+  };
+
+  const rawHistMod = Array.isArray(raw.historialModificaciones) ? raw.historialModificaciones : [];
+  const historialModificaciones = rawHistMod
+    .filter((m) => m && typeof m === 'object')
+    .map((m, idx) => {
+      const mTs = Number(m.timestamp || nowMs);
+      const dObj = new Date(mTs);
+      const secPad = String(dObj.getSeconds()).padStart(2, '0');
+      const fallbackFechaHora = `${formatEpochToDDMMYYYY(mTs)} ${getLocalTimeString(dObj)}:${secPad}`;
+      const cambiosArr = Array.isArray(m.cambios)
+        ? m.cambios.map((c) => String(c || '').trim()).filter(Boolean)
+        : String(m.resumenCambios || '')
+            .split('•')
+            .map((c) => c.trim())
+            .filter(Boolean);
+      return {
+        idModificacion: String(m.idModificacion || `MOD-${mTs}-${idx}`).trim(),
+        timestamp: mTs,
+        fechaHoraStr: String(m.fechaHoraStr || fallbackFechaHora).trim(),
+        modificadoPor: String(m.modificadoPor || m.usuario || 'OPERADOR').trim().toUpperCase(),
+        idRadial: String(m.idRadial || '').trim().toUpperCase(),
+        motivo: String(m.motivo || '').trim().toUpperCase(),
+        resumenCambios: String(m.resumenCambios || cambiosArr.join(' • ')).trim(),
+        cambios: cambiosArr
+      };
+    })
+    .sort((a, b) => a.timestamp - b.timestamp);
 
   const historiaEvolucion = String(raw.historiaEvolucion || raw.observaciones || raw.observacionesClinicas || '').trim().toUpperCase();
 
@@ -3443,6 +3587,9 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
     centroAsistencialDestino: centroAsistencial,
     unidadTraslado: medioTraslado,
     medicoReceptor: responsableRecepcion,
+    recibidoPorNombre,
+    mapaCorporal,
+    historialModificaciones,
     traslado615: {
       requiereTraslado,
       medioTraslado,
@@ -3486,6 +3633,157 @@ export function normalizePatientCareDoc(docId, raw = {}, fallbackIdServicio = ''
     fechaStr: formatEpochToDDMMYYYY(canonical.timestamp),
     horaStr: formatEpochToHHMM(canonical.timestamp)
   };
+}
+
+/**
+ * Compara dos instantáneas de una Hoja de Atención de Paciente y devuelve el listado legible
+ * de todos los campos modificados (`antes -> después`) para el registro de auditoría clínica.
+ */
+export function computePatientCareModificationDiff(prevRaw = {}, nextRaw = {}) {
+  const prev = buildCanonicalPatientCareDoc(prevRaw || {});
+  const next = buildCanonicalPatientCareDoc(nextRaw || {});
+  const changes = [];
+
+  const fmtVal = (v) => {
+    if (v === null || v === undefined || v === '') return 'VACÍO';
+    const s = String(v).trim();
+    if (!s) return 'VACÍO';
+    return s.length > 48 ? `${s.slice(0, 45)}...` : s;
+  };
+
+  const diffField = (label, a, b) => {
+    const cleanA = String(a ?? '').trim().toUpperCase();
+    const cleanB = String(b ?? '').trim().toUpperCase();
+    if (cleanA !== cleanB) {
+      changes.push(`${label}: "${fmtVal(cleanA)}" → "${fmtVal(cleanB)}"`);
+    }
+  };
+
+  diffField('UNIDAD / CARRO', prev.carro, next.carro);
+  diffField('CLAVE SERVICIO', prev.clave, next.clave);
+
+  // Paciente
+  diffField('NOMBRE PACIENTE', prev.paciente?.nombre, next.paciente?.nombre);
+  diffField('RUT PACIENTE', prev.paciente?.rut, next.paciente?.rut);
+  diffField('FECHA NACIMIENTO', prev.paciente?.fechaNacimiento, next.paciente?.fechaNacimiento);
+  diffField('DIRECCIÓN PACIENTE', prev.paciente?.direccion, next.paciente?.direccion);
+  diffField('NACIONALIDAD', prev.paciente?.nacionalidad, next.paciente?.nacionalidad);
+  diffField('PREVISIÓN', prev.paciente?.prevision, next.paciente?.prevision);
+  diffField('TELÉFONO PACIENTE', prev.paciente?.telefono, next.paciente?.telefono);
+  diffField('GRUPO SANGUÍNEO', prev.paciente?.grupoSanguineo, next.paciente?.grupoSanguineo);
+  diffField('ALERGIAS', prev.paciente?.alergias, next.paciente?.alergias);
+
+  // Datos Médicos
+  diffField('DIAGNÓSTICO', prev.datosMedicos?.diagnostico, next.datosMedicos?.diagnostico);
+  const morbPrev = MED_ANTECEDENTES_MORBIDOS_PACIENTE.filter((m) => prev.datosMedicos?.antecedentesMorbidos?.[m.key])
+    .map((m) => m.label)
+    .join(', ');
+  const morbNext = MED_ANTECEDENTES_MORBIDOS_PACIENTE.filter((m) => next.datosMedicos?.antecedentesMorbidos?.[m.key])
+    .map((m) => m.label)
+    .join(', ');
+  diffField('ANTECEDENTES MÓRBIDOS', morbPrev, morbNext);
+  diffField('OTROS ANTECEDENTES', prev.datosMedicos?.otrosAntecedentes, next.datosMedicos?.otrosAntecedentes);
+  diffField('ESTADO ETÍLICO', prev.datosMedicos?.estadoEtilico, next.datosMedicos?.estadoEtilico);
+  diffField(
+    'EMBARAZO',
+    prev.datosMedicos?.embarazo?.aplica === 'SI'
+      ? `SÍ (${prev.datosMedicos?.embarazo?.meses || '?'}M)`
+      : 'NO',
+    next.datosMedicos?.embarazo?.aplica === 'SI'
+      ? `SÍ (${next.datosMedicos?.embarazo?.meses || '?'}M)`
+      : 'NO'
+  );
+  diffField('OBSERVACIÓN MÉDICA', prev.datosMedicos?.observacion, next.datosMedicos?.observacion);
+
+  // Mapa Corporal
+  const fmtHallazgos = (doc) =>
+    (doc.mapaCorporal?.hallazgos || [])
+      .map(
+        (h) =>
+          `${h.tipo} EN ${h.zona || 'CUERPO'} (${h.vista})${h.detalle ? ` [${h.detalle}]` : ''}`
+      )
+      .join('; ');
+  diffField('MAPA CORPORAL', fmtHallazgos(prev), fmtHallazgos(next));
+
+  // Procedimientos Invasivos, Tratamientos e Insumos
+  const invSummary = (inv = {}) =>
+    [
+      inv.vvp1?.activo === 'SI' ? `VVP#1(${inv.vvp1.numero || '-'}/${inv.vvp1.lugar || '-'})` : '',
+      inv.vvp2?.activo === 'SI' ? `VVP#2(${inv.vvp2.numero || '-'}/${inv.vvp2.lugar || '-'})` : '',
+      inv.sondaFoley?.activo === 'SI' ? `FOLEY(${inv.sondaFoley.numero || '-'})` : '',
+      inv.sng?.activo === 'SI' ? `SNG(${inv.sng.numero || '-'})` : '',
+      inv.oxigenoterapia?.activo === 'SI' ? `O2(${inv.oxigenoterapia.fio2 || '-'})` : ''
+    ]
+      .filter(Boolean)
+      .join(', ');
+  diffField('PROCEDIMIENTOS INVASIVOS', invSummary(prev.procedimientosInvasivos), invSummary(next.procedimientosInvasivos));
+  diffField('INSUMOS UTILIZADOS', prev.procedimientosInvasivos?.insumosUtilizados, next.procedimientosInvasivos?.insumosUtilizados);
+
+  const tratSummary = (list = []) =>
+    list.map((t) => [t.medicamento, t.dosis, t.horario].filter(Boolean).join(' ')).join('; ');
+  diffField('TRATAMIENTO / MEDICAMENTOS', tratSummary(prev.tratamientos), tratSummary(next.tratamientos));
+
+  // Lugar de Suceso y Mecanismo / Trauma
+  diffField(
+    'LUGAR DE SUCESO',
+    prev.lugarSuceso === 'OTRO' ? `OTRO (${prev.lugarSucesoOtro || ''})` : prev.lugarSuceso,
+    next.lugarSuceso === 'OTRO' ? `OTRO (${next.lugarSucesoOtro || ''})` : next.lugarSuceso
+  );
+
+  const accJsonPrev = JSON.stringify(prev.tipoAccidente || {});
+  const accJsonNext = JSON.stringify(next.tipoAccidente || {});
+  if (accJsonPrev !== accJsonNext) {
+    changes.push('TIPO DE ACCIDENTE / TRAUMA: SELECCIÓN ACTUALIZADA');
+  }
+
+  // Signos Vitales
+  const fmtVitalRow = (v = {}) =>
+    [
+      v.hora || '',
+      v.fc ? `FC:${v.fc}` : '',
+      v.fr ? `FR:${v.fr}` : '',
+      v.paSistolica || v.paDiastolica ? `PA:${v.paSistolica || '-'}/${v.paDiastolica || '-'}` : '',
+      v.pam ? `PAM:${v.pam}` : '',
+      v.spo2 ? `SPO2:${v.spo2}%` : '',
+      v.temperatura ? `T:${v.temperatura}` : '',
+      v.hgt ? `HGT:${v.hgt}` : '',
+      v.evaDolor !== null && v.evaDolor !== undefined ? `EVA:${v.evaDolor}` : ''
+    ]
+      .filter(Boolean)
+      .join(' ');
+  const prevVitals = (prev.signosVitalesLista || []).map(fmtVitalRow).filter(Boolean);
+  const nextVitals = (next.signosVitalesLista || []).map(fmtVitalRow).filter(Boolean);
+  if (prevVitals.join(' | ') !== nextVitals.join(' | ')) {
+    if (nextVitals.length !== prevVitals.length) {
+      changes.push(
+        `SIGNOS VITALES: ${prevVitals.length} → ${nextVitals.length} CONTROLES (${nextVitals[nextVitals.length - 1] || 'VACÍO'})`
+      );
+    } else {
+      changes.push(`SIGNOS VITALES ACTUALIZADOS (${nextVitals[nextVitals.length - 1] || 'VACÍO'})`);
+    }
+  }
+
+  // Escalas Neurológicas
+  diffField(
+    'ESCALA GLASGOW',
+    prev.glasgowTotal ? `${prev.glasgowTotal}/15 (O:${prev.glasgowOcular} V:${prev.glasgowVerbal} M:${prev.glasgowMotor})` : '',
+    next.glasgowTotal ? `${next.glasgowTotal}/15 (O:${next.glasgowOcular} V:${next.glasgowVerbal} M:${next.glasgowMotor})` : ''
+  );
+  diffField(
+    'ESCALA CINCINNATI',
+    prev.escalaCincinnati?.puntaje !== null && prev.escalaCincinnati?.puntaje !== undefined
+      ? `${prev.escalaCincinnati.codigo || '0/3'} ${prev.escalaCincinnati.tiempoTranscurrido || ''}`.trim()
+      : '',
+    next.escalaCincinnati?.puntaje !== null && next.escalaCincinnati?.puntaje !== undefined
+      ? `${next.escalaCincinnati.codigo || '0/3'} ${next.escalaCincinnati.tiempoTranscurrido || ''}`.trim()
+      : ''
+  );
+
+  // Evolución Clínica y Persona que Recibe al Paciente
+  diffField('HISTORIA / EVOLUCIÓN CLÍNICA', prev.historiaEvolucion, next.historiaEvolucion);
+  diffField('RECIBIDO POR', prev.recibidoPorNombre, next.recibidoPorNombre);
+
+  return changes;
 }
 
 /**
@@ -6389,7 +6687,12 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
   const lastNibpAt = Number(src.lastNibpAt || 0) || 0;
   const solicitudNibpAt = Number(src.solicitudNibpAt || 0) || 0;
   const solicitudNibpPor = String(src.solicitudNibpPor || '').trim();
+  const alertaCriticaAt = Number(src.alertaCriticaAt || 0) || 0;
+  const alertaCriticaMotivo = String(src.alertaCriticaMotivo || '').trim();
   const now = Date.now();
+  const rawCritActive = Boolean(src.alertaCriticaActiva);
+  const alertaCriticaActiva =
+    rawCritActive && (alertaCriticaAt === 0 || now - alertaCriticaAt <= 600_000);
   const isFresh = updatedAt > 0 && now - updatedAt <= 45_000;
   const hasAnyVital = Boolean(fc || fr || paSist || paDiast || pam || satO2 || temp);
 
@@ -6414,9 +6717,395 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
     lastNibpAt,
     solicitudNibpAt,
     solicitudNibpPor,
+    alertaCriticaActiva,
+    alertaCriticaMotivo: alertaCriticaActiva ? alertaCriticaMotivo : '',
+    alertaCriticaAt,
     origen: String(src.origen || 'RTDB').trim()
   };
 }
+
+function parseClinicalNumber(val, min, max) {
+  if (val === null || val === undefined || val === '') return null;
+  const str = String(val).replace(',', '.').trim();
+  if (!str || str === '--' || str === '-1' || str === '-100') return null;
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < min || num > max) return null;
+  return num;
+}
+
+/**
+ * Evaluador clínico transversal de Gravedad Prehospitalaria (SENTINEL MED + SENTINEL NAV)
+ * alineado con el Curso de Soporte Vital Básico (SVB) de la Academia Nacional de Bomberos de Chile (ANB).
+ *
+ * Evalúa simultáneamente telemetría en vivo del monitor (EDAN iM20), última fila de signos vitales
+ * de la Hoja de Atención, Escala de Coma de Glasgow, Escala de Cincinnati, Triage ROJO y alerta manual PCR/DEA.
+ */
+export function evaluatePatientCriticalSeverity(input = {}) {
+  const src = input && typeof input === 'object' ? input : {};
+  const rawMonitor = src.monitor && typeof src.monitor === 'object' ? src.monitor : null;
+  const mon = rawMonitor ? normalizePatientMonitorTelemetry(rawMonitor.idCarro || '', rawMonitor) : null;
+  const now = Date.now();
+  const monVitalsUsable = Boolean(
+    mon &&
+      mon.hasAnyVital &&
+      (mon.conectado || mon.isFresh || mon.updatedAt === 0 || now - mon.updatedAt <= 180_000)
+  );
+
+  const vital = src.vital && typeof src.vital === 'object' ? src.vital : null;
+
+  const fc =
+    (monVitalsUsable ? parseClinicalNumber(mon.fc, 15, 300) : null) ??
+    parseClinicalNumber(vital?.fc, 15, 300);
+  const satO2 =
+    (monVitalsUsable ? parseClinicalNumber(mon.satO2, 10, 100) : null) ??
+    parseClinicalNumber(vital?.spo2 ?? vital?.satO2, 10, 100);
+  const paSist =
+    (monVitalsUsable ? parseClinicalNumber(mon.paSist, 25, 320) : null) ??
+    parseClinicalNumber(vital?.paSistolica ?? vital?.paSist, 25, 320);
+  const paDiast =
+    (monVitalsUsable ? parseClinicalNumber(mon.paDiast, 10, 240) : null) ??
+    parseClinicalNumber(vital?.paDiastolica ?? vital?.paDiast, 10, 240);
+  const explicitPam =
+    (monVitalsUsable ? parseClinicalNumber(mon.pam, 15, 260) : null) ??
+    parseClinicalNumber(vital?.pam ?? vital?.paMedia, 15, 260);
+  const pam =
+    explicitPam ??
+    (paSist !== null && paDiast !== null ? calculateMeanArterialPressure(paSist, paDiast) : null);
+  const fr =
+    (monVitalsUsable ? parseClinicalNumber(mon.fr, 1, 120) : null) ??
+    parseClinicalNumber(vital?.fr, 1, 120);
+  const temp =
+    (monVitalsUsable ? parseClinicalNumber(mon.temp, 24, 45) : null) ??
+    parseClinicalNumber(vital?.temperatura ?? vital?.temp, 24, 45);
+  const hgt = parseClinicalNumber(vital?.hgt ?? vital?.glucemia ?? src.hgt, 10, 900);
+
+  const glasgowNum = parseClinicalNumber(src.glasgowTotal, 3, 15);
+  const cincinnatiNum = parseClinicalNumber(
+    typeof src.cincinnatiScore === 'object' ? src.cincinnatiScore?.puntaje : src.cincinnatiScore,
+    0,
+    3
+  );
+  const triageCanon = String(src.triageStart || '').trim().toUpperCase();
+
+  const manualActive = Boolean(src.alertaManualActiva || mon?.alertaCriticaActiva);
+  const manualReason = String(
+    src.alertaManualMotivo || mon?.alertaCriticaMotivo || ''
+  ).trim();
+
+  const triggers = [];
+  const criticalKeysMap = {
+    fc: false,
+    satO2: false,
+    pa: false,
+    pam: false,
+    fr: false,
+    temp: false,
+    hgt: false,
+    glasgow: false,
+    cincinnati: false,
+    triage: false,
+    manual: false
+  };
+
+  if (manualActive) {
+    criticalKeysMap.manual = true;
+    const isManualRelayOnly =
+      !src.alertaManualActiva && Boolean(mon?.alertaCriticaActiva) && manualReason;
+    triggers.push({
+      id: 'manual_critical',
+      metric: 'ALERTA',
+      shortLabel: manualReason || 'PACIENTE GRAVE / PCR / DEA',
+      detail: isManualRelayOnly
+        ? `Alerta crítica desde MED: ${manualReason}`
+        : manualReason || 'Emergencia vital activada manualmente (PCR / DEA / Paciente Crítico)',
+      protocolId: /PCR|DEA|PARO|RCP/i.test(manualReason) ? 'pcr_dea' : 'abcde',
+      guideTab: /PCR|DEA|PARO|RCP/i.test(manualReason) ? 'rcp_dea' : 'abcde',
+      svbAction:
+        'Verificar conciencia y respiración (<10s). Si NO responde y NO respira normal: iniciar RCP 30:2 (100-120/min) y conectar DEA de inmediato.'
+    });
+  }
+
+  if (satO2 !== null && satO2 < 90) {
+    criticalKeysMap.satO2 = true;
+    triggers.push({
+      id: 'spo2_low',
+      metric: 'SpO₂',
+      shortLabel: `SpO₂ ${Math.round(satO2)}%`,
+      detail: `Hipoxemia crítica (SpO₂ ${Math.round(satO2)}% < 90%)`,
+      protocolId: 'hipoxemia',
+      guideTab: 'protocolos',
+      svbAction:
+        'Permeabilizar vía aérea (Frente-Mentón o Tracción Mandibular si es trauma) y administrar O₂ alto flujo 10-15 L/min con mascarilla de reservorio.'
+    });
+  }
+
+  if (fc !== null && (fc < 45 || fc > 135)) {
+    criticalKeysMap.fc = true;
+    const isBrady = fc < 45;
+    triggers.push({
+      id: isBrady ? 'fc_low' : 'fc_high',
+      metric: 'FC',
+      shortLabel: `FC ${Math.round(fc)} lpm`,
+      detail: isBrady
+        ? `Bradicardia crítica (FC ${Math.round(fc)} lpm < 45)`
+        : `Taquicardia crítica (FC ${Math.round(fc)} lpm > 135)`,
+      protocolId: isBrady ? 'pcr_dea' : 'shock',
+      guideTab: isBrady ? 'rcp_dea' : 'protocolos',
+      svbAction: isBrady
+        ? 'Evaluar pulso carotídeo y conciencia de inmediato; tener DEA listo al lado del paciente y administrar O₂.'
+        : 'Buscar sangrado oculto/externo (X), controlar hemorragias, administrar O₂ y abrigar para prevenir shock.'
+    });
+  }
+
+  const lowPa = paSist !== null && paSist < 90;
+  const highPa = (paSist !== null && paSist >= 180) || (paDiast !== null && paDiast >= 120);
+  const lowPam = pam !== null && pam < 65;
+  const highPam = pam !== null && pam > 135;
+
+  if (lowPa || lowPam) {
+    if (lowPa) criticalKeysMap.pa = true;
+    if (lowPam) criticalKeysMap.pam = true;
+    const paTxt = paSist !== null ? `P/A ${Math.round(paSist)}/${paDiast !== null ? Math.round(paDiast) : '--'}` : '';
+    const pamTxt = pam !== null ? `PAM ${Math.round(pam)}` : '';
+    const joined = [paTxt, pamTxt].filter(Boolean).join(' · ');
+    triggers.push({
+      id: 'shock_hypotension',
+      metric: 'P/A·PAM',
+      shortLabel: joined || 'Hipotensión / Shock',
+      detail: `Hipoperfusión / Shock (${joined})`,
+      protocolId: 'shock',
+      guideTab: 'protocolos',
+      svbAction:
+        'Controlar hemorragias externas (compresión directa / torniquete), decúbito supino, O₂ 10-15 L/min y abrigo térmico estricto.'
+    });
+  } else if (highPa || highPam) {
+    if (highPa) criticalKeysMap.pa = true;
+    if (highPam) criticalKeysMap.pam = true;
+    const paTxt = paSist !== null ? `P/A ${Math.round(paSist)}/${paDiast !== null ? Math.round(paDiast) : '--'}` : '';
+    const pamTxt = pam !== null ? `PAM ${Math.round(pam)}` : '';
+    const joined = [paTxt, pamTxt].filter(Boolean).join(' · ');
+    triggers.push({
+      id: 'hypertensive_crisis',
+      metric: 'P/A·PAM',
+      shortLabel: joined || 'Crisis Hipertensiva',
+      detail: `Crisis hipertensiva (${joined})`,
+      protocolId: 'acv_hta',
+      guideTab: 'protocolos',
+      svbAction:
+        'Evaluar Escala de Cincinnati (ACV), mantener semisentado 30°, calma absoluta, NO dar medicamentos sublinguales y repetir P/A en 5 min.'
+    });
+  }
+
+  if (fr !== null && (fr < 8 || fr > 28)) {
+    criticalKeysMap.fr = true;
+    const isBradypnea = fr < 8;
+    triggers.push({
+      id: isBradypnea ? 'fr_low' : 'fr_high',
+      metric: 'FR',
+      shortLabel: `FR ${Math.round(fr)} rpm`,
+      detail: isBradypnea
+        ? `Depresión respiratoria / Bradipnea (FR ${Math.round(fr)} rpm < 8)`
+        : `Dificultad respiratoria severa (FR ${Math.round(fr)} rpm > 28)`,
+      protocolId: 'hipoxemia',
+      guideTab: 'protocolos',
+      svbAction: isBradypnea
+        ? 'Asistir ventilación con Bolsa-Mascarilla (Ambú) conectado a O₂ 15 L/min: 1 ventilación suave cada 6 segundos.'
+        : 'Administrar O₂ alto flujo (10-15 L/min) y posicionar semisentado (Fowler) si no hay sospecha de trauma.'
+    });
+  }
+
+  if (glasgowNum !== null && glasgowNum <= 9) {
+    criticalKeysMap.glasgow = true;
+    triggers.push({
+      id: 'glasgow_low',
+      metric: 'GLASGOW',
+      shortLabel: `Glasgow ${Math.round(glasgowNum)}/15`,
+      detail: `Compromiso severo de conciencia (Glasgow ${Math.round(glasgowNum)}/15)`,
+      protocolId: 'conciencia',
+      guideTab: 'protocolos',
+      svbAction:
+        'Proteger vía aérea (cánula orofaríngea si no tiene reflejo nauseoso, aspirar secreciones), medir HGT capilar y evaluar pupilas.'
+    });
+  }
+
+  if (cincinnatiNum !== null && cincinnatiNum >= 2) {
+    criticalKeysMap.cincinnati = true;
+    triggers.push({
+      id: 'cincinnati_acv',
+      metric: 'ACV',
+      shortLabel: `Cincinnati ${Math.round(cincinnatiNum)}/3`,
+      detail: `Alta sospecha de ACV agudo (Cincinnati ${Math.round(cincinnatiNum)}/3)`,
+      protocolId: 'acv_hta',
+      guideTab: 'protocolos',
+      svbAction:
+        'Registrar HORA EXACTA de inicio de síntomas, cabeza a 30°, medir HGT para descartar hipoglicemia y notificar Código ACV a SAMU.'
+    });
+  }
+
+  if (hgt !== null && (hgt < 60 || hgt >= 350)) {
+    criticalKeysMap.hgt = true;
+    const isHypo = hgt < 60;
+    triggers.push({
+      id: isHypo ? 'hgt_low' : 'hgt_high',
+      metric: 'HGT',
+      shortLabel: `HGT ${Math.round(hgt)} mg/dL`,
+      detail: isHypo
+        ? `Hipoglicemia crítica (HGT ${Math.round(hgt)} mg/dL < 60)`
+        : `Hiperglicemia severa (HGT ${Math.round(hgt)} mg/dL >= 350)`,
+      protocolId: 'hgt_convulsion',
+      guideTab: 'protocolos',
+      svbAction: isHypo
+        ? 'Si está consciente y traga: dar azúcar/glucosa oral. Si está inconsciente: NADA por boca, posición lateral de seguridad (si no es trauma) y traslado urgente.'
+        : 'Evaluar nivel de conciencia y respiración acidótica; mantener vía aérea permeable y traslado prioritario.'
+    });
+  }
+
+  if (temp !== null && (temp < 35.0 || temp >= 39.5)) {
+    criticalKeysMap.temp = true;
+    const isHypothermia = temp < 35.0;
+    triggers.push({
+      id: isHypothermia ? 'temp_low' : 'temp_high',
+      metric: 'T°',
+      shortLabel: `T° ${temp.toFixed(1)}°C`,
+      detail: isHypothermia
+        ? `Hipotermia clínica (T° ${temp.toFixed(1)}°C < 35.0°C)`
+        : `Hipertermia severa (T° ${temp.toFixed(1)}°C >= 39.5°C)`,
+      protocolId: 'shock',
+      guideTab: 'protocolos',
+      svbAction: isHypothermia
+        ? 'Retirar ropa húmeda, cubrir con manta aluminizada térmica (cabeza incluida) y calefaccionar cabina.'
+        : 'Desabrigar, aplicar paños tibios/frescos en cuello, axilas e ingles (evitar hielo directo) y vigilar convulsiones.'
+    });
+  }
+
+  if (triageCanon === 'ROJO' && triggers.length === 0) {
+    criticalKeysMap.triage = true;
+    triggers.push({
+      id: 'triage_rojo',
+      metric: 'TRIAGE',
+      shortLabel: 'Triage START ROJO',
+      detail: 'Paciente categorizado ROJO (Prioridad 1 Inmediata)',
+      protocolId: 'abcde',
+      guideTab: 'abcde',
+      svbAction:
+        'Reevaluar X-A-B-C-D-E cada 3 a 5 minutos, conectar monitor multiparámetro y mantener oxigenación continua.'
+    });
+  }
+
+  // Deduplicate if manual relay duplicated the exact same shortLabel already calculated locally
+  const dedupedTriggers = [];
+  const seenIds = new Set();
+  for (const t of triggers) {
+    if (
+      t.id === 'manual_critical' &&
+      !src.alertaManualActiva &&
+      triggers.length > 1
+    ) {
+      // Si ya tenemos los signos vitales locales causando la alerta, priorizamos el detalle real
+      // salvo que el motivo manual sea explícitamente PCR / DEA.
+      if (!/PCR|DEA|PARO|RCP/i.test(manualReason)) {
+        continue;
+      }
+    }
+    if (!seenIds.has(t.id)) {
+      seenIds.add(t.id);
+      dedupedTriggers.push(t);
+    }
+  }
+
+  const isCritical = dedupedTriggers.length > 0;
+  const primary = dedupedTriggers[0] || null;
+  const summaryLabel = dedupedTriggers
+    .slice(0, 3)
+    .map((t) => t.shortLabel)
+    .join(' · ');
+  const signature = dedupedTriggers.map((t) => t.id).sort().join('|');
+
+  return {
+    isCritical,
+    triggers: dedupedTriggers,
+    criticalKeysMap,
+    summaryLabel: summaryLabel || (isCritical ? 'PACIENTE EN ESTADO GRAVE' : ''),
+    primaryActionSvb: primary?.svbAction || '',
+    recommendedGuideTab: primary?.guideTab || 'abcde',
+    recommendedProtocolId: primary?.protocolId || 'abcde',
+    signature
+  };
+}
+
+/**
+ * Extrae el día y mes de nacimiento desde cualquier formato canónico o histórico
+ * (`"DD-MM-YYYY"`, `"DD/MM/YYYY"`, `"YYYY-MM-DD"`, epoch ms o Timestamp Firestore).
+ * Retorna `{ day, month, normalizedStr }` o `null` si no es válido.
+ */
+export function parseBirthDayAndMonth(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+
+  if (typeof rawVal === 'object' && typeof rawVal.seconds === 'number') {
+    const d = new Date(rawVal.seconds * 1000);
+    if (!isNaN(d.getTime())) {
+      const day = d.getDate();
+      const month = d.getMonth() + 1;
+      return {
+        day,
+        month,
+        normalizedStr: `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}`
+      };
+    }
+    return null;
+  }
+
+  if (typeof rawVal === 'number' || (/^\d{10,13}$/.test(String(rawVal).trim()))) {
+    const num = Number(rawVal);
+    if (Number.isFinite(num) && num > 0) {
+      const ms = num < 10_000_000_000 ? num * 1000 : num;
+      const d = new Date(ms);
+      if (!isNaN(d.getTime())) {
+        const day = d.getDate();
+        const month = d.getMonth() + 1;
+        return {
+          day,
+          month,
+          normalizedStr: `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}`
+        };
+      }
+    }
+  }
+
+  const clean = String(rawVal)
+    .replace(/^['"`´\s]+|['"`´\s]+$/g, '')
+    .trim();
+  if (!clean) return null;
+
+  const dmy = clean.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const month = parseInt(dmy[2], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return {
+        day,
+        month,
+        normalizedStr: `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}`
+      };
+    }
+  }
+
+  const ymd = clean.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
+  if (ymd) {
+    const month = parseInt(ymd[2], 10);
+    const day = parseInt(ymd[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return {
+        day,
+        month,
+        normalizedStr: `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}`
+      };
+    }
+  }
+
+  return null;
+}
+
 
 
 

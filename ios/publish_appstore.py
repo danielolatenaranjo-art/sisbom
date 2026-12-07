@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.4"
-TARGET_BUILD_NUMBER = "3045"
+TARGET_VERSION = "3.3.7"
+TARGET_BUILD_NUMBER = "3047"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL ONE V.3.3.4:\n"
-    "- Botones directos para cambiar entre 0-9 (Disponible) y 0-8 (No Disponible) desde las notificaciones de las 08:00, 18:30 y 22:00.\n"
-    "- Tarjeta ampliada del monitor de signos vitales en SENTINEL NAV y soporte de PAM + botón Tomar Presión en el módulo médico.\n"
-    "- Mejoras de sincronización horaria en apertura remota de portón y estabilidad general."
+    "SENTINEL V.3.3.7:\n"
+    "- Nuevo icono institucional rojo intenso e identidad unificada SENTINEL.\n"
+    "- Desenfoque óptico Liquid Glass real y transiciones suaves en toda la aplicación y módulos internos.\n"
+    "- Caché local permanente del escudo institucional (carga instantánea sin redescargas), tarjeta GPS unificada, mejoras de contraste en modo claro, botón Sincronizar sobre Por aprobar y saludo anual de cumpleaños a las 10:00 AM."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -1094,6 +1094,35 @@ def main():
         }
     }
     api_request("PATCH", f"/v1/appStoreVersions/{version_id}", body=ver_patch, token=token)
+
+    # 4A-bis. Ahora que existe una versión editable PREPARE_FOR_SUBMISSION, actualizar el nombre público de la tienda a "SENTINEL" en appInfoLocalizations
+    _, info_post_ver = api_request("GET", f"/v1/apps/{app_id}/appInfos", token=token)
+    for ai in info_post_ver.get("data", []):
+        ai_id = ai.get("id")
+        if not ai_id:
+            continue
+        _, ail_post_res = api_request("GET", f"/v1/appInfos/{ai_id}/appInfoLocalizations", token=token)
+        for ail in ail_post_res.get("data", []):
+            ail_id = ail.get("id")
+            if not ail_id:
+                continue
+            st_name, _ = api_request(
+                "PATCH",
+                f"/v1/appInfoLocalizations/{ail_id}",
+                body={
+                    "data": {
+                        "type": "appInfoLocalizations",
+                        "id": ail_id,
+                        "attributes": {
+                            "name": "SENTINEL",
+                            "privacyPolicyUrl": PRIVACY_URL,
+                        },
+                    }
+                },
+                token=token,
+            )
+            if st_name in (200, 201):
+                print(f"   ✅ Nombre en App Store actualizado a 'SENTINEL' (appInfoLocalization={ail_id}).")
 
     # 4B. Actualizar también /v1/ageRatingDeclarations/{version_id} directamente (Apple lo asocia al mismo UUID de la versión)
     full_age_attrs = {

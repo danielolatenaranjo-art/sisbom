@@ -10,6 +10,7 @@ import { normalizeSaasClientDoc } from '../shared/sentinelCore';
 
 const CACHE_KEY = '@sentinel_one_v3_license_cache';
 const LOGO_DATA_URI_KEY = '@sentinel_one_v3_logo_data_uri';
+const LOGO_SOURCE_URL_KEY = '@sentinel_one_v3_logo_source_url';
 const LAST_SILENT_SYNC_TS_KEY = '@sentinel_one_v3_last_silent_lic_sync_ts';
 const SILENT_SYNC_MIN_INTERVAL_MS = 12 * 60 * 60 * 1000; // Máx 1 refresco silencioso cada 12h
 
@@ -23,6 +24,18 @@ let lastSilentSyncTs = (() => {
     return 0;
   }
 })();
+
+function notifyNativeClientLicenseActive(active, key = '') {
+  try {
+    if (
+      typeof window !== 'undefined' &&
+      window.AndroidApp &&
+      typeof window.AndroidApp.setClientLicenseActivated === 'function'
+    ) {
+      window.AndroidApp.setClientLicenseActivated(Boolean(active), String(key || '').trim().toUpperCase());
+    }
+  } catch (_) {}
+}
 
 function isIosRuntime() {
   return (
@@ -199,33 +212,105 @@ function enrichNormalizedStationsWithPois(normalizedClient, stationPois = []) {
   };
 }
 
+function persistPermanentLogoAcrossModules(dataUri, rawSourceUrl = '') {
+  if (!dataUri || !String(dataUri).startsWith('data:')) return;
+  const cleanUri = String(dataUri);
+  const cleanSrc = String(rawSourceUrl || '').trim();
+  syncNativeStorageKey(LOGO_DATA_URI_KEY, cleanUri);
+  if (cleanSrc) {
+    syncNativeStorageKey(LOGO_SOURCE_URL_KEY, cleanSrc);
+  }
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem('sentinel_med_v3_logo_data_uri', cleanUri);
+      window.localStorage.setItem('sentinel_sos_v3_logo_data_uri', cleanUri);
+      if (cleanSrc) {
+        window.localStorage.setItem('sentinel_med_v3_logo_data_uri_src', cleanSrc);
+        window.localStorage.setItem('sentinel_sos_v3_logo_data_uri_src', cleanSrc);
+      }
+      const rawCache = window.localStorage.getItem(CACHE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (parsed && typeof parsed === 'object') {
+          parsed.logoDataUri = cleanUri;
+          parsed.logoUrl = cleanUri;
+          if (cleanSrc) parsed.rawLogoUrl = cleanSrc;
+          const serialized = JSON.stringify(parsed);
+          syncNativeStorageKey(CACHE_KEY, serialized);
+          AsyncStorage.setItem(CACHE_KEY, serialized).catch(() => {});
+        }
+      }
+    }
+  } catch (_) {}
+  try {
+    if (typeof window !== 'undefined' && window.AndroidApp?.savePermanentLogoDataUri) {
+      window.AndroidApp.savePermanentLogoDataUri(cleanUri);
+    }
+  } catch (_) {}
+  AsyncStorage.setItem(LOGO_DATA_URI_KEY, cleanUri).catch(() => {});
+  if (cleanSrc) {
+    AsyncStorage.setItem(LOGO_SOURCE_URL_KEY, cleanSrc).catch(() => {});
+  }
+}
+
 async function resolveLocalLogoDataUri(rawUrl) {
   const clean = String(rawUrl || '').trim();
   if (!clean) return '';
-  if (clean.startsWith('data:')) return clean;
+  if (clean.startsWith('data:')) {
+    persistPermanentLogoAcrossModules(clean, '');
+    return clean;
+  }
 
-  // 1. Verificar si ya está guardado en caché local permanente
+  // 1. Verificar si ya está guardado en caché local permanente para esta URL fuente (0ms, cero descargas repetidas)
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const cachedUri = window.localStorage.getItem(LOGO_DATA_URI_KEY);
-      if (cachedUri && cachedUri.startsWith('data:')) {
+      const cachedUri = window.localStorage.getItem(LOGO_DATA_URI_KEY) || '';
+      const cachedSrc = window.localStorage.getItem(LOGO_SOURCE_URL_KEY) || '';
+      if (cachedUri.startsWith('data:') && (!cachedSrc || cachedSrc === clean)) {
+        if (!cachedSrc) {
+          syncNativeStorageKey(LOGO_SOURCE_URL_KEY, clean);
+        }
         return cachedUri;
       }
     }
   } catch (_) {}
 
-  // 2. Verificar puente nativo Android
+  // 1B. Verificar AsyncStorage local
   try {
-    if (typeof window !== 'undefined' && window.AndroidApp?.downloadAndCacheLogoDataUri) {
-      const nativeDataUri = window.AndroidApp.downloadAndCacheLogoDataUri(clean);
-      if (nativeDataUri && String(nativeDataUri).startsWith('data:')) {
-        syncNativeStorageKey(LOGO_DATA_URI_KEY, String(nativeDataUri));
-        return String(nativeDataUri);
+    const [asyncUri, asyncSrc] = await Promise.all([
+      AsyncStorage.getItem(LOGO_DATA_URI_KEY),
+      AsyncStorage.getItem(LOGO_SOURCE_URL_KEY)
+    ]);
+    if (asyncUri && asyncUri.startsWith('data:') && (!asyncSrc || asyncSrc === clean)) {
+      persistPermanentLogoAcrossModules(asyncUri, clean);
+      return asyncUri;
+    }
+  } catch (_) {}
+
+  // 2. Verificar archivo permanente nativo Android en disco y encolar descarga asíncrona sin CORS si aún no existe
+  try {
+    if (typeof window !== 'undefined' && window.AndroidApp) {
+      if (typeof window.AndroidApp.getCachedLogoDataUri === 'function') {
+        const cachedNative = window.AndroidApp.getCachedLogoDataUri(clean);
+        if (cachedNative && String(cachedNative).startsWith('data:')) {
+          persistPermanentLogoAcrossModules(String(cachedNative), clean);
+          return String(cachedNative);
+        }
+      }
+      if (typeof window.AndroidApp.downloadAndCacheLogoDataUri === 'function') {
+        const nativeDataUri = window.AndroidApp.downloadAndCacheLogoDataUri(clean);
+        if (nativeDataUri && String(nativeDataUri).startsWith('data:')) {
+          persistPermanentLogoAcrossModules(String(nativeDataUri), clean);
+          return String(nativeDataUri);
+        }
+      }
+      if (typeof window.AndroidApp.cacheInstitutionLogoAsync === 'function') {
+        window.AndroidApp.cacheInstitutionLogoAsync(clean);
       }
     }
   } catch (e) {}
 
-  // 3. Descargar vía fetch directo
+  // 3. Descargar vía fetch directo (si el servidor permite CORS)
   try {
     const res = await fetch(clean);
     if (res.ok) {
@@ -237,22 +322,19 @@ async function resolveLocalLogoDataUri(rawUrl) {
         reader.readAsDataURL(blob);
       });
       if (dataUri && dataUri.startsWith('data:')) {
-        syncNativeStorageKey(LOGO_DATA_URI_KEY, dataUri);
-        try {
-          await AsyncStorage.setItem(LOGO_DATA_URI_KEY, dataUri);
-        } catch (_) {}
+        persistPermanentLogoAcrossModules(dataUri, clean);
         return dataUri;
       }
     }
   } catch (e) {}
 
-  // 4. Fallback con Image + Canvas (sortea bloqueos de fetch en WKWebView de iOS)
+  // 4. Fallback con Image + Canvas
   try {
     if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof window.Image !== 'undefined') {
       const canvasDataUri = await new Promise((resolve) => {
         const img = new window.Image();
         img.crossOrigin = 'anonymous';
-        const timer = setTimeout(() => resolve(''), 6000);
+        const timer = setTimeout(() => resolve(''), 5000);
         img.onload = () => {
           clearTimeout(timer);
           try {
@@ -274,10 +356,7 @@ async function resolveLocalLogoDataUri(rawUrl) {
         img.src = clean;
       });
       if (canvasDataUri && canvasDataUri.startsWith('data:')) {
-        syncNativeStorageKey(LOGO_DATA_URI_KEY, canvasDataUri);
-        try {
-          await AsyncStorage.setItem(LOGO_DATA_URI_KEY, canvasDataUri);
-        } catch (_) {}
+        persistPermanentLogoAcrossModules(canvasDataUri, clean);
         return canvasDataUri;
       }
     }
@@ -390,13 +469,14 @@ if (initialCached?.firebaseConfig) {
   syncNativeFirebaseConfig(initialCached.firebaseConfig);
 }
 
-// Listener para recibir el logo descargado de forma nativa en iOS (sin CORS) y actualizar toda la app de inmediato
+// Listener para recibir el logo descargado de forma nativa en Android o iOS (sin CORS) y persistirlo permanentemente
 if (typeof window !== 'undefined') {
   window.addEventListener('sentinelNativeLogoCached', (ev) => {
     const dataUri = ev?.detail?.dataUri;
+    const srcUrl = ev?.detail?.sourceUrl || '';
     if (dataUri && String(dataUri).startsWith('data:')) {
+      persistPermanentLogoAcrossModules(String(dataUri), srcUrl);
       useLicenseStore.setState({ logoUrl: String(dataUri) });
-      AsyncStorage.setItem(LOGO_DATA_URI_KEY, String(dataUri)).catch(() => {});
     }
   });
 }
@@ -452,6 +532,7 @@ export const useLicenseStore = create((set, get) => ({
 
           // Hidratar inmediatamente con lo que ya tengamos para que el Loader muestre el escudo al instante (0ms)
           syncNativeFirebaseConfig(parsed.firebaseConfig);
+          notifyNativeClientLicenseActive(true, parsed.licenseKey);
           set({
             licenseKey: parsed.licenseKey,
             clientName: parsed.clientName || '',
@@ -603,7 +684,7 @@ export const useLicenseStore = create((set, get) => ({
             isChecking: false,
             errorReason: iosMode
               ? 'Esta institución no tiene un servidor operativo asignado.'
-              : 'Esta licencia no tiene un proyecto Firebase asignado en el Servidor Central.'
+              : 'Esta licencia aún no cuenta con un servicio activo habilitado.'
           });
         }
         return false;
@@ -630,12 +711,21 @@ export const useLicenseStore = create((set, get) => ({
 
       const rawRemoteLogo = normalizedClient.logoUrl || '';
       const currentLogo = get().logoUrl || '';
-      const localLogoDataUri =
-        silent && currentLogo.startsWith('data:')
-          ? currentLogo
-          : rawRemoteLogo
-            ? await resolveLocalLogoDataUri(rawRemoteLogo)
-            : '';
+      let cachedSrcUrl = '';
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          cachedSrcUrl = window.localStorage.getItem(LOGO_SOURCE_URL_KEY) || '';
+        }
+      } catch (_) {}
+      const canReuseCachedDataUri =
+        currentLogo.startsWith('data:') &&
+        (!rawRemoteLogo || !cachedSrcUrl || cachedSrcUrl === rawRemoteLogo);
+
+      const localLogoDataUri = canReuseCachedDataUri
+        ? currentLogo
+        : rawRemoteLogo
+          ? await resolveLocalLogoDataUri(rawRemoteLogo)
+          : '';
 
       const licenseData = {
         licenseKey: key,
@@ -661,8 +751,7 @@ export const useLicenseStore = create((set, get) => ({
 
       try {
         if (licenseData.logoDataUri) {
-          syncNativeStorageKey(LOGO_DATA_URI_KEY, licenseData.logoDataUri);
-          await AsyncStorage.setItem(LOGO_DATA_URI_KEY, licenseData.logoDataUri);
+          persistPermanentLogoAcrossModules(licenseData.logoDataUri, rawRemoteLogo);
         }
         const serializedLicense = JSON.stringify(licenseData);
         syncNativeStorageKey(CACHE_KEY, serializedLicense);
@@ -670,6 +759,7 @@ export const useLicenseStore = create((set, get) => ({
       } catch (e) {}
 
       syncNativeFirebaseConfig(clientFbConfig);
+      notifyNativeClientLicenseActive(true, key);
 
       // En modo silencioso, actualizar el store únicamente si algún dato real cambió (prevención total de re-renders innecesarios o bucles)
       if (silent) {
@@ -722,9 +812,14 @@ export const useLicenseStore = create((set, get) => ({
 
   resetLicense: async () => {
     try {
+      notifyNativeClientLicenseActive(false, '');
       syncNativeStorageKey(CACHE_KEY, null);
+      syncNativeStorageKey(LOGO_DATA_URI_KEY, null);
+      syncNativeStorageKey(LOGO_SOURCE_URL_KEY, null);
       syncNativeStorageKey('@sentinel_one_v3_user_session', null);
       await AsyncStorage.removeItem(CACHE_KEY);
+      await AsyncStorage.removeItem(LOGO_DATA_URI_KEY);
+      await AsyncStorage.removeItem(LOGO_SOURCE_URL_KEY);
       await AsyncStorage.removeItem('@sentinel_one_v3_user_session');
     } catch (e) {}
     set({

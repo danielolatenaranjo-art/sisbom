@@ -5,13 +5,13 @@ import {
   View,
   BackHandler,
   Image,
-  ActivityIndicator,
   Animated,
   Easing
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { SentinelBackground } from './src/components/common/SentinelBackground';
+import { SentinelArcSpinner } from './src/components/common/SentinelArcSpinner';
 import { LicenseActivationView } from './src/views/LicenseActivationView';
 import { LoginView } from './src/views/LoginView';
 import { MainHomeView } from './src/views/MainHomeView';
@@ -334,12 +334,12 @@ export default function App() {
                 ) : null}
               </View>
 
-              {/* Zona Central: Loader (circulito) exactamente al centro de la pantalla */}
+              {/* Zona Central: Loader (circulito sin guía gris) exactamente al centro de la pantalla */}
               <View style={styles.bootCenterZone}>
-                <ActivityIndicator
-                  size="large"
+                <SentinelArcSpinner
+                  size={48}
+                  strokeWidth={4.2}
                   color="#EF4444"
-                  style={styles.bootSpinner}
                 />
               </View>
 

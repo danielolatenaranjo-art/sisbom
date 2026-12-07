@@ -1,10 +1,17 @@
-import React from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, Image } from 'react-native';
+import React, { useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, Platform } from 'react-native';
 import { FileText, X } from 'lucide-react-native';
 import { useLicenseStore } from '../../store/useLicenseStore';
+import { ProgressiveBlurEdge } from '../common/ProgressiveBlurEdge';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 
-export const OrdenDetailModal = ({ visible, orden, onClose }) => {
+export const OrdenDetailModal = ({ visible, orden: rawOrden, onClose }) => {
   const { clientName, nombreMostrar, comuna, logoUrl } = useLicenseStore();
+  const lastOrdenRef = useRef(rawOrden);
+  if (rawOrden) {
+    lastOrdenRef.current = rawOrden;
+  }
+  const orden = rawOrden || lastOrdenRef.current;
 
   if (!orden) return null;
 
@@ -24,9 +31,16 @@ export const OrdenDetailModal = ({ visible, orden, onClose }) => {
   const instUpper = instComuna.toUpperCase();
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        {/* Barra Superior con Icono, Título y Botón Cerrar Redondo */}
+    <AnimatedBlurModal
+      visible={Boolean(visible && rawOrden)}
+      onRequestClose={onClose}
+      blurPx={20}
+      saturatePct={155}
+      tintColor="rgba(7, 10, 20, 0.82)"
+      animationVariant="fade"
+      overlayStyle={styles.overlay}
+    >
+      {/* Barra Superior con Icono, Título y Botón Cerrar Redondo */}
         <View style={styles.topBar}>
           <View style={styles.topBarLeft}>
             <View style={styles.docIconWrapper}>
@@ -52,7 +66,16 @@ export const OrdenDetailModal = ({ visible, orden, onClose }) => {
           </TouchableOpacity>
         </View>
 
-        {/* Hoja de Documento Oficial Blanco (Fidelidad 100% con V2 Kotlin TabScreens.kt) */}
+        {/* Hoja de Documento Oficial Blanco: pasa limpia por detrás de la barra superior translúcida */}
+        <View style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <ProgressiveBlurEdge
+            direction="bottom"
+            height={36}
+            isDarkMode={true}
+            maxBlurPx={12}
+            tintAlpha={0.52}
+            zIndex={6}
+          />
         <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent}>
           <View style={styles.whiteSheet}>
             {isAlerta ? (
@@ -164,25 +187,39 @@ export const OrdenDetailModal = ({ visible, orden, onClose }) => {
             )}
           </View>
         </ScrollView>
-      </View>
-    </Modal>
+        </View>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: '#070a14',
+    alignItems: 'stretch',
+    justifyContent: 'flex-start',
+    padding: 0,
     paddingTop: 40
   },
   topBar: {
+    position: 'absolute',
+    top: 40,
+    left: 0,
+    right: 0,
+    zIndex: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
+    backgroundColor: 'rgba(12, 18, 32, 0.66)',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)'
+    borderBottomColor: 'rgba(255, 255, 255, 0.10)',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(24px) saturate(175%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(175%)'
+        }
+      : {})
   },
   topBarLeft: {
     flexDirection: 'row',
@@ -234,7 +271,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 14,
-    paddingBottom: 40
+    paddingTop: 78,
+    paddingBottom: 44
   },
   whiteSheet: {
     backgroundColor: '#ffffff',

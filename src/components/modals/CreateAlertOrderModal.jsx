@@ -11,6 +11,7 @@ import {
 import { X, FileText, Bell, Send, Search, Users, UserCheck, MessageSquare } from 'lucide-react-native';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 
 function getTodayDDMMYYYY() {
   const d = new Date();
@@ -209,14 +210,20 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
   };
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View
-          style={[
+    <AnimatedBlurModal
+      visible={Boolean(visible)}
+      onRequestClose={onClose}
+      blurPx={18}
+      saturatePct={150}
+      tintColor="rgba(4, 7, 15, 0.72)"
+      overlayStyle={styles.overlay}
+    >
+      <View
+        style={[
             styles.card,
             {
-              backgroundColor: isDarkMode ? '#0f1420' : '#ffffff',
-              borderColor: isDarkMode ? '#334155' : '#cbd5e1'
+              backgroundColor: isDarkMode ? 'rgba(14, 19, 32, 0.66)' : 'rgba(255, 255, 255, 0.78)',
+              borderColor: isDarkMode ? 'rgba(255, 255, 255, 0.16)' : 'rgba(15, 23, 42, 0.14)'
             }
           ]}
         >
@@ -414,7 +421,7 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
                 {/* 4. Vigencia / Modalidad (Indefinida, Conversación Chat, Fecha, Hora) */}
                 <View style={{ marginBottom: 12 }}>
                   <Text style={styles.label}>VIGENCIA / MODALIDAD *</Text>
-                  <View style={[styles.chipsRow, { flexWrap: 'wrap' }]}>
+                  <View style={styles.twoByTwoGrid}>
                     {[
                       { id: 'i', label: 'INDEFINIDA' },
                       { id: 'C', label: 'CHAT GRUPAL' },
@@ -426,9 +433,8 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
                         <TouchableOpacity
                           key={opt.id}
                           style={[
-                            styles.chip,
+                            styles.chipHalf,
                             {
-                              minWidth: '47%',
                               backgroundColor: active
                                 ? opt.id === 'C'
                                   ? '#0284c7'
@@ -771,15 +777,13 @@ export const CreateAlertOrderModal = ({ visible, mode = 'orden', onClose }) => {
             </TouchableOpacity>
           </ScrollView>
         </View>
-      </View>
-    </Modal>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.85)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16
@@ -789,7 +793,14 @@ const styles = StyleSheet.create({
     maxWidth: 420,
     borderRadius: 20,
     padding: 18,
-    borderWidth: 1.5
+    borderWidth: 1.5,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(26px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(26px) saturate(180%)',
+          boxShadow: '0 22px 48px rgba(0, 0, 0, 0.55)'
+        }
+      : {})
   },
   header: {
     flexDirection: 'row',
@@ -844,9 +855,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8
   },
+  twoByTwoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 8
+  },
   chip: {
     flex: 1,
-    paddingVertical: 9,
+    height: 40,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1
+  },
+  chipHalf: {
+    width: '48.5%',
+    height: 40,
     paddingHorizontal: 6,
     borderRadius: 10,
     alignItems: 'center',
@@ -979,7 +1005,7 @@ const styles = StyleSheet.create({
   publishBtn: {
     backgroundColor: '#dc2626',
     borderRadius: 12,
-    paddingVertical: 13,
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center'

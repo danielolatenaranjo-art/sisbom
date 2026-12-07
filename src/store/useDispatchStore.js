@@ -65,6 +65,7 @@ import {
   normalizeBitacoraDoc,
   isBitacoraSalidaReturnedOrClosed,
   isFirefighterIdentifiedInOpenSalida,
+  isUserActiveCentralOperator,
   getEntityMaxTimestamp,
   mergeServiceUnitByHigherTimestamp
 } from '../shared/sentinelCore';
@@ -978,6 +979,7 @@ export const useDispatchStore = create((set, get) => ({
   isAttendanceLoading: false,
   centralOperatorName: '',
   centralOperatorId: '',
+  centralOperatorRadial: '',
   centralSessionId: '',
   isCentralActive: false,
   protocols: { ...DEFAULT_PROTOCOLS },
@@ -1180,23 +1182,32 @@ export const useDispatchStore = create((set, get) => ({
   recomputeCentralState: (rawData = lastCentralRawData) => {
     const data = rawData && typeof rawData === 'object' ? rawData : {};
     const estadoCentral = String(data.estado || '').toLowerCase().trim();
-    const isClosed = !estadoCentral || estadoCentral === 'cerrado' || estadoCentral === 'inactivo';
+    const isClosed = !estadoCentral || estadoCentral === 'cerrado' || estadoCentral === 'inactivo' || estadoCentral === 'finalizado';
     const opName = isClosed ? '' : String(data.operador || data.nombreBombero || '').trim();
-    const opId = isClosed ? '' : String(data.idRegistro || '').trim();
+    const opId = isClosed ? '' : String(data.idRegistro ?? '').trim();
+    const pList = get().firefightersList || [];
+    let opRadial = isClosed ? '' : String(data.idRadial ?? '').trim();
+    if (!isClosed && opId && !opRadial && Array.isArray(pList) && pList.length > 0) {
+      const matchedOp = pList.find(
+        (p) => p && String(p.idRegistro ?? p.id ?? '').trim().toUpperCase() === opId.toUpperCase()
+      );
+      if (matchedOp) {
+        opRadial = String(matchedOp.idRadial ?? '').trim();
+      }
+    }
     const sessionId = String(data.idAcceso || data.idInicio || '').trim();
 
     const currentUser = useAuthStore.getState().user;
-    const myReg = String(currentUser?.idRegistro || '').trim();
-    const myRad = String(currentUser?.idRadial || '').trim();
-    const myNameNorm = normalizeComparableName(currentUser?.nombreBombero || currentUser?.nombre);
-    const opNameNorm = normalizeComparableName(opName);
-
-    const isMeCentral = Boolean(
-      !isClosed &&
-      (opName || opId) &&
-      opName.toUpperCase() !== 'SIN OPERADOR' &&
-      ((opId && (opId === myReg || opId === myRad)) ||
-       (myNameNorm && opNameNorm && opNameNorm !== 'SIN OPERADOR' && (myNameNorm === opNameNorm || shortOperatorName(myNameNorm) === shortOperatorName(opNameNorm))))
+    const isMeCentral = isUserActiveCentralOperator(
+      currentUser,
+      {
+        ...data,
+        estado: isClosed ? 'cerrado' : estadoCentral,
+        idRegistro: opId,
+        idRadial: opRadial,
+        nombreBombero: opName
+      },
+      pList
     );
 
     const prevState = get();
@@ -1204,6 +1215,7 @@ export const useDispatchStore = create((set, get) => ({
     if (
       prevState.centralOperatorName !== opName ||
       prevState.centralOperatorId !== opId ||
+      prevState.centralOperatorRadial !== opRadial ||
       prevState.centralSessionId !== sessionId ||
       prevState.isCentralActive !== isMeCentral ||
       shouldClearFullscreen
@@ -1211,6 +1223,7 @@ export const useDispatchStore = create((set, get) => ({
       set({
         centralOperatorName: opName,
         centralOperatorId: opId,
+        centralOperatorRadial: opRadial,
         centralSessionId: sessionId,
         isCentralActive: isMeCentral,
         ...(isMeCentral ? { fullscreenDispatchId: null } : {})

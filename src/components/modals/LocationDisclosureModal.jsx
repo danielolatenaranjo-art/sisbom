@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 import {
   MapPin,
   CheckCircle2,
@@ -206,14 +207,15 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent={true}
-      animationType="fade"
+    <AnimatedBlurModal
+      visible={Boolean(visible)}
       onRequestClose={isIos ? () => {} : onDecline}
+      blurPx={20}
+      saturatePct={160}
+      tintColor="rgba(4, 7, 15, 0.72)"
+      overlayStyle={styles.overlay}
     >
-      <View style={styles.overlay}>
-        <View style={styles.card}>
+      <View style={styles.card}>
           {/* Cabecera */}
           <View style={styles.header}>
             <View style={styles.iconCircle}>
@@ -430,15 +432,15 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
             ) : null}
           </View>
         </View>
-      </View>
-    </Modal>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(6, 9, 17, 0.96)',
+    alignItems: 'stretch',
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingTop: 38,
     paddingBottom: 16
@@ -446,14 +448,21 @@ const styles = StyleSheet.create({
   card: {
     flex: 1,
     width: '100%',
-    backgroundColor: '#0B1120',
+    backgroundColor: 'rgba(11, 17, 32, 0.68)',
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
     paddingHorizontal: 20,
     paddingTop: 22,
     paddingBottom: 18,
-    justifyContent: 'space-between'
+    justifyContent: 'space-between',
+    ...(typeof window !== 'undefined'
+      ? {
+          backdropFilter: 'blur(26px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(26px) saturate(180%)',
+          boxShadow: '0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        }
+      : {})
   },
   header: {
     flexDirection: 'row',

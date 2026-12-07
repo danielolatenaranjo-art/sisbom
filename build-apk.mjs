@@ -162,6 +162,27 @@ function injectMobileScreenLockIntoHtml(htmlFilePath) {
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
       }
+      /* Eliminar cualquier anillo guía gris o fondo de track en ActivityIndicator y spinners CSS */
+      [role="progressbar"] svg circle:first-of-type:not(:only-of-type) {
+        display: none !important;
+        opacity: 0 !important;
+        stroke: transparent !important;
+      }
+      [role="progressbar"] svg circle:last-of-type {
+        stroke-linecap: round !important;
+      }
+      .animate-spin {
+        border-color: transparent !important;
+        border-top-color: #ef4444 !important;
+      }
+      /* Transición universal suave para modales y diálogos nativos/web en todos los módulos internos */
+      @keyframes sentinelGlobalDialogFade {
+        from { opacity: 0; transform: scale(0.985); }
+        to { opacity: 1; transform: scale(1); }
+      }
+      [role="dialog"], [aria-modal="true"] {
+        animation: sentinelGlobalDialogFade 0.21s cubic-bezier(0.22, 1, 0.36, 1);
+      }
     </style>
     <script>
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
@@ -207,8 +228,8 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL ONE V.3.3.4');
-  console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW)');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.7');
+  console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW/SOS)');
   console.log('====================================================');
 
   console.log('\n[0/5] Sincronizando SHARED y ejecutando Auditoría Anti-Bucles...');
@@ -247,6 +268,7 @@ try {
   });
   const medWwwOut = path.join(assetsWwwDir, 'med');
   copyRecursiveSync(path.join(medDevDir, 'dist'), medWwwOut);
+  injectMobileScreenLockIntoHtml(path.join(medWwwOut, 'index.html'));
   copyOfficialRootLogos(medWwwOut);
 
   console.log('\n[2C/5] Compilando e integrando SENTINEL NAV (Modo Android SENTINELNAV)...');
@@ -257,6 +279,7 @@ try {
   });
   const navWwwOut = path.join(assetsWwwDir, 'nav');
   copyRecursiveSync(path.join(navDevDir, 'dist'), navWwwOut);
+  injectMobileScreenLockIntoHtml(path.join(navWwwOut, 'index.html'));
   copyOfficialRootLogos(navWwwOut);
 
   console.log('\n[2D/5] Compilando e integrando SENTINEL CREW (Modo Android SENTINELCREW)...');

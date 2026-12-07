@@ -19,7 +19,10 @@ import {
   hasMedicalStaffFlag,
   matchPersonnelCredentials,
   sanitizeCanonicalPersonnelUpdate,
-  buildCanonicalPersonStatusHistoryDoc
+  buildCanonicalPersonStatusHistoryDoc,
+  formatShortPersonName,
+  formatCanonicalInstitutionTitle,
+  parseBirthDayAndMonth
 } from '../shared/sentinelCore';
 
 // Puente síncrono directo hacia useDispatchStore (evita `require()` circular en Metro Web/iOS/Android)
@@ -406,6 +409,129 @@ export function syncNativeUserSession(u) {
       });
     }
   } catch (_) {}
+  syncUserBirthdateForLoggedUser(u).catch(() => {});
+}
+
+let birthdateSyncInFlightById = new Set();
+
+function pushBirthdateToNativeBridges(userId, parsedBday, u) {
+  if (!userId || !parsedBday || typeof window === 'undefined') return;
+  try {
+    const lic = useLicenseStore.getState();
+    const shortName = formatShortPersonName(u?.nombreBombero || u?.nombre || 'Bombero') || 'Bombero';
+    const corpsTitle = formatCanonicalInstitutionTitle(
+      lic?.comuna || lic?.nombreMostrar || lic?.clientName || 'Cuerpo de Bomberos'
+    );
+    if (window.AndroidApp?.syncUserBirthdate) {
+      window.AndroidApp.syncUserBirthdate(
+        String(userId),
+        Number(parsedBday.day),
+        Number(parsedBday.month),
+        String(shortName),
+        String(corpsTitle)
+      );
+    }
+    if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+      window.webkit.messageHandlers.iOSApp.postMessage({
+        action: 'syncUserBirthdate',
+        userId: String(userId),
+        day: Number(parsedBday.day),
+        month: Number(parsedBday.month),
+        shortName: String(shortName),
+        corpsTitle: String(corpsTitle)
+      });
+    }
+  } catch (_) {}
+}
+
+async function syncUserBirthdateForLoggedUser(u) {
+  if (!u || typeof window === 'undefined') return;
+  const userId = String(u.idRegistro || '').trim();
+  if (!userId || birthdateSyncInFlightById.has(userId)) return;
+
+  const cacheKey = `@sentinel_one_v3_user_bday_${userId}`;
+  try {
+    if (window.localStorage) {
+      const cachedRaw = window.localStorage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cachedObj = JSON.parse(cachedRaw);
+        if (
+          cachedObj &&
+          cachedObj.day >= 1 &&
+          cachedObj.day <= 31 &&
+          cachedObj.month >= 1 &&
+          cachedObj.month <= 12 &&
+          Date.now() - Number(cachedObj.ts || 0) < 24 * 60 * 60 * 1000
+        ) {
+          pushBirthdateToNativeBridges(userId, cachedObj, u);
+          return;
+        }
+      }
+    }
+  } catch (_) {}
+
+  const directParsed = parseBirthDayAndMonth(u.fechaNacimiento);
+  if (directParsed) {
+    try {
+      window.localStorage?.setItem(
+        cacheKey,
+        JSON.stringify({ ...directParsed, ts: Date.now() })
+      );
+    } catch (_) {}
+    pushBirthdateToNativeBridges(userId, directParsed, u);
+    return;
+  }
+
+  const fbConfig = useLicenseStore.getState().firebaseConfig;
+  if (!fbConfig?.projectId || !fbConfig?.apiKey) return;
+
+  birthdateSyncInFlightById.add(userId);
+  try {
+    const baseDocsUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/personal/${encodeURIComponent(userId)}`;
+    let foundBirthStr = '';
+
+    // 1. Ruta canónica SENTINEL CORE: personal/{idRegistro}/ficha/institucional -> fechaNacimiento
+    try {
+      const fichaRes = await fetchFirestoreWithAuth(`${baseDocsUrl}/ficha/institucional`, fbConfig.apiKey);
+      if (fichaRes.ok) {
+        const fichaDoc = await fichaRes.json();
+        const fields = fichaDoc?.fields || {};
+        if (fields.fechaNacimiento) {
+          foundBirthStr = String(parseFirestoreValue(fields.fechaNacimiento) || '').trim();
+        }
+      }
+    } catch (_) {}
+
+    // 2. Respaldo SENTINEL MED: personal/{idRegistro}/salud/actual -> datosBombero.fechaNacimiento
+    if (!foundBirthStr) {
+      try {
+        const saludRes = await fetchFirestoreWithAuth(`${baseDocsUrl}/salud/actual`, fbConfig.apiKey);
+        if (saludRes.ok) {
+          const saludDoc = await saludRes.json();
+          const fields = saludDoc?.fields || {};
+          const datosBom = fields.datosBombero ? parseFirestoreValue(fields.datosBombero) : null;
+          foundBirthStr = String(
+            datosBom?.fechaNacimiento ||
+              (fields.fechaNacimiento ? parseFirestoreValue(fields.fechaNacimiento) : '') ||
+              ''
+          ).trim();
+        }
+      } catch (_) {}
+    }
+
+    const parsedBday = parseBirthDayAndMonth(foundBirthStr);
+    if (parsedBday) {
+      try {
+        window.localStorage?.setItem(
+          cacheKey,
+          JSON.stringify({ ...parsedBday, ts: Date.now() })
+        );
+      } catch (_) {}
+      pushBirthdateToNativeBridges(userId, parsedBday, u);
+    }
+  } finally {
+    birthdateSyncInFlightById.delete(userId);
+  }
 }
 
 function syncNativeAirplaneMode(active) {

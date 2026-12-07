@@ -137,6 +137,53 @@ fun DocumentSnapshot.safeBool(field: String, default: Boolean = false): Boolean 
     }
 }
 
+fun android.content.SharedPreferences.safePrefString(key: String, default: String = ""): String {
+    return try {
+        val v = this.all[key] ?: return default
+        when (v) {
+            is String -> v
+            is Boolean -> v.toString()
+            is Number -> v.toString()
+            else -> v.toString()
+        }
+    } catch (_: Throwable) {
+        default
+    }
+}
+
+fun android.content.SharedPreferences.safePrefBool(key: String, default: Boolean = false): Boolean {
+    return try {
+        val v = this.all[key] ?: return default
+        when (v) {
+            is Boolean -> v
+            is Number -> v.toInt() != 0
+            is String -> {
+                val s = v.trim().uppercase(Locale.ROOT)
+                s == "TRUE" || s == "1" || s == "SI" || s == "SÍ" || s == "S"
+            }
+            else -> default
+        }
+    } catch (_: Throwable) {
+        default
+    }
+}
+
+fun repairSisBomPrefsTypes(context: Context) {
+    try {
+        val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+        val rawMap = prefs.all
+        val rawUnavail = rawMap["IS_UNAVAILABLE"]
+        if (rawUnavail != null && rawUnavail !is String) {
+            val normalizedStr = when (rawUnavail) {
+                is Boolean -> rawUnavail.toString()
+                is Number -> (rawUnavail.toInt() != 0).toString()
+                else -> rawUnavail.toString()
+            }
+            prefs.edit().putString("IS_UNAVAILABLE", normalizedStr).apply()
+        }
+    } catch (_: Throwable) {}
+}
+
 // ============================================================================
 // 1. PLAYED SOUNDS TRACKER & TIME VALIDATION (PARIDAD EXACTA SENTINEL ONE V2)
 // ============================================================================
@@ -709,11 +756,13 @@ object NotificationHelper {
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+        repairSisBomPrefsTypes(context)
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
-        val userEstado = (prefs.getString("USER_ESTADO", "0-9") ?: "0-9").trim().uppercase(Locale.ROOT)
-        val isUnavailable = prefs.getString("IS_UNAVAILABLE", "false") == "true"
-        val isAirplane = prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)
+        val userEstado = prefs.safePrefString("USER_ESTADO", "0-9").trim().uppercase(Locale.ROOT)
+        val isUnavailable = prefs.safePrefBool("IS_UNAVAILABLE", false)
+        val isAirplane = prefs.safePrefBool("MODO_AVION", false) || prefs.safePrefBool("SILENCIO_ABSOLUTO", false)
         val is09 = userEstado == "0-9" && !isUnavailable && !isAirplane
 
         val alarmSoundUri = Uri.parse("android.resource://${context.packageName}/${R.raw.despacho}")
@@ -828,6 +877,9 @@ object NotificationHelper {
                 reminderChannel
             )
         )
+        } catch (t: Throwable) {
+            Log.w("NotificationHelper", "Error en ensureChannels: ${t.message}")
+        }
     }
 
     fun sendNotification(
@@ -870,9 +922,9 @@ object NotificationHelper {
             return
         }
 
-        val userEstado = (prefs.getString("USER_ESTADO", "0-9") ?: "0-9").trim().uppercase(Locale.ROOT)
-        val estadoEspecial = (prefs.getString("USER_ESTADO_ESPECIAL", "") ?: "").trim().uppercase(Locale.ROOT)
-        val isUnavailable = prefs.getString("IS_UNAVAILABLE", "false") == "true"
+        val userEstado = prefs.safePrefString("USER_ESTADO", "0-9").trim().uppercase(Locale.ROOT)
+        val estadoEspecial = prefs.safePrefString("USER_ESTADO_ESPECIAL", "").trim().uppercase(Locale.ROOT)
+        val isUnavailable = prefs.safePrefBool("IS_UNAVAILABLE", false)
         val is09 = userEstado == "0-9" && !isUnavailable
         val is08 = !is09 || userEstado == "0-8" || userEstado == "10-8"
 
@@ -1741,8 +1793,8 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
 
         // Despertar pantalla completa automáticamente si es despacho nuevo (< 5 min, en 0-9) o escalamiento, y no ha respondido aún
         if (!isLateDispatch && (type == "DISPATCH" || isEscalation) && !isAttendingThisDispatch && (!hasDeclinedThisDispatch || isEscalation) && !alreadyPlayed) {
-            val userEstado = (prefs.getString("USER_ESTADO", "0-9") ?: "0-9").trim().uppercase(Locale.ROOT)
-            val isUnavailable = prefs.getString("IS_UNAVAILABLE", "false") == "true"
+            val userEstado = prefs.safePrefString("USER_ESTADO", "0-9").trim().uppercase(Locale.ROOT)
+            val isUnavailable = prefs.safePrefBool("IS_UNAVAILABLE", false)
             val is09 = userEstado == "0-9" && !isUnavailable
             val isCentral = prefs.getBoolean("IS_CENTRAL_ACTIVE", false)
             val userRango = prefs.getString("USER_RANGO", "") ?: ""
@@ -2958,6 +3010,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 val reminders = listOf(
                     Triple(101, 8, 0),   // 08:00 -> Recordatorio cambio de estado (sonido normal + push)
+                    Triple(104, 10, 0),  // 10:00 -> Saludo institucional de Feliz Cumpleaños (1 vez al año)
                     Triple(102, 18, 30), // 18:30 -> Recordatorio cambio de estado (sonido normal + push)
                     Triple(103, 22, 0)   // 22:00 -> Si está 0-8, mensaje nocturno (solo push silencioso, sin sonido ni alerta)
                 )
@@ -3131,6 +3184,99 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 nm.notify(2200, builder.build())
             } catch (_: Exception) {}
         }
+
+        fun parseDayAndMonthFromRaw(raw: String?): Pair<Int, Int>? {
+            if (raw.isNullOrBlank()) return null
+            val clean = raw.trim().trim('\'', '"', '`')
+            val dmy = Regex("^(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{2,4})$").matchEntire(clean)
+            if (dmy != null) {
+                val d = dmy.groupValues[1].toIntOrNull() ?: return null
+                val m = dmy.groupValues[2].toIntOrNull() ?: return null
+                if (m in 1..12 && d in 1..31) return Pair(d, m)
+            }
+            val ymd = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2}).*$").matchEntire(clean)
+            if (ymd != null) {
+                val m = ymd.groupValues[2].toIntOrNull() ?: return null
+                val d = ymd.groupValues[3].toIntOrNull() ?: return null
+                if (m in 1..12 && d in 1..31) return Pair(d, m)
+            }
+            return null
+        }
+
+        fun postBirthdayGreetingIfToday(context: Context) {
+            try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val userId = (prefs.getString("USER_ID", null) ?: "").trim()
+                if (userId.isEmpty()) return
+
+                val birthDay = prefs.getInt("USER_BIRTH_DAY_$userId", 0)
+                val birthMonth = prefs.getInt("USER_BIRTH_MONTH_$userId", 0)
+                if (birthDay !in 1..31 || birthMonth !in 1..12) return
+
+                val cal = Calendar.getInstance()
+                val todayYear = cal.get(Calendar.YEAR)
+                val todayMonth = cal.get(Calendar.MONTH) + 1
+                val todayDay = cal.get(Calendar.DAY_OF_MONTH)
+                val isLeapYear = java.util.GregorianCalendar().isLeapYear(todayYear)
+                val effectiveBirthDay = if (birthMonth == 2 && birthDay == 29 && !isLeapYear) 28 else birthDay
+
+                if (todayMonth != birthMonth || todayDay != effectiveBirthDay) return
+
+                val yearKey = "LAST_BIRTHDAY_NOTIF_YEAR_$userId"
+                if (prefs.getInt(yearKey, 0) == todayYear) return
+                prefs.edit().putInt(yearKey, todayYear).apply()
+
+                val shortName = (prefs.getString("USER_BIRTH_SHORT_NAME_$userId", null)
+                    ?: prefs.getString("USER_NOMBRE", "Bombero")
+                    ?: "Bombero").trim().ifEmpty { "Bombero" }
+                val corpsTitle = (prefs.getString("USER_BIRTH_CORPS_TITLE_$userId", null)
+                    ?: "Cuerpo de Bomberos").trim().ifEmpty { "Cuerpo de Bomberos" }
+
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val channelId = "sisbom_cumpleanos_saludo_v1"
+                val defaultSoundUri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    if (nm.getNotificationChannel(channelId) == null) {
+                        val audioAttributes = AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .build()
+                        val ch = NotificationChannel(
+                            channelId,
+                            "Saludo Institucional de Cumpleaños",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "Saludo anual de cumpleaños para el bombero a las 10:00 AM"
+                            setSound(defaultSoundUri, audioAttributes)
+                            enableVibration(true)
+                        }
+                        nm.createNotificationChannel(ch)
+                    }
+                }
+
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                }
+                val pi = PendingIntent.getActivity(
+                    context, 1004, openIntent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+
+                val title = "🎂 ¡Feliz Cumpleaños, $shortName!"
+                val body = "Todo el $corpsTitle te desea un excelente día y agradece tu entrega y vocación de servicio. 🚒"
+                val builder = NotificationCompat.Builder(context, channelId)
+                    .setSmallIcon(R.drawable.logo)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_VIBRATE)
+                    .setSound(defaultSoundUri)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                nm.notify(1004, builder.build())
+            } catch (_: Exception) {}
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -3186,13 +3332,44 @@ class DailyReminderReceiver : BroadcastReceiver() {
             return
         }
 
-        // En 0-8 Absoluto (Modo Avión) o Bombero Honorario no se envía ningún recordatorio
+        val reminderCode = intent.getIntExtra("REMINDER_CODE", 0)
+        if (reminderCode == 104) {
+            if (userId.isNullOrBlank()) return
+            if (prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)) return
+            val existingDay = prefs.getInt("USER_BIRTH_DAY_$userId", 0)
+            if (existingDay > 0) {
+                postBirthdayGreetingIfToday(appCtx)
+                return
+            }
+            val bdayPending = goAsync()
+            MainActivity.ensureAuthenticatedFirestore(appCtx) { db ->
+                db.collection("personal").document(userId)
+                    .collection("ficha").document("institucional").get()
+                    .addOnSuccessListener { doc ->
+                        val rawFn = doc?.getString("fechaNacimiento") ?: ""
+                        val parsed = parseDayAndMonthFromRaw(rawFn)
+                        if (parsed != null) {
+                            prefs.edit()
+                                .putInt("USER_BIRTH_DAY_$userId", parsed.first)
+                                .putInt("USER_BIRTH_MONTH_$userId", parsed.second)
+                                .apply()
+                            postBirthdayGreetingIfToday(appCtx)
+                        }
+                        try { bdayPending.finish() } catch (_: Throwable) {}
+                    }
+                    .addOnFailureListener {
+                        try { bdayPending.finish() } catch (_: Throwable) {}
+                    }
+            }
+            return
+        }
+
+        // En 0-8 Absoluto (Modo Avión) o Bombero Honorario no se envía ningún recordatorio operativo
         if (prefs.getBoolean("MODO_AVION", false) || prefs.getBoolean("SILENCIO_ABSOLUTO", false)) return
         if (userId.isNullOrBlank()) return
         val userRango = (prefs.getString("USER_RANGO", "") ?: "").trim()
         if (userRango.equals("BOMBERO HONORARIO", ignoreCase = true)) return
 
-        val reminderCode = intent.getIntExtra("REMINDER_CODE", 0)
         if (reminderCode != 101 && reminderCode != 102 && reminderCode != 103) return
 
         val pendingResult = goAsync()
@@ -3393,10 +3570,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 Thread {
                     try {
                         val accurateNow = MainActivity.resolveAccurateEpochMsBlocking()
-                        val userName = (prefs.getString("USER_NOMBRE", "BOMBERO") ?: "BOMBERO").trim().uppercase(Locale.ROOT)
+                        val userName = prefs.safePrefString("USER_NOMBRE", "BOMBERO").trim().uppercase(Locale.ROOT)
                         val editor = prefs.edit()
                             .putString("USER_ESTADO", targetStatus)
-                            .putBoolean("IS_UNAVAILABLE", targetStatus != "0-9")
+                            .putString("IS_UNAVAILABLE", (targetStatus != "0-9").toString())
                             .putString("USER_ESTADO_ESPECIAL", "")
                             .putString("LAST_SELF_STATUS_CHANGE", targetStatus)
                             .putLong("LAST_SELF_STATUS_TIME", accurateNow)
@@ -3420,6 +3597,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             }
                         }
                         editor.apply()
+                        NotificationHelper.ensureChannels(appCtx)
 
                         MainActivity.notifyWebViewStatusChange(targetStatus, accurateNow)
                         DispatchForegroundService.evaluateLocationTrackingNow(appCtx)
@@ -3805,13 +3983,28 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        fun getEcosystemDisplayLabel(mode: String): String {
+        fun hasConfiguredClientLicense(context: Context): Boolean {
+            return try {
+                val prefs = context.applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                if (prefs.getBoolean("CLIENT_LICENSE_ACTIVE", false)) return true
+                if (!prefs.getString("SAAS_LICENSE_KEY", "").isNullOrBlank()) return true
+                if (!prefs.getString("USER_ID", "").isNullOrBlank()) return true
+                if (!prefs.getString("@sentinel_one_v3_license_cache", "").isNullOrBlank()) return true
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        fun getEcosystemDisplayLabel(mode: String, hasClientLicense: Boolean = true): String {
+            val rawUpper = mode.trim().uppercase(Locale.ROOT)
+            if (rawUpper == "SENTINEL") return "SENTINEL"
             return when (normalizeEcosystemMode(mode)) {
                 "NAV" -> "SENTINEL NAV"
                 "MED" -> "SENTINEL MED"
                 "CREW" -> "SENTINEL CREW"
                 "SOS" -> "SENTINEL SOS"
-                else -> "SENTINEL ONE"
+                else -> if (hasClientLicense) "SENTINEL ONE" else "SENTINEL"
             }
         }
 
@@ -3820,21 +4013,29 @@ class MainActivity : ComponentActivity() {
                 val appCtx = context.applicationContext
                 val pm = appCtx.packageManager
                 val pkg = appCtx.packageName
-                val mode = normalizeEcosystemMode(rawMode)
+                val rawUpper = rawMode.trim().uppercase(Locale.ROOT)
+                val normalized = normalizeEcosystemMode(rawMode)
+                val effectiveAliasKey = when {
+                    rawUpper == "SENTINEL" -> "SENTINEL"
+                    normalized == "ONE" -> if (hasConfiguredClientLicense(appCtx)) "ONE" else "SENTINEL"
+                    else -> normalized
+                }
                 val aliasByMode = mapOf(
+                    "SENTINEL" to "$pkg.LauncherSentinel",
                     "ONE" to "$pkg.LauncherOne",
                     "NAV" to "$pkg.LauncherNav",
                     "MED" to "$pkg.LauncherMed",
                     "CREW" to "$pkg.LauncherCrew",
                     "SOS" to "$pkg.LauncherSos"
                 )
-                val targetClass = aliasByMode[mode] ?: "$pkg.LauncherOne"
+                val targetClass = aliasByMode[effectiveAliasKey] ?: "$pkg.LauncherSentinel"
 
                 // 1. Habilitar primero el alias destino antes de deshabilitar los demás
                 val targetComp = ComponentName(pkg, targetClass)
                 val currentTargetState = pm.getComponentEnabledSetting(targetComp)
-                val isDefaultOneAlreadyEnabled = (mode == "ONE" && currentTargetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-                if (currentTargetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED && !isDefaultOneAlreadyEnabled) {
+                val isDefaultAlreadyEnabled =
+                    (effectiveAliasKey == "SENTINEL" && currentTargetState == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+                if (currentTargetState != PackageManager.COMPONENT_ENABLED_STATE_ENABLED && !isDefaultAlreadyEnabled) {
                     pm.setComponentEnabledSetting(
                         targetComp,
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
@@ -3842,12 +4043,13 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                // 2. Deshabilitar los otros 3 aliases solo si no están ya deshabilitados
+                // 2. Deshabilitar los demás aliases solo si no están ya deshabilitados
                 for ((otherMode, className) in aliasByMode) {
-                    if (otherMode == mode) continue
+                    if (otherMode == effectiveAliasKey) continue
                     val comp = ComponentName(pkg, className)
                     val st = pm.getComponentEnabledSetting(comp)
-                    val isDefaultAlreadyDisabled = (otherMode != "ONE" && st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+                    val isDefaultAlreadyDisabled =
+                        (otherMode != "SENTINEL" && st == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
                     if (st != PackageManager.COMPONENT_ENABLED_STATE_DISABLED && !isDefaultAlreadyDisabled) {
                         pm.setComponentEnabledSetting(
                             comp,
@@ -4391,6 +4593,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingBackgroundLocationAfterForeground = false
+    private var activePrintWebView: WebView? = null
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -4586,6 +4789,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         mainInstanceRef = java.lang.ref.WeakReference(this)
+        repairSisBomPrefsTypes(this)
 
         // Permitir despertar la pantalla sobre bloqueo en caso de despacho
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -5445,7 +5649,7 @@ class MainActivity : ComponentActivity() {
 
     private fun updateTaskRecentsLabel(mode: String) {
         try {
-            val label = getEcosystemDisplayLabel(mode)
+            val label = getEcosystemDisplayLabel(mode, hasConfiguredClientLicense(this))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 setTaskDescription(ActivityManager.TaskDescription.Builder().setLabel(label).build())
             } else {
@@ -5453,6 +5657,82 @@ class MainActivity : ComponentActivity() {
                 setTaskDescription(ActivityManager.TaskDescription(label))
             }
         } catch (_: Exception) {}
+    }
+
+    private fun performNativePrintHtmlDocument(jobName: String?, htmlContent: String?) {
+        runOnUiThread {
+            try {
+                val safeTitle = (jobName ?: "SENTINEL_MED_PDF")
+                    .replace(Regex("[^A-Za-z0-9_\\- ]"), "_")
+                    .trim()
+                    .ifEmpty { "SENTINEL_MED_PDF" }
+
+                if (htmlContent.isNullOrBlank()) {
+                    val wv = webView ?: return@runOnUiThread
+                    val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@runOnUiThread
+                    printManager.print(safeTitle, wv.createPrintDocumentAdapter(safeTitle), PrintAttributes.Builder().build())
+                    return@runOnUiThread
+                }
+
+                try {
+                    activePrintWebView?.let { oldWv ->
+                        (oldWv.parent as? ViewGroup)?.removeView(oldWv)
+                        oldWv.destroy()
+                    }
+                } catch (_: Throwable) {}
+                activePrintWebView = null
+
+                val printWv = WebView(this@MainActivity).apply {
+                    settings.javaScriptEnabled = false
+                    settings.loadsImagesAutomatically = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    alpha = 0f
+                    translationX = -12000f
+                }
+                activePrintWebView = printWv
+
+                // Anclar fuera de pantalla con dimensiones reales Carta (794x1123) para que Chromium/HyperOS maquete el PDF siempre
+                try {
+                    rootContainerRef?.addView(printWv, ViewGroup.LayoutParams(794, 1123))
+                } catch (_: Throwable) {}
+
+                printWv.webViewClient = object : WebViewClient() {
+                    private var printed = false
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        if (printed || view == null) return
+                        printed = true
+                        view.postDelayed({
+                            try {
+                                val widthSpec = View.MeasureSpec.makeMeasureSpec(794, View.MeasureSpec.EXACTLY)
+                                val heightSpec = View.MeasureSpec.makeMeasureSpec(1123, View.MeasureSpec.UNSPECIFIED)
+                                view.measure(widthSpec, heightSpec)
+                                view.layout(0, 0, 794, maxOf(1123, view.measuredHeight))
+
+                                val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@postDelayed
+                                val attrs = PrintAttributes.Builder()
+                                    .setMediaSize(PrintAttributes.MediaSize.NA_LETTER)
+                                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                    .build()
+                                printManager.print(safeTitle, view.createPrintDocumentAdapter(safeTitle), attrs)
+                            } catch (e: Exception) {
+                                Log.e("SENTINEL_PRINT", "Error iniciando PrintManager: ${e.message}")
+                            }
+                        }, 220L)
+                    }
+                }
+
+                printWv.loadDataWithBaseURL(
+                    "https://appassets.androidplatform.net/med/",
+                    htmlContent,
+                    "text/html",
+                    "UTF-8",
+                    null
+                )
+            } catch (e: Exception) {
+                Log.e("SENTINEL_PRINT", "Error preparando documento PDF: ${e.message}")
+            }
+        }
     }
 
     private fun injectSafeAreaCssInsetsToWebView() {
@@ -5809,6 +6089,97 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {}
     }
 
+    private fun detectTileMimeType(file: File, fallbackLyrs: String): String {
+        return try {
+            val hdr = ByteArray(4)
+            val n = FileInputStream(file).use { it.read(hdr) }
+            if (n >= 3 && hdr[0] == 0x89.toByte() && hdr[1] == 0x50.toByte() && hdr[2] == 0x4E.toByte()) {
+                "image/png"
+            } else if (n >= 2 && hdr[0] == 0xFF.toByte() && hdr[1] == 0xD8.toByte()) {
+                "image/jpeg"
+            } else if (n >= 4 && hdr[0] == 0x52.toByte() && hdr[1] == 0x49.toByte() && hdr[2] == 0x46.toByte()) {
+                "image/webp"
+            } else if (fallbackLyrs.startsWith("y") || fallbackLyrs.startsWith("s")) {
+                "image/jpeg"
+            } else {
+                "image/png"
+            }
+        } catch (_: Exception) {
+            if (fallbackLyrs.startsWith("y") || fallbackLyrs.startsWith("s")) "image/jpeg" else "image/png"
+        }
+    }
+
+    private fun isNetworkConnectedFast(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return true
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    // Si en terreno sin internet se hace zoom muy cercano (ej. z=18..20) y esa tesela puntual no estaba descargada,
+    // recorta y escala con filtro bilineal el cuadrante exacto desde la tesela padre guardada en disco (z-1 .. z-6),
+    // garantizando CERO cuadros grises incluso 100% offline.
+    private fun synthesizeOfflineTileFromParent(
+        tileLayerDir: String,
+        zInt: Int,
+        xInt: Int,
+        yInt: Int
+    ): WebResourceResponse? {
+        if (zInt <= 5) return null
+        for (delta in 1..6) {
+            val pz = zInt - delta
+            if (pz < 5) break
+            val px = xInt shr delta
+            val py = yInt shr delta
+            val parentFile = File(filesDir, "sentinel_map_tiles/$tileLayerDir/$pz/$px/$py.tile")
+            if (!parentFile.exists() || parentFile.length() <= 64L) continue
+            try {
+                val parentBmp = BitmapFactory.decodeFile(parentFile.absolutePath) ?: continue
+                val w = parentBmp.width
+                val h = parentBmp.height
+                val subDiv = 1 shl delta
+                val cropW = (w / subDiv).coerceAtLeast(1)
+                val cropH = (h / subDiv).coerceAtLeast(1)
+                val subX = (xInt and (subDiv - 1)) * cropW
+                val subY = (yInt and (subDiv - 1)) * cropH
+                if (subX + cropW <= w && subY + cropH <= h) {
+                    val cropped = Bitmap.createBitmap(parentBmp, subX, subY, cropW, cropH)
+                    val scaled = if (cropped.width == 256 && cropped.height == 256) {
+                        cropped
+                    } else {
+                        Bitmap.createScaledBitmap(cropped, 256, 256, true)
+                    }
+                    val bos = java.io.ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.PNG, 92, bos)
+                    if (scaled !== cropped) cropped.recycle()
+                    parentBmp.recycle()
+                    val outBytes = bos.toByteArray()
+                    if (outBytes.size > 64) {
+                        val fallbackHeaders = mapOf(
+                            "Access-Control-Allow-Origin" to "*",
+                            "Cache-Control" to "no-store"
+                        )
+                        return WebResourceResponse(
+                            "image/png",
+                            null,
+                            200,
+                            "OK",
+                            fallbackHeaders,
+                            java.io.ByteArrayInputStream(outBytes)
+                        )
+                    }
+                } else {
+                    parentBmp.recycle()
+                }
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
     private fun interceptAndCacheGoogleMapTile(uri: Uri): WebResourceResponse? {
         val lyrsRaw = uri.getQueryParameter("lyrs") ?: "m"
         val lyrs = lyrsRaw.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "m" }
@@ -5818,6 +6189,9 @@ class MainActivity : ComponentActivity() {
         val z = uri.getQueryParameter("z")?.replace(Regex("[^0-9]"), "") ?: return null
         val x = uri.getQueryParameter("x")?.replace(Regex("[^0-9]"), "") ?: return null
         val y = uri.getQueryParameter("y")?.replace(Regex("[^0-9]"), "") ?: return null
+        val zInt = z.toIntOrNull() ?: return null
+        val xInt = x.toIntOrNull() ?: return null
+        val yInt = y.toIntOrNull() ?: return null
 
         val tileFile = File(filesDir, "sentinel_map_tiles/$tileLayerDir/$z/$x/$y.tile")
         val headers = mapOf(
@@ -5827,19 +6201,24 @@ class MainActivity : ComponentActivity() {
 
         if (tileFile.exists() && tileFile.length() > 64L) {
             return try {
-                val mime = if (lyrs.startsWith("y") || lyrs.startsWith("s")) "image/jpeg" else "image/png"
+                val mime = detectTileMimeType(tileFile, lyrs)
                 WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(tileFile))
             } catch (_: Exception) {
                 null
             }
         }
 
+        // Si el carro va sin señal en zona rural, no bloquear 5s el hilo de teselas: responder en <2ms escalando desde la tesela padre guardada
+        if (!isNetworkConnectedFast()) {
+            return synthesizeOfflineTileFromParent(tileLayerDir, zInt, xInt, yInt)
+        }
+
         var conn: HttpURLConnection? = null
         return try {
             val url = URL(uri.toString())
             conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 6000
+                connectTimeout = 2800
+                readTimeout = 4000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
             }
@@ -5851,26 +6230,99 @@ class MainActivity : ComponentActivity() {
                         val tmpFile = File(tileFile.parentFile, "${tileFile.name}.tmp")
                         FileOutputStream(tmpFile).use { it.write(bytes) }
                         tmpFile.renameTo(tileFile)
+                        offlineDiskTilesCounter.incrementAndGet()
+                        offlineDiskBytesCounter.addAndGet(bytes.size.toLong())
                     } catch (_: Exception) {}
                     val mime = conn.contentType?.substringBefore(";")
                         ?: if (lyrs.startsWith("y") || lyrs.startsWith("s")) "image/jpeg" else "image/png"
                     return WebResourceResponse(mime, null, 200, "OK", headers, java.io.ByteArrayInputStream(bytes))
                 }
             }
-            null
+            synthesizeOfflineTileFromParent(tileLayerDir, zInt, xInt, yInt)
         } catch (_: Exception) {
             if (tileFile.exists() && tileFile.length() > 64L) {
                 try {
-                    val mime = if (lyrs.startsWith("y") || lyrs.startsWith("s")) "image/jpeg" else "image/png"
+                    val mime = detectTileMimeType(tileFile, lyrs)
                     WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(tileFile))
                 } catch (_: Exception) {
-                    null
+                    synthesizeOfflineTileFromParent(tileLayerDir, zInt, xInt, yInt)
                 }
             } else {
-                null
+                synthesizeOfflineTileFromParent(tileLayerDir, zInt, xInt, yInt)
             }
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    // =========================================================================
+    // MOTOR NATIVO MULTIHILO DE BÓVEDA OFFLINE EN DISCO (`sentinel_map_tiles`)
+    // Descarga Calles (`m`) + Satélite Híbrido (`y`) de toda la comuna/región
+    // a costo $0 guardándolos permanentemente en la memoria interna (100GB+).
+    // =========================================================================
+    private val offlineDownloadRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val offlineDownloadTotal = java.util.concurrent.atomic.AtomicInteger(0)
+    private val offlineDownloadCompleted = java.util.concurrent.atomic.AtomicInteger(0)
+    private val offlineDiskTilesCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    private val offlineDiskBytesCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    private val offlineDiskStatsInitialized = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun ensureOfflineDiskStatsIndexed() {
+        if (offlineDiskStatsInitialized.compareAndSet(false, true)) {
+            Thread {
+                try {
+                    val root = File(filesDir, "sentinel_map_tiles")
+                    var count = 0
+                    var bytes = 0L
+                    if (root.exists()) {
+                        root.walkTopDown().forEach { f ->
+                            if (f.isFile && f.name.endsWith(".tile")) {
+                                count++
+                                bytes += f.length()
+                            }
+                        }
+                    }
+                    offlineDiskTilesCounter.set(count)
+                    offlineDiskBytesCounter.set(bytes)
+                } catch (_: Throwable) {}
+            }.start()
+        }
+    }
+
+    private fun latLngToSlippyTile(lat: Double, lng: Double, z: Int): Pair<Int, Int> {
+        val n = (1 shl z).toDouble()
+        val x = Math.floor(((lng + 180.0) / 360.0) * n).toInt().coerceIn(0, (1 shl z) - 1)
+        val clampedLat = lat.coerceIn(-85.0511, 85.0511)
+        val latRad = Math.toRadians(clampedLat)
+        val y = Math.floor((1.0 - Math.log(Math.tan(latRad) + 1.0 / Math.cos(latRad)) / Math.PI) / 2.0 * n)
+            .toInt()
+            .coerceIn(0, (1 shl z) - 1)
+        return Pair(x, y)
+    }
+
+    private fun emitOfflineMapProgressToWebView(manualTrigger: Boolean) {
+        val running = offlineDownloadRunning.get()
+        val total = offlineDownloadTotal.get()
+        val completed = offlineDownloadCompleted.get()
+        val pct = if (total > 0) ((completed.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 0
+        val diskTiles = offlineDiskTilesCounter.get()
+        val diskBytes = offlineDiskBytesCounter.get()
+        val payload = JSONObject().apply {
+            put("running", running)
+            put("total", total)
+            put("completed", completed)
+            put("percent", pct)
+            put("diskTiles", diskTiles)
+            put("diskBytes", diskBytes)
+            put("manualTrigger", manualTrigger)
+        }.toString()
+        runOnUiThread {
+            try {
+                (activeWebView ?: webView)?.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('sentinelOfflineMapProgress',{detail:$payload}));",
+                    null
+                )
+            } catch (_: Throwable) {}
         }
     }
 
@@ -5939,6 +6391,36 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun setClientLicenseActivated(active: Boolean, licenseKey: String?) {
+            try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val cleanKey = (licenseKey ?: "").trim().uppercase(Locale.ROOT)
+                val editor = prefs.edit().putBoolean("CLIENT_LICENSE_ACTIVE", active)
+                if (active && cleanKey.isNotEmpty()) {
+                    editor.putString("SAAS_LICENSE_KEY", cleanKey)
+                } else if (!active) {
+                    editor.remove("SAAS_LICENSE_KEY")
+                }
+                editor.apply()
+
+                val curMode = getEcosystemAppMode(context)
+                if (curMode == "ONE") {
+                    applyLauncherAliasForMode(context, if (active) "ONE" else "SENTINEL")
+                    runOnUiThread {
+                        updateTaskRecentsLabel(curMode)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("SENTINEL_MODE", "Error actualizando alias por licencia: ${e.message}")
+            }
+        }
+
+        @JavascriptInterface
+        fun printHtmlDocument(jobName: String?, htmlContent: String?) {
+            performNativePrintHtmlDocument(jobName, htmlContent)
+        }
+
+        @JavascriptInterface
         fun getEcosystemAppMode(): String {
             return getEcosystemAppMode(context)
         }
@@ -5971,12 +6453,76 @@ class MainActivity : ComponentActivity() {
                         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
                         val dataUri = "data:$contentType;base64,$b64"
                         getLogoCacheFile(clean).writeText(dataUri, Charsets.UTF_8)
+                        savePermanentLogoDataUri(dataUri)
                         dataUri
                     } else ""
                 } else ""
             } catch (_: Exception) {
                 ""
             }
+        }
+
+        @JavascriptInterface
+        fun cacheInstitutionLogoAsync(url: String?) {
+            if (url.isNullOrBlank()) return
+            val clean = url.trim()
+            if (clean.startsWith("data:")) {
+                savePermanentLogoDataUri(clean)
+                return
+            }
+            Thread {
+                try {
+                    val dataUri = downloadAndCacheLogoDataUri(clean)
+                    if (dataUri.startsWith("data:")) {
+                        val escapedUri = JSONObject.quote(dataUri)
+                        val escapedSrc = JSONObject.quote(clean)
+                        runOnUiThread {
+                            try {
+                                webView?.evaluateJavascript(
+                                    """
+                                    (function() {
+                                        try {
+                                            var uri = $escapedUri;
+                                            var src = $escapedSrc;
+                                            if (window.localStorage) {
+                                                window.localStorage.setItem('@sentinel_one_v3_logo_data_uri', uri);
+                                                window.localStorage.setItem('@sentinel_one_v3_logo_source_url', src);
+                                                window.localStorage.setItem('sentinel_med_v3_logo_data_uri', uri);
+                                                window.localStorage.setItem('sentinel_med_v3_logo_data_uri_src', src);
+                                                window.localStorage.setItem('sentinel_sos_v3_logo_data_uri', uri);
+                                                window.localStorage.setItem('sentinel_sos_v3_logo_data_uri_src', src);
+                                            }
+                                            window.dispatchEvent(new CustomEvent('sentinelNativeLogoCached', { detail: { dataUri: uri, sourceUrl: src } }));
+                                        } catch (e) {}
+                                    })();
+                                    """.trimIndent(),
+                                    null
+                                )
+                            } catch (_: Exception) {}
+                        }
+                    }
+                } catch (_: Exception) {}
+            }.start()
+        }
+
+        @JavascriptInterface
+        fun syncUserBirthdate(userId: String?, day: Int, month: Int, shortName: String?, corpsTitle: String?) {
+            val cleanUid = (userId ?: "").trim()
+            if (cleanUid.isEmpty() || day !in 1..31 || month !in 1..12) return
+            try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putInt("USER_BIRTH_DAY_$cleanUid", day)
+                    .putInt("USER_BIRTH_MONTH_$cleanUid", month)
+                    .putString("USER_BIRTH_SHORT_NAME_$cleanUid", (shortName ?: "Bombero").trim())
+                    .putString("USER_BIRTH_CORPS_TITLE_$cleanUid", (corpsTitle ?: "Cuerpo de Bomberos").trim())
+                    .apply()
+                DailyReminderReceiver.scheduleAllReminders(context)
+                val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                if (nowHour in 10..21) {
+                    DailyReminderReceiver.postBirthdayGreetingIfToday(context)
+                }
+            } catch (_: Exception) {}
         }
 
         @JavascriptInterface
@@ -6626,6 +7172,54 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun setCriticalPatientAlertJson(active: Boolean, reason: String?, explicitHost: String?): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
+            return EdanMonitorBridgeServer.setCriticalAlertJson(context, active, reason, explicitHost)
+        }
+
+        @JavascriptInterface
+        fun playMedicalAlertTone(mode: String?) {
+            val cleanMode = (mode ?: "NAV_SHORT").trim().uppercase(Locale.ROOT)
+            if (cleanMode == "NAV_SHORT" || cleanMode == "MED_CRITICAL") {
+                try {
+                    wakeUpNavScreenAndStayAwake(this@MainActivity)
+                } catch (_: Throwable) {}
+            }
+            Thread {
+                var tg: android.media.ToneGenerator? = null
+                try {
+                    val vol = when (cleanMode) {
+                        "CPR_TICK" -> 85
+                        "NAV_SHORT" -> 95
+                        else -> 100
+                    }
+                    tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_ALARM, vol)
+                    when (cleanMode) {
+                        "CPR_TICK" -> {
+                            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 35)
+                            Thread.sleep(70L)
+                        }
+                        "MED_CRITICAL" -> {
+                            tg.startTone(android.media.ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 320)
+                            try {
+                                SoundPlayer.vibrateStrong(context, longArrayOf(0, 220, 120, 220))
+                            } catch (_: Throwable) {}
+                            Thread.sleep(420L)
+                        }
+                        else -> {
+                            // NAV_SHORT: pitido corto único de atención clínica (sin bucle continuo)
+                            tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 260)
+                            Thread.sleep(340L)
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    try { tg?.release() } catch (_: Throwable) {}
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
         fun printDocument(jobName: String?) {
             runOnUiThread {
                 val wv = webView ?: return@runOnUiThread
@@ -6640,42 +7234,7 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun printHtmlDocument(jobName: String?, htmlContent: String?) {
-            if (htmlContent.isNullOrBlank()) {
-                printDocument(jobName)
-                return
-            }
-            runOnUiThread {
-                try {
-                    val printWv = WebView(this@MainActivity)
-                    printWv.settings.javaScriptEnabled = false
-                    printWv.settings.loadsImagesAutomatically = true
-                    val title = if (jobName.isNullOrBlank()) "SENTINEL_MED_Documento" else jobName.trim()
-                    printWv.webViewClient = object : WebViewClient() {
-                        private var printed = false
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            if (printed || view == null) return
-                            printed = true
-                            view.postDelayed({
-                                try {
-                                    val printManager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@postDelayed
-                                    val attrs = PrintAttributes.Builder()
-                                        .setMediaSize(PrintAttributes.MediaSize.NA_LETTER)
-                                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                                        .build()
-                                    printManager.print(title, view.createPrintDocumentAdapter(title), attrs)
-                                } catch (_: Exception) {}
-                            }, 180L)
-                        }
-                    }
-                    printWv.loadDataWithBaseURL(
-                        "https://appassets.androidplatform.net/med/",
-                        htmlContent,
-                        "text/html",
-                        "UTF-8",
-                        null
-                    )
-                } catch (_: Exception) {}
-            }
+            performNativePrintHtmlDocument(jobName, htmlContent)
         }
 
         @JavascriptInterface
@@ -7025,24 +7584,208 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun getOfflineMapCacheInfo(): String {
-            return try {
-                val root = File(filesDir, "sentinel_map_tiles")
-                if (!root.exists()) {
-                    "{\"tiles\":0,\"bytes\":0}"
-                } else {
-                    var count = 0
-                    var bytes = 0L
-                    root.walkTopDown().forEach { f ->
-                        if (f.isFile && f.name.endsWith(".tile")) {
-                            count++
-                            bytes += f.length()
+            ensureOfflineDiskStatsIndexed()
+            return JSONObject().apply {
+                put("tiles", offlineDiskTilesCounter.get())
+                put("bytes", offlineDiskBytesCounter.get())
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun getOfflineMapDownloadStatusJson(): String {
+            ensureOfflineDiskStatsIndexed()
+            val total = offlineDownloadTotal.get()
+            val completed = offlineDownloadCompleted.get()
+            val pct = if (total > 0) ((completed.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100) else 0
+            return JSONObject().apply {
+                put("running", offlineDownloadRunning.get())
+                put("total", total)
+                put("completed", completed)
+                put("percent", pct)
+                put("diskTiles", offlineDiskTilesCounter.get())
+                put("diskBytes", offlineDiskBytesCounter.get())
+            }.toString()
+        }
+
+        @JavascriptInterface
+        fun startOfflineMapDownloadJson(configJson: String?): String {
+            ensureOfflineDiskStatsIndexed()
+            if (!offlineDownloadRunning.compareAndSet(false, true)) {
+                return getOfflineMapDownloadStatusJson()
+            }
+
+            Thread {
+                var manualTrigger = false
+                try {
+                    val cfg = if (!configJson.isNullOrBlank()) JSONObject(configJson) else JSONObject()
+                    manualTrigger = cfg.optBoolean("manualTrigger", false)
+
+                    val layers = mutableListOf<String>()
+                    val rawLayers = cfg.optJSONArray("layers")
+                    if (rawLayers != null && rawLayers.length() > 0) {
+                        for (i in 0 until rawLayers.length()) {
+                            val l = rawLayers.optString(i, "").trim()
+                            if (l == "m" || l == "y") layers.add(l)
                         }
                     }
-                    "{\"tiles\":$count,\"bytes\":$bytes}"
+                    if (layers.isEmpty()) {
+                        layers.add("m")
+                        layers.add("y")
+                    }
+
+                    val centers = mutableListOf<Triple<Double, Double, String>>()
+                    val rawCenters = cfg.optJSONArray("centers")
+                    if (rawCenters != null) {
+                        for (i in 0 until rawCenters.length()) {
+                            val item = rawCenters.optJSONObject(i) ?: continue
+                            val la = item.optDouble("lat", 0.0)
+                            val ln = item.optDouble("lng", 0.0)
+                            val mode = item.optString("mode", "station")
+                            if (Math.abs(la) > 0.05 && Math.abs(ln) > 0.05) {
+                                centers.add(Triple(la, ln, mode))
+                            }
+                        }
+                    }
+
+                    if (centers.isEmpty()) {
+                        offlineDownloadRunning.set(false)
+                        return@Thread
+                    }
+
+                    // Radios por nivel de zoom: cubre región completa (z=8..12), provincia/comunas vecinas (z=13..15),
+                    // toda la red vial urbana y rural de la comuna (z=16..17) y detalle cercano (z=18..19).
+                    val stationRadii = mapOf(
+                        8 to 2,
+                        9 to 3,
+                        10 to 3,
+                        11 to 4,
+                        12 to 5,
+                        13 to 6,
+                        14 to 9,
+                        15 to 12,
+                        16 to 14,
+                        17 to 14,
+                        18 to 9,
+                        19 to 4
+                    )
+                    val viewportRadii = mapOf(
+                        12 to 4,
+                        13 to 5,
+                        14 to 7,
+                        15 to 9,
+                        16 to 11,
+                        17 to 12,
+                        18 to 10,
+                        19 to 6
+                    )
+
+                    val dedupSet = LinkedHashSet<String>(16384)
+                    data class TileJob(val lyrs: String, val z: Int, val x: Int, val y: Int)
+                    val pendingToDownload = ArrayList<TileJob>(8192)
+                    var alreadyCachedCount = 0
+
+                    for (lyrs in layers) {
+                        for ((lat, lng, mode) in centers) {
+                            val radiiMap = if (mode == "viewport") viewportRadii else stationRadii
+                            for ((z, radius) in radiiMap) {
+                                val maxIdx = (1 shl z) - 1
+                                val (cx, cy) = latLngToSlippyTile(lat, lng, z)
+                                for (dx in -radius..radius) {
+                                    for (dy in -radius..radius) {
+                                        val tx = (cx + dx).coerceIn(0, maxIdx)
+                                        val ty = (cy + dy).coerceIn(0, maxIdx)
+                                        val key = "$lyrs/$z/$tx/$ty"
+                                        if (dedupSet.add(key)) {
+                                            val f = File(filesDir, "sentinel_map_tiles/$lyrs/$z/$tx/$ty.tile")
+                                            if (f.exists() && f.length() > 64L) {
+                                                alreadyCachedCount++
+                                            } else {
+                                                pendingToDownload.add(TileJob(lyrs, z, tx, ty))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val totalJobs = alreadyCachedCount + pendingToDownload.size
+                    offlineDownloadTotal.set(totalJobs)
+                    offlineDownloadCompleted.set(alreadyCachedCount)
+                    emitOfflineMapProgressToWebView(manualTrigger)
+
+                    if (pendingToDownload.isNotEmpty() && isNetworkConnectedFast()) {
+                        val queueIdx = java.util.concurrent.atomic.AtomicInteger(0)
+                        val lastEmitMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+                        val workerCount = 6
+                        val workers = ArrayList<Thread>(workerCount)
+
+                        for (w in 0 until workerCount) {
+                            val th = Thread {
+                                while (true) {
+                                    val idx = queueIdx.getAndIncrement()
+                                    if (idx >= pendingToDownload.size) break
+                                    if (!isNetworkConnectedFast()) {
+                                        offlineDownloadCompleted.incrementAndGet()
+                                        continue
+                                    }
+                                    val job = pendingToDownload[idx]
+                                    val destFile = File(filesDir, "sentinel_map_tiles/${job.lyrs}/${job.z}/${job.x}/${job.y}.tile")
+                                    if (!destFile.exists() || destFile.length() <= 64L) {
+                                        var c: HttpURLConnection? = null
+                                        try {
+                                            val sub = Math.abs(job.x + job.y) % 4
+                                            val u = URL("https://mt$sub.google.com/vt/lyrs=${job.lyrs}&hl=es&x=${job.x}&y=${job.y}&z=${job.z}")
+                                            c = (u.openConnection() as HttpURLConnection).apply {
+                                                connectTimeout = 3500
+                                                readTimeout = 4500
+                                                requestMethod = "GET"
+                                                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+                                            }
+                                            if (c.responseCode == 200) {
+                                                val bytes = c.inputStream.use { it.readBytes() }
+                                                if (bytes.size > 64) {
+                                                    destFile.parentFile?.mkdirs()
+                                                    val tmp = File(destFile.parentFile, "${destFile.name}.tmp")
+                                                    FileOutputStream(tmp).use { it.write(bytes) }
+                                                    tmp.renameTo(destFile)
+                                                    offlineDiskTilesCounter.incrementAndGet()
+                                                    offlineDiskBytesCounter.addAndGet(bytes.size.toLong())
+                                                }
+                                            }
+                                        } catch (_: Throwable) {
+                                        } finally {
+                                            try { c?.disconnect() } catch (_: Exception) {}
+                                        }
+                                    }
+                                    offlineDownloadCompleted.incrementAndGet()
+                                    val now = System.currentTimeMillis()
+                                    val prev = lastEmitMs.get()
+                                    if (now - prev >= 450L && lastEmitMs.compareAndSet(prev, now)) {
+                                        emitOfflineMapProgressToWebView(manualTrigger)
+                                    }
+                                }
+                            }
+                            th.isDaemon = true
+                            th.start()
+                            workers.add(th)
+                        }
+
+                        for (th in workers) {
+                            try { th.join() } catch (_: InterruptedException) {}
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    offlineDownloadRunning.set(false)
+                    emitOfflineMapProgressToWebView(manualTrigger)
                 }
-            } catch (_: Exception) {
-                "{\"tiles\":0,\"bytes\":0}"
+            }.apply {
+                isDaemon = true
+                start()
             }
+
+            return getOfflineMapDownloadStatusJson()
         }
     }
 }

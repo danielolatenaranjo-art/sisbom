@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -6,13 +6,15 @@ import {
   TextInput,
   TouchableOpacity,
   Image,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
-  ScrollView
+  ScrollView,
+  Animated,
+  Easing
 } from 'react-native';
 import { User, Lock, Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { SentinelArcSpinner } from '../components/common/SentinelArcSpinner';
 import { useAuthStore } from '../store/useAuthStore';
 import { useLicenseStore } from '../store/useLicenseStore';
 import { useDispatchStore } from '../store/useDispatchStore';
@@ -99,6 +101,16 @@ export const LoginView = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
+  const enterAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(enterAnim, {
+      toValue: 1,
+      duration: 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    }).start();
+  }, [enterAnim]);
 
   const triggerHaptic = (style = 'medium') => {
     try {
@@ -151,7 +163,22 @@ export const LoginView = ({ onLoginSuccess }) => {
       style={styles.container}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        <View style={styles.loginBoxCard}>
+        <Animated.View
+          style={[
+            styles.loginBoxCard,
+            {
+              opacity: enterAnim,
+              transform: [
+                {
+                  translateY: enterAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [10, 0]
+                  })
+                }
+              ]
+            }
+          ]}
+        >
           {/* Escudo Institucional (sin círculo) */}
           <Image
             source={logoUrl ? { uri: logoUrl } : require('../../assets/LOGO_SENTINEL.png')}
@@ -211,7 +238,7 @@ export const LoginView = ({ onLoginSuccess }) => {
             onPress={handleLogin}
           >
             {isLoading ? (
-              <ActivityIndicator color="#ffffff" size="small" />
+              <SentinelArcSpinner color="#ffffff" size={20} strokeWidth={2.6} />
             ) : (
               <>
                 <LogIn size={18} color="#ffffff" style={{ marginRight: 8 }} />
@@ -220,16 +247,16 @@ export const LoginView = ({ onLoginSuccess }) => {
             )}
           </TouchableOpacity>
 
-          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.3.4 */}
+          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.3.7 */}
           <View style={styles.footerVersionRow}>
             <Image
               source={require('../../assets/SENTINEL_ONE.png')}
               style={styles.moduleFooterLogo}
               resizeMode="contain"
             />
-            <Text style={styles.versionTagText}>V.3.3.4</Text>
+            <Text style={styles.versionTagText}>V.3.3.7</Text>
           </View>
-        </View>
+        </Animated.View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -248,16 +275,22 @@ const styles = StyleSheet.create({
   loginBoxCard: {
     width: '100%',
     maxWidth: 364,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backgroundColor: 'rgba(14, 18, 30, 0.58)',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(30, 41, 59, 0.8)',
+    borderColor: 'rgba(255, 255, 255, 0.15)',
     padding: 26,
     alignItems: 'center',
     shadowColor: '#000000',
     shadowOpacity: 0.65,
     shadowRadius: 28,
-    elevation: 12
+    elevation: 12,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(24px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(180%)'
+        }
+      : {})
   },
   logo: {
     width: 78,

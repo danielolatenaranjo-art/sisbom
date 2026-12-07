@@ -1,9 +1,8 @@
-import React from "react";
+import React, { useRef } from "react";
 import {
   View,
   Text,
   StyleSheet,
-  Modal,
   TouchableOpacity,
   Image,
   Linking,
@@ -14,6 +13,7 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { useLicenseStore } from "../../store/useLicenseStore";
 import { useDispatchStore } from "../../store/useDispatchStore";
 import { hasCommanderPrivileges } from "../../shared/sentinelCore";
+import { AnimatedBlurModal } from "../common/AnimatedBlurModal";
 
 // Formato de Teléfono Chileno: +56 9 XXXX XXXX
 function formatChileanPhone(rawPhone) {
@@ -100,10 +100,15 @@ function getStatusPillColors(estUpper) {
   }
 }
 
-export const FirefighterModal = ({ visible, bombero, onClose }) => {
+export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
   const { user, updateStatus } = useAuthStore();
   const { logoUrl } = useLicenseStore();
   const { isCentralActive } = useDispatchStore();
+  const lastBomberoRef = useRef(rawBombero);
+  if (rawBombero) {
+    lastBomberoRef.current = rawBombero;
+  }
+  const bombero = rawBombero || lastBomberoRef.current;
 
   if (!bombero) return null;
 
@@ -214,16 +219,18 @@ export const FirefighterModal = ({ visible, bombero, onClose }) => {
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
+    <AnimatedBlurModal
+      visible={Boolean(visible && rawBombero)}
       onRequestClose={onClose}
+      blurPx={18}
+      saturatePct={150}
+      tintColor="rgba(4, 7, 15, 0.66)"
+      dismissOnBackdropPress={true}
+      overlayStyle={styles.overlay}
     >
-      <View style={styles.overlay}>
-        <View style={styles.card}>
+      <View style={styles.card}>
           <LinearGradient
-            colors={["#1c1924", "#121118"]}
+            colors={["rgba(24, 20, 34, 0.58)", "rgba(13, 16, 26, 0.68)"]}
             style={styles.gradient}
           >
             {/* Header del Modal con Foto / Fallback Logo Sentinel */}
@@ -423,15 +430,13 @@ export const FirefighterModal = ({ visible, bombero, onClose }) => {
             </TouchableOpacity>
           </LinearGradient>
         </View>
-      </View>
-    </Modal>
+    </AnimatedBlurModal>
   );
 };
 
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.85)",
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -440,12 +445,19 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 380,
     borderRadius: 22,
-    overflow: "hidden",
     borderWidth: 1.5,
-    borderColor: "rgba(255,255,255,0.12)",
+    borderColor: "rgba(255,255,255,0.18)",
+    ...(typeof window !== "undefined"
+      ? {
+          backdropFilter: "blur(28px) saturate(185%)",
+          WebkitBackdropFilter: "blur(28px) saturate(185%)",
+          boxShadow: "0 22px 48px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
+        }
+      : {}),
   },
   gradient: {
     padding: 20,
+    borderRadius: 21,
   },
   header: {
     flexDirection: "row",

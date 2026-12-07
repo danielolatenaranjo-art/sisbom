@@ -6,12 +6,12 @@ import {
   TextInput,
   TouchableOpacity,
   Image,
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView
 } from 'react-native';
 import { KeyRound, ShieldCheck, AlertCircle } from 'lucide-react-native';
+import { SentinelArcSpinner } from '../components/common/SentinelArcSpinner';
 import { useLicenseStore } from '../store/useLicenseStore';
 import { useAuthStore } from '../store/useAuthStore';
 
@@ -263,7 +263,7 @@ export const LicenseActivationView = ({
             onPress={() => handleActivate()}
           >
             {isChecking ? (
-              <ActivityIndicator color="#ffffff" size="small" />
+              <SentinelArcSpinner color="#ffffff" size={20} strokeWidth={2.6} />
             ) : (
               <Text style={styles.buttonText}>
                 {isValidatedSuccess ? 'CONECTANDO...' : 'CONECTAR'}
@@ -271,14 +271,9 @@ export const LicenseActivationView = ({
             )}
           </TouchableOpacity>
 
-          {/* Pie de Versión con Logo Oficial SENTINEL ONE + V.3.3.4 */}
+          {/* Pie de Versión Universal SENTINEL V.3.3.7 (previo a definir ecosistema / licencia) */}
           <View style={styles.footerVersionRow}>
-            <Image
-              source={require('../../assets/SENTINEL_ONE.png')}
-              style={styles.moduleFooterLogo}
-              resizeMode="contain"
-            />
-            <Text style={styles.versionTagText}>V.3.3.4</Text>
+            <Text style={styles.versionTagText}>V.3.3.7</Text>
           </View>
           </View>
         </View>
@@ -300,16 +295,22 @@ const styles = StyleSheet.create({
   loginBoxCard: {
     width: '100%',
     maxWidth: 364,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backgroundColor: 'rgba(14, 18, 30, 0.58)',
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: 'rgba(30, 41, 59, 0.8)',
+    borderColor: 'rgba(255, 255, 255, 0.15)',
     padding: 26,
     alignItems: 'center',
     shadowColor: '#000000',
     shadowOpacity: 0.65,
     shadowRadius: 28,
-    elevation: 12
+    elevation: 12,
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(24px) saturate(180%)',
+          WebkitBackdropFilter: 'blur(24px) saturate(180%)'
+        }
+      : {})
   },
   topLogo: {
     width: 156,

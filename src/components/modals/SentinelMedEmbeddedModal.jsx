@@ -113,6 +113,9 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
 
   const iframeRef = useRef(null);
   const [hasMountedOnce, setHasMountedOnce] = useState(false);
+  const [isEntered, setIsEntered] = useState(false);
+  const [isVisibleOnDom, setIsVisibleOnDom] = useState(false);
+  const hideTimerRef = useRef(null);
 
   const sessionSignature = `${String(licenseKey || '').trim().toUpperCase()}:${String(
     user?.idRegistro || user?.id || ''
@@ -135,6 +138,10 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
   };
 
   useEffect(() => {
+    if (hideTimerRef.current) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
     if (visible) {
       const myIdReg = String(user?.idRegistro || '').trim();
       const liveUser =
@@ -144,14 +151,33 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
         user;
 
       syncMedSessionBridge(liveUser || user);
+      setIsVisibleOnDom(true);
       if (!hasMountedOnce) {
         setHasMountedOnce(true);
       } else {
         pushInsetsAndStateToIframe(true);
       }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => setIsEntered(true));
+        });
+      } else {
+        setTimeout(() => setIsEntered(true), 16);
+      }
     } else if (hasMountedOnce) {
+      setIsEntered(false);
       pushInsetsAndStateToIframe(false);
+      hideTimerRef.current = setTimeout(() => {
+        hideTimerRef.current = null;
+        setIsVisibleOnDom(false);
+      }, 250);
     }
+    return () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
   }, [visible, hasMountedOnce, sessionSignature]);
 
   useEffect(() => {
@@ -162,8 +188,35 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
     };
 
     const onMsg = (ev) => {
-      if (ev?.data?.type === 'SENTINEL_CLOSE_EMBEDDED_MED') {
+      const msg = ev?.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'SENTINEL_CLOSE_EMBEDDED_MED') {
         if (onClose) onClose();
+        return;
+      }
+      if (msg.type === 'SENTINEL_PRINT_HTML') {
+        const docTitle = String(msg.title || 'SENTINEL_MED_PDF');
+        const htmlContent = String(msg.htmlContent || '');
+        try {
+          const androidBridge = window.SentinelAndroidBridge || window.AndroidApp;
+          if (androidBridge && typeof androidBridge.printHtmlDocument === 'function' && htmlContent) {
+            androidBridge.printHtmlDocument(docTitle, htmlContent);
+            return;
+          }
+          if (androidBridge && typeof androidBridge.printDocument === 'function') {
+            androidBridge.printDocument(docTitle);
+            return;
+          }
+          if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+            window.webkit.messageHandlers.iOSApp.postMessage({
+              action: 'printDocument',
+              title: docTitle,
+              htmlContent
+            });
+            return;
+          }
+          window.print?.();
+        } catch (_) {}
       }
     };
 
@@ -193,10 +246,12 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
         height: '100%',
         zIndex: 9999,
         backgroundColor: '#030712',
-        opacity: visible ? 1 : 0,
-        visibility: visible ? 'visible' : 'hidden',
+        opacity: isEntered ? 1 : 0,
+        transform: isEntered ? 'scale(1) translateY(0px)' : 'scale(0.975) translateY(12px)',
+        visibility: visible || isVisibleOnDom ? 'visible' : 'hidden',
         pointerEvents: visible ? 'auto' : 'none',
-        transition: 'opacity 160ms ease-out',
+        transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+        willChange: 'opacity, transform',
         overflow: 'hidden'
       }}
     >
