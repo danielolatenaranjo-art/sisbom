@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      testflight_build:
+        description: 'Sincronizar y distribuir un Build específico de TestFlight a todos los grupos y probadores'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -38,6 +43,8 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "push" ]; then
             python3 -u ios/publish_appstore.py --ensure-live | tee ios/asc_report.txt
+          elif [ -n "${{ github.event.inputs.testflight_build }}" ]; then
+            python3 -u ios/publish_appstore.py --testflight-only --version 3.3.10 --build "${{ github.event.inputs.testflight_build }}" | tee ios/asc_report.txt
           elif [ "${{ github.event.inputs.promo_only }}" = "true" ]; then
             python3 -u ios/publish_appstore.py --promo-only | tee ios/asc_report.txt
           else

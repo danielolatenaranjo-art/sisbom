@@ -550,29 +550,96 @@ def main():
         )
         print(f"   👤 betaAppReviewDetails demoAccount -> HTTP {st_brd}")
 
-        _, bg_res = api_request("GET", f"/v1/apps/{app_id}/betaGroups?limit=50", token=token)
-        for bg in bg_res.get("data", []):
-            gid = bg.get("id")
-            if gid:
-                st_bg, _ = api_request(
-                    "POST",
-                    f"/v1/betaGroups/{gid}/relationships/builds",
-                    body={"data": [{"type": "builds", "id": b_id}]},
-                    token=token,
-                )
-                print(f"   👥 betaGroup {gid} asignado -> HTTP {st_bg}")
+        _, bg_res = api_request("GET", f"/v1/betaGroups?filter[app]={app_id}&limit=50", token=token)
+        beta_groups = bg_res.get("data", [])
+        if not beta_groups:
+            _, bg_res2 = api_request("GET", f"/v1/apps/{app_id}/betaGroups?limit=50", token=token)
+            beta_groups = bg_res2.get("data", [])
+
+        has_external_group = any(
+            (g.get("attributes") or {}).get("isInternalGroup") is False for g in beta_groups
+        )
+        if not has_external_group:
+            st_cbg, cbg_res = api_request(
+                "POST",
+                "/v1/betaGroups",
+                body={
+                    "data": {
+                        "type": "betaGroups",
+                        "attributes": {
+                            "name": "Probadores SENTINEL",
+                            "isInternalGroup": False,
+                            "publicLinkEnabled": True,
+                            "feedbackEnabled": True,
+                        },
+                        "relationships": {
+                            "app": {"data": {"type": "apps", "id": app_id}},
+                        },
+                    }
+                },
+                token=token,
+            )
+            print(f"   🆕 Creación betaGroup externo 'Probadores SENTINEL' -> HTTP {st_cbg}")
+            if st_cbg in (200, 201) and cbg_res.get("data"):
+                beta_groups.append(cbg_res["data"])
 
         _, bt_res = api_request("GET", f"/v1/betaTesters?filter[apps]={app_id}&limit=200", token=token)
-        tester_refs = [{"type": "betaTesters", "id": t["id"]} for t in bt_res.get("data", []) if t.get("id")]
-        for i in range(0, len(tester_refs), 50):
-            chunk = tester_refs[i : i + 50]
+        all_testers = bt_res.get("data", [])
+        if not all_testers:
+            _, bt_res_all = api_request("GET", "/v1/betaTesters?limit=200", token=token)
+            all_testers = bt_res_all.get("data", [])
+        print(f"   🔎 Probadores detectados en TestFlight: {len(all_testers)}")
+
+        tester_refs = [{"type": "betaTesters", "id": t["id"]} for t in all_testers if t.get("id")]
+
+        for bg in beta_groups:
+            gid = bg.get("id")
+            g_attrs = bg.get("attributes") or {}
+            g_name = g_attrs.get("name", gid)
+            is_internal = bool(g_attrs.get("isInternalGroup"))
+            if not gid:
+                continue
+            if not is_internal and tester_refs:
+                st_bgt, _ = api_request(
+                    "POST",
+                    f"/v1/betaGroups/{gid}/relationships/betaTesters",
+                    body={"data": tester_refs},
+                    token=token,
+                )
+                if st_bgt not in (200, 201, 204):
+                    added_to_group = 0
+                    for tr in tester_refs:
+                        st_1, _ = api_request(
+                            "POST",
+                            f"/v1/betaGroups/{gid}/relationships/betaTesters",
+                            body={"data": [tr]},
+                            token=token,
+                        )
+                        if st_1 in (200, 201, 204):
+                            added_to_group += 1
+                    print(f"   👥 Probadores sincronizados individualmente en grupo '{g_name}': {added_to_group}/{len(tester_refs)}")
+                else:
+                    print(f"   👥 Todos los probadores ({len(tester_refs)}) sincronizados en grupo '{g_name}' -> HTTP {st_bgt}")
+
+            st_bg, _ = api_request(
+                "POST",
+                f"/v1/betaGroups/{gid}/relationships/builds",
+                body={"data": [{"type": "builds", "id": b_id}]},
+                token=token,
+            )
+            print(f"   👥 Build {TARGET_BUILD_NUMBER} asignado a betaGroup '{g_name}' (internal={is_internal}) -> HTTP {st_bg}")
+
+        assigned_ind = 0
+        for tr in tester_refs:
             st_it, _ = api_request(
                 "POST",
                 f"/v1/builds/{b_id}/relationships/individualTesters",
-                body={"data": chunk},
+                body={"data": [tr]},
                 token=token,
             )
-            print(f"   🧑‍🚒 individualTesters ({len(chunk)}) adjuntados -> HTTP {st_it}")
+            if st_it in (200, 201, 204):
+                assigned_ind += 1
+        print(f"   🧑‍🚒 individualTesters asignados directamente: {assigned_ind}/{len(tester_refs)} (el resto notifica automáticamente vía betaGroups al aprobarse Beta Review)")
 
         st_curr_sub, curr_sub_res = api_request("GET", f"/v1/builds/{b_id}/betaAppReviewSubmission", token=token)
         curr_beta_state = ((curr_sub_res.get("data") or {}).get("attributes") or {}).get("betaReviewState", "")
