@@ -19,6 +19,8 @@ import * as Haptics from 'expo-haptics';
 import { ProgressiveBlurEdge } from '../components/common/ProgressiveBlurEdge';
 import { AnimatedBlurModal } from '../components/common/AnimatedBlurModal';
 import { GeminiLiveRing } from '../components/common/GeminiLiveRing';
+import { SentinelSlideButton } from '../components/common/SentinelSlideButton';
+import { FirefighterDispatchRequestCard } from '../components/dispatch/FirefighterDispatchRequestCard';
 import {
   CountUp,
   ShinyText,
@@ -73,18 +75,21 @@ import {
   isCanonicalCommander,
   hasAdminModeFlag,
   hasMedSystemAccess,
+  hasSciSystemAccess,
   hasCommanderPrivileges,
   isUserActiveCentralOperator,
   parseCanonicalChatMessages,
   buildCanonicalGeoPortalUrl,
   CHILEAN_SUPPORT_1012_SUBKEYS,
   formatSupport1012Key,
-  resolvePersonnelAppVersionInfo
+  resolvePersonnelAppVersionInfo,
+  compareAttendanceIdsDesc
 } from '../shared/sentinelCore';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
 import { CommanderTacticalNavMap } from '../components/dispatch/CommanderTacticalNavMap';
 import { ProfileDrawer } from '../components/modals/ProfileDrawer';
 import { SentinelMedEmbeddedModal } from '../components/modals/SentinelMedEmbeddedModal';
+import { SentinelSciEmbeddedModal } from '../components/modals/SentinelSciEmbeddedModal';
 import { SentinelSpotlightTour } from '../components/onboarding/SentinelSpotlightTour';
 import {
   GUIDED_TOUR_SEEN_KEY,
@@ -479,6 +484,7 @@ export const MainHomeView = ({
     sciChatMessagesRaw,
     sciUnreadCount,
     isSciTabActive,
+    localSciIncidentsMap,
     markSciAsRead,
     isRespondingInterCorps,
     respondToInterCorpsAlert,
@@ -501,6 +507,8 @@ export const MainHomeView = ({
   const [gateState, setGateState] = useState('IDLE'); // 'IDLE' | 'TOCADO'
   const [profileDrawerVisible, setProfileDrawerVisible] = useState(false);
   const [sentinelMedModalVisible, setSentinelMedModalVisible] = useState(false);
+  const [sentinelSciModalVisible, setSentinelSciModalVisible] = useState(false);
+  const [sentinelSciServiceId, setSentinelSciServiceId] = useState('');
   const [guidedTourVisible, setGuidedTourVisible] = useState(false);
   const tourProfileRef = useRef(null);
   const tourStatusRef = useRef(null);
@@ -832,6 +840,16 @@ export const MainHomeView = ({
     return false;
   }, [user, firefightersList]);
 
+  const canOpenOwnSci = useMemo(() => {
+    if (hasSciSystemAccess(user)) return true;
+    const myRegId = String(user?.idRegistro || '').trim();
+    if (myRegId && Array.isArray(firefightersList)) {
+      const liveMe = firefightersList.find((f) => String(f?.idRegistro || '').trim() === myRegId);
+      if (liveMe && hasSciSystemAccess(liveMe)) return true;
+    }
+    return false;
+  }, [user, firefightersList]);
+
   const isStrictCommander = Boolean(hasCommanderPrivileges(user) || isModoAdmin || myRadial === '1');
   const showSciTab = Boolean(isStrictCommander && isSciTabActive);
   const showDisponiblesTab = Boolean(isMeCentralOperator || isStrictCommander);
@@ -968,6 +986,10 @@ export const MainHomeView = ({
         setSentinelMedModalVisible(false);
         return;
       }
+      if (sentinelSciModalVisible) {
+        setSentinelSciModalVisible(false);
+        return;
+      }
       if (showCentralConsole) {
         setShowCentralConsole(false);
         return;
@@ -996,6 +1018,7 @@ export const MainHomeView = ({
     createModalMode,
     profileDrawerVisible,
     sentinelMedModalVisible,
+    sentinelSciModalVisible,
     showCentralConsole,
     currentTab
   ]);
@@ -1009,6 +1032,7 @@ export const MainHomeView = ({
   const touchMaxAbsDy = useRef(0);
   const touchSwipeTriggered = useRef(false);
   const lastSwipeTs = useRef(0);
+  const [isDispatchRequestModalOpen, setIsDispatchRequestModalOpen] = useState(false);
   const swipeStateRef = useRef({});
   swipeStateRef.current = {
     currentTab,
@@ -1016,6 +1040,7 @@ export const MainHomeView = ({
     switchTabAnimated,
     anyModalOpen: Boolean(
       fullscreenDispatchId ||
+        isDispatchRequestModalOpen ||
         isCommanderGpsModalOpen ||
         isSentinelLinkModalOpen ||
         pendingCadKey ||
@@ -1025,7 +1050,8 @@ export const MainHomeView = ({
         chatModalVisible ||
         createModalMode ||
         profileDrawerVisible ||
-        sentinelMedModalVisible
+        sentinelMedModalVisible ||
+        sentinelSciModalVisible
     )
   };
 
@@ -1050,6 +1076,7 @@ export const MainHomeView = ({
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
       if (typeof target.closest === 'function') {
         if (target.closest('.leaflet-container')) return true;
+        if (target.closest('[data-sentinel-no-tab-swipe="1"]')) return true;
         if (target.closest('input, textarea')) return true;
       }
     } catch (_) {}
@@ -1345,11 +1372,19 @@ export const MainHomeView = ({
     if (isPinkMode) {
       switch (userEstado) {
         case '0-9':
-          return { bg: 'rgba(22, 62, 44, 0.62)', border: 'rgba(244, 114, 182, 0.55)' };
+          return { bg: 'rgba(6, 120, 62, 0.84)', border: 'rgba(52, 211, 153, 0.78)' };
         case '0-8':
-          return { bg: 'rgba(92, 16, 56, 0.64)', border: 'rgba(244, 114, 182, 0.62)' };
+          return { bg: 'rgba(136, 19, 55, 0.78)', border: 'rgba(251, 113, 133, 0.72)' };
+        case 'PERMISO':
+          return { bg: 'rgba(124, 58, 10, 0.80)', border: 'rgba(251, 146, 60, 0.72)' };
+        case 'LICENCIA':
+          return { bg: 'rgba(8, 82, 128, 0.82)', border: 'rgba(56, 189, 248, 0.72)' };
+        case 'CDS':
+          return { bg: 'rgba(115, 92, 10, 0.82)', border: 'rgba(250, 204, 21, 0.72)' };
+        case 'SUSPENDIDO':
+          return { bg: 'rgba(76, 18, 110, 0.80)', border: 'rgba(192, 132, 252, 0.72)' };
         default:
-          return { bg: 'rgba(76, 18, 54, 0.64)', border: 'rgba(244, 114, 182, 0.58)' };
+          return { bg: 'rgba(136, 19, 55, 0.78)', border: 'rgba(251, 113, 133, 0.72)' };
       }
     }
     if (isDarkMode) {
@@ -1706,9 +1741,15 @@ export const MainHomeView = ({
     } catch (_) {}
   };
 
-  // SENTINEL LINK: Copiar enlace web al portapapeles (Idéntico a handleCopy en SentinelLinkGeoModal.jsx)
+  // SENTINEL LINK: Copiar enlace web al portapapeles (Exige pre-despacho o despacho activo)
   const handleCopySentinelLinkUrl = () => {
-    const currentId = cadDraftId || 'draft-session';
+    const currentId = String(cadDraftId || '').trim();
+    if (!currentId || currentId === 'draft-session' || currentId.startsWith('draft-')) {
+      try {
+        window.AndroidApp?.showToast?.('Inicie primero un pre-despacho o despacho activo para generar enlace GPS.');
+      } catch (_) {}
+      return;
+    }
     const cleanPhone = sentinelLinkPhoneDigits.replace(/[^0-9]/g, '').slice(0, 8);
     const generatedLink = buildCanonicalGeoPortalUrl({
       licenseKey,
@@ -1725,8 +1766,15 @@ export const MainHomeView = ({
     } catch (_) {}
   };
 
-  // SENTINEL LINK: Enviar por WhatsApp (Idéntico a handleSendWhatsApp en SentinelLinkGeoModal.jsx)
+  // SENTINEL LINK: Enviar por WhatsApp (Exige pre-despacho o despacho activo)
   const handleSendSentinelLinkWhatsApp = () => {
+    const currentId = String(cadDraftId || '').trim();
+    if (!currentId || currentId === 'draft-session' || currentId.startsWith('draft-')) {
+      try {
+        window.AndroidApp?.showToast?.('Inicie primero un pre-despacho o despacho activo para enviar enlace GPS.');
+      } catch (_) {}
+      return;
+    }
     const cleanPhone = sentinelLinkPhoneDigits.replace(/[^0-9]/g, '').slice(0, 8);
     if (cleanPhone.length < 8) {
       try {
@@ -1736,7 +1784,6 @@ export const MainHomeView = ({
     }
     triggerHaptic('medium');
     setWaitingSentinelLinkGeo(true);
-    const currentId = cadDraftId || 'draft-session';
     const generatedLink = buildCanonicalGeoPortalUrl({
       licenseKey,
       serviceId: currentId,
@@ -1760,8 +1807,15 @@ export const MainHomeView = ({
     } catch (_) {}
   };
 
-  // SENTINEL LINK: Encolar SMS en `sms_queue` (Idéntico a handleSendSms en SentinelLinkGeoModal.jsx)
+  // SENTINEL LINK: Encolar SMS en `sms_queue` (Exige pre-despacho o despacho activo)
   const handleSendSentinelLinkSms = async () => {
+    const currentId = String(cadDraftId || '').trim();
+    if (!currentId || currentId === 'draft-session' || currentId.startsWith('draft-')) {
+      try {
+        window.AndroidApp?.showToast?.('Inicie primero un pre-despacho o despacho activo para enviar enlace GPS.');
+      } catch (_) {}
+      return;
+    }
     const cleanPhone = sentinelLinkPhoneDigits.replace(/[^0-9]/g, '').slice(0, 8);
     if (cleanPhone.length < 8) {
       try {
@@ -1771,7 +1825,6 @@ export const MainHomeView = ({
     }
     triggerHaptic('medium');
     setWaitingSentinelLinkGeo(true);
-    const currentId = cadDraftId || `draft-${Date.now()}`;
     const fullPhone = `+569${cleanPhone}`;
     const queueId = `${Date.now()}_${cleanPhone}`;
     const generatedLink = buildCanonicalGeoPortalUrl({
@@ -3000,7 +3053,7 @@ export const MainHomeView = ({
             ]}
           >
             <View style={styles.cadOperatorRow}>
-              <View style={styles.cadOperatorLeft}>
+              <View style={[styles.cadOperatorLeft, { paddingRight: 0 }]}>
                 <View
                   style={[
                     styles.liveStatusDot,
@@ -3019,44 +3072,20 @@ export const MainHomeView = ({
                   />
                 </View>
               </View>
+            </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.timbreButton,
-                  {
-                    backgroundColor:
-                      gateState === 'TOCADO'
-                        ? 'rgba(16, 185, 129, 0.20)'
-                        : isDarkMode
-                          ? 'rgba(127, 29, 29, 0.60)'
-                          : '#FEE2E2'
-                  }
-                ]}
-                disabled={gateState === 'TOCADO'}
-                onPress={(e) => {
-                  triggerClickSpark(e, '#34D399');
-                  handleTimbrePress();
-                }}
-                activeOpacity={0.8}
-              >
-                <Text
-                  style={[
-                    styles.timbreButtonText,
-                    {
-                      color:
-                        gateState === 'TOCADO'
-                          ? isDarkMode
-                            ? '#10B981'
-                            : '#14532D'
-                          : isDarkMode
-                            ? '#FCA5A5'
-                            : '#DC2626'
-                    }
-                  ]}
-                >
-                  {gateState === 'TOCADO' ? 'TOCADO' : 'TIMBRE'}
-                </Text>
-              </TouchableOpacity>
+            <View style={{ marginTop: 10 }}>
+              <SentinelSlideButton
+                label="DESLIZAR PARA TOCAR TIMBRE"
+                activeLabel="TIMBRE TOCADO — OPERADOR NOTIFICADO"
+                variant="red"
+                height={46}
+                active={gateState === 'TOCADO'}
+                isDarkMode={isDarkMode}
+                isPinkMode={isPinkMode}
+                icon={<Bell size={17} color="#FFFFFF" />}
+                onSlideComplete={handleTimbrePress}
+              />
             </View>
 
             {/* Botones directos para Llamar o Hablar por WhatsApp con Central (mismo tamaño exacto) */}
@@ -3524,6 +3553,15 @@ export const MainHomeView = ({
                   </Text>
                   <TouchableOpacity
                     onPress={() => {
+                      const activeDraft = String(cadDraftId || '').trim();
+                      if (!activeDraft || activeDraft === 'draft-session' || activeDraft.startsWith('draft-')) {
+                        try {
+                          window.AndroidApp?.showToast?.(
+                            'Debe existir un pre-despacho activo para solicitar ubicación GPS al alertante.'
+                          );
+                        } catch (_) {}
+                        return;
+                      }
                       triggerHaptic('medium');
                       if (formCallerPhone && !sentinelLinkPhoneDigits) {
                         const digits = formCallerPhone.replace(/[^0-9]/g, '').slice(-8);
@@ -4897,7 +4935,7 @@ export const MainHomeView = ({
                   <Text style={{ color: '#7DD3FC', fontSize: 10, fontWeight: '700' }}>
                     {buildCanonicalGeoPortalUrl({
                       licenseKey,
-                      serviceId: cadDraftId || 'draft-session',
+                      serviceId: cadDraftId || '',
                       phone: sentinelLinkPhoneDigits.replace(/[^0-9]/g, '').slice(0, 8) || 'alertante'
                     })}
                   </Text>
@@ -5085,21 +5123,118 @@ export const MainHomeView = ({
               const myDeclinedThis = Boolean(
                 myResponse && String(myResponse).trim() === `-${dispId}`
               );
+              const localSciForDisp = localSciIncidentsMap?.[dispId] || null;
+              const isLocalPcActive = Boolean(
+                localSciForDisp &&
+                  localSciForDisp.activo !== false &&
+                  (localSciForDisp.pcConfigured || localSciForDisp.pcCoords?.lat)
+              );
+              const isSpecialDisp = ['10-9', '6-13', '6-14'].includes(
+                String(disp.clave || '').trim().toUpperCase()
+              );
 
               return (
-                <TacticalDispatchMap
-                  key={dispId}
-                  cardIndex={idx + 2}
-                  dispatch={disp}
-                  hasAssisted={myAssistedThis}
-                  hasDeclined={myDeclinedThis}
-                  is08={is08 || isRestrictedStatus}
-                  onAsistir={() =>
-                    handleResponseForDispatch(dispId, myAssistedThis ? 'LIBRE' : 'ASISTO')
-                  }
-                  onNoAsistir={() => handleResponseForDispatch(dispId, 'NO_ASISTO')}
-                  onCancelarAsistencia={() => handleResponseForDispatch(dispId, 'LIBRE')}
-                />
+                <React.Fragment key={dispId}>
+                  {!isSpecialDisp && (isLocalPcActive || canOpenOwnSci) ? (
+                    <TouchableOpacity
+                      activeOpacity={canOpenOwnSci ? 0.85 : 1}
+                      disabled={!canOpenOwnSci}
+                      onPress={() => {
+                        if (!canOpenOwnSci) return;
+                        triggerHaptic('medium');
+                        setSentinelSciServiceId(dispId);
+                        setSentinelSciModalVisible(true);
+                      }}
+                      style={[
+                        styles.glassCard,
+                        {
+                          backgroundColor: isLocalPcActive
+                            ? isDarkMode
+                              ? 'rgba(6, 78, 59, 0.56)'
+                              : 'rgba(209, 250, 229, 0.86)'
+                            : glassSurfaceBg,
+                          borderColor: isLocalPcActive
+                            ? 'rgba(52, 211, 153, 0.65)'
+                            : 'rgba(34, 211, 238, 0.45)',
+                          paddingVertical: 10,
+                          paddingHorizontal: 14,
+                          marginBottom: 8,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between'
+                        }
+                      ]}
+                    >
+                      <View style={{ flex: 1, paddingRight: 8 }}>
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: '900',
+                            letterSpacing: 0.6,
+                            color: isLocalPcActive
+                              ? isDarkMode
+                                ? '#6EE7B7'
+                                : '#14532D'
+                              : isDarkMode
+                                ? '#67E8F9'
+                                : '#0E7490'
+                          }}
+                        >
+                          {isLocalPcActive
+                            ? '🎯 PUESTO DE COMANDO SCI ACTIVO'
+                            : '🎯 COMANDO DE INCIDENTES (SCI)'}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '800',
+                            marginTop: 2,
+                            color: isDarkMode ? '#F8FAFC' : '#0F172A'
+                          }}
+                        >
+                          {isLocalPcActive
+                            ? `CI: ${localSciForDisp.comandanteIncidente || 'EN TERRENO'}`
+                            : 'Abrir mapa táctico SCI para organizar unidades'}
+                        </Text>
+                      </View>
+                      {canOpenOwnSci ? (
+                        <View
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingVertical: 6,
+                            borderRadius: 10,
+                            backgroundColor: isLocalPcActive ? '#10B981' : '#0891B2'
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: '#FFFFFF',
+                              fontSize: 10.5,
+                              fontWeight: '900',
+                              letterSpacing: 0.5
+                            }}
+                          >
+                            {isLocalPcActive ? 'ABRIR SCI' : 'INICIAR SCI'}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </TouchableOpacity>
+                  ) : null}
+
+                  <TacticalDispatchMap
+                    cardIndex={idx + 2}
+                    dispatch={disp}
+                    hasAssisted={myAssistedThis}
+                    hasDeclined={myDeclinedThis}
+                    is08={is08 || isRestrictedStatus}
+                    onAsistir={() =>
+                      handleResponseForDispatch(dispId, myAssistedThis ? 'LIBRE' : 'ASISTO')
+                    }
+                    onNoAsistir={() => handleResponseForDispatch(dispId, 'NO_ASISTO')}
+                    onCancelarAsistencia={() => handleResponseForDispatch(dispId, 'LIBRE')}
+                  />
+                </React.Fragment>
               );
             })}
           </View>
@@ -5136,6 +5271,19 @@ export const MainHomeView = ({
             />
           </View>
         )}
+
+        {/* SOLICITUD DE DESPACHO DESLIZANTE POR CLAVES RADIALES (1:1 SENTINEL SOS PARA BOMBEROS) */}
+        {!showCadDispatchPanel ? (
+          <View style={{ marginTop: 12 }}>
+            <FirefighterDispatchRequestCard
+              isDarkMode={isDarkMode}
+              isPinkMode={isPinkMode}
+              glassSurfaceBg={glassSurfaceBg}
+              glassSurfaceBorder={glassSurfaceBorder}
+              onModalOpenChange={setIsDispatchRequestModalOpen}
+            />
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -6517,11 +6665,7 @@ export const MainHomeView = ({
 
     const approvedHistory = rawItems
       .filter((row) => String(row.aprobadoPor || '').trim().length > 0 && !row.anulada)
-      .sort((a, b) => {
-        const numA = parseInt(String(a.idLista || a.id || '').replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(b.idLista || b.id || '').replace(/\D/g, ''), 10) || 0;
-        return numB - numA;
-      });
+      .sort(compareAttendanceIdsDesc);
 
     const historyWithCycle = [];
     approvedHistory.forEach((row) => {
@@ -6570,11 +6714,7 @@ export const MainHomeView = ({
         const st = String(row.userEstado || row.estado || '').trim().toUpperCase();
         return Boolean(st && st !== 'NO_REGISTRA' && st !== 'NO REGISTRA');
       })
-      .sort((a, b) => {
-        const numA = parseInt(String(a.idLista || a.id || '').replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(b.idLista || b.id || '').replace(/\D/g, ''), 10) || 0;
-        return numB - numA;
-      });
+      .sort(compareAttendanceIdsDesc);
 
     return {
       currentCycleYear,
@@ -6667,15 +6807,15 @@ export const MainHomeView = ({
         switch (cleanStatus) {
           case 'ASISTE':
             return {
-              bg: 'rgba(10, 62, 46, 0.50)',
-              border: 'rgba(16, 185, 129, 0.45)',
+              bg: isPinkMode ? 'rgba(6, 118, 60, 0.80)' : 'rgba(10, 62, 46, 0.50)',
+              border: isPinkMode ? 'rgba(52, 211, 153, 0.72)' : 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ ASISTE'
             };
           case 'CDS':
             return {
-              bg: 'rgba(10, 62, 46, 0.50)',
-              border: 'rgba(16, 185, 129, 0.45)',
+              bg: isPinkMode ? 'rgba(6, 118, 60, 0.80)' : 'rgba(10, 62, 46, 0.50)',
+              border: isPinkMode ? 'rgba(52, 211, 153, 0.72)' : 'rgba(16, 185, 129, 0.45)',
               badge: '#10B981',
               text: '✓ CDS'
             };
@@ -7301,8 +7441,8 @@ export const MainHomeView = ({
         case '0-9':
           return {
             color: '#4ADE80',
-            bg: 'rgba(22, 101, 52, 0.50)',
-            border: 'rgba(74, 222, 128, 0.30)'
+            bg: isPinkMode ? 'rgba(6, 118, 60, 0.82)' : 'rgba(22, 101, 52, 0.50)',
+            border: isPinkMode ? 'rgba(74, 222, 128, 0.65)' : 'rgba(74, 222, 128, 0.30)'
           };
         case 'PERMISO':
           return {
@@ -7936,6 +8076,10 @@ export const MainHomeView = ({
         visible={profileDrawerVisible}
         onClose={() => setProfileDrawerVisible(false)}
         onOpenSentinelMed={() => setSentinelMedModalVisible(true)}
+        onOpenSentinelSci={() => {
+          setSentinelSciServiceId('');
+          setSentinelSciModalVisible(true);
+        }}
         onStartGuidedTour={() => {
           if (currentTab !== 'actividad') {
             switchTabAnimated('actividad');
@@ -7953,6 +8097,13 @@ export const MainHomeView = ({
       <SentinelMedEmbeddedModal
         visible={sentinelMedModalVisible}
         onClose={() => setSentinelMedModalVisible(false)}
+      />
+
+      {/* SISTEMA SENTINEL SCI INTEGRADO DENTRO DE SENTINEL ONE (ANDROID + iOS) */}
+      <SentinelSciEmbeddedModal
+        visible={sentinelSciModalVisible}
+        serviceId={sentinelSciServiceId}
+        onClose={() => setSentinelSciModalVisible(false)}
       />
 
       {/* MODAL GPS DE UNIDADES Y PERSONAL EN SERVICIO (SIEMPRE PANTALLA COMPLETA — INSTANCIA ÚNICA) */}
@@ -8221,7 +8372,7 @@ export const MainHomeView = ({
                       : { color: '#F87171', fontWeight: '700' }
                   ]}
                 >
-                  SCI
+                  Apoyo SCI
                 </Text>
               </View>
             </TouchableOpacity>

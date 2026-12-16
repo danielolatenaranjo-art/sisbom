@@ -200,6 +200,8 @@ function copyOfficialRootLogos(targetRootDir) {
     ['SENTINEL MED.png', 'SENTINEL MED.png'],
     ['SENTINEL MED.png', 'SENTINEL_MED.png'],
     ['SENTINEL NAV.png', 'SENTINEL NAV.png'],
+    ['SENTINEL SCI.png', 'SENTINEL SCI.png'],
+    ['SENTINEL SCI.png', 'SENTINEL_SCI.png'],
     ['SENTINEL CREW.png', 'SENTINEL CREW.png'],
     ['SENTINEL CREW.png', 'SENTINEL_CREW.png'],
     ['SENTINEL SOS.png', 'SENTINEL SOS.png'],
@@ -223,7 +225,7 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.8');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.9');
   console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW/SOS)');
   console.log('====================================================');
 
@@ -317,14 +319,14 @@ try {
   injectMobileScreenLockIntoHtml(path.join(sosWwwOut, 'index.html'));
   copyOfficialRootLogos(sosWwwOut);
 
-  // Sincronizar hacia el bundle iOS (ios/Resources/www): incluye SENTINEL ONE + SENTINEL MED + SENTINEL SOS integrados
-  // y excluye nav/ y crew/ (que son exclusivos de Android)
+  // Sincronizar hacia el bundle iOS (ios/Resources/www): incluye SENTINEL ONE + SENTINEL MED + SENTINEL SCI (en nav/) + SENTINEL SOS integrados
+  // y excluye únicamente crew/ (exclusivo de Android)
   try {
     if (fs.existsSync(iosWwwDir)) {
       fs.rmSync(iosWwwDir, { recursive: true, force: true });
     }
-    copyRecursiveSync(assetsWwwDir, iosWwwDir, new Set(['nav', 'crew']));
-    console.log('✅ Bundles sincronizados hacia Android (ONE + MED + NAV + CREW + SOS) e iOS (ONE + MED + SOS).');
+    copyRecursiveSync(assetsWwwDir, iosWwwDir, new Set(['crew']));
+    console.log('✅ Bundles sincronizados hacia Android (ONE + MED + NAV/SCI + CREW + SOS) e iOS (ONE + MED + SCI + SOS).');
   } catch (_) {}
 
   if (onlyPrepareWww) {

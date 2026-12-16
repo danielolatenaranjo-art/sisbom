@@ -67,7 +67,10 @@ import {
   isFirefighterIdentifiedInOpenSalida,
   isUserActiveCentralOperator,
   getEntityMaxTimestamp,
-  mergeServiceUnitByHigherTimestamp
+  mergeServiceUnitByHigherTimestamp,
+  compareAttendanceIdsDesc,
+  parseAttendanceIdParts,
+  normalizeCoreReviewState
 } from '../shared/sentinelCore';
 import {
   createExponentialReconnectScheduler,
@@ -267,6 +270,7 @@ let unsubCentralSciRequests = null;
 let unsubCentralSciIncidents = null;
 let unsubSosReportes = null;
 let unsubOpenBitacoras = null;
+let unsubLocalSciIncidents = null;
 let hasLoadedOpenBitacoras = false;
 let isFirstSosOperatorSnapshot = true;
 const notifiedOperatorSosIds = new Set();
@@ -754,11 +758,24 @@ function normalizeAttendanceSheetDoc(docId, raw = {}) {
   const rawAbono = raw.esAbono ?? raw.abono ?? raw.userAbono ?? raw.tipo ?? 'NO';
   const listaPorStr = formatPersonSummary(raw.listaPor || raw.listaPasadaPor || raw.creadoPor || '');
   const obacStr = formatPersonSummary(raw.obac || raw.obacServicio || '');
-  const aprobadoPorStr = formatPersonSummary(raw.aprobadoPor || '');
+  const aprobadoCapitaniaPorStr = formatPersonSummary(raw.aprobadoCapitaniaPor || '');
+  const aprobadoComandanciaPorStr = formatPersonSummary(raw.aprobadoComandanciaPor || raw.aprobadoPor || '');
+  const estadoRevision = normalizeCoreReviewState({
+    ...raw,
+    aprobadoComandanciaPor: aprobadoComandanciaPorStr,
+    aprobadoPor: aprobadoComandanciaPorStr
+  });
+  const aprobadoPorStr = estadoRevision === 'APROBADO' ? aprobadoComandanciaPorStr : '';
+  const parsedId = parseAttendanceIdParts(idLista);
+  const companiaNum = parseInt(String(raw.compania ?? parsedId.compania ?? '').replace(/\D/g, ''), 10) || null;
 
   return {
     id: idLista,
     idLista,
+    compania: companiaNum,
+    estadoRevision,
+    aprobadoCapitaniaPor: aprobadoCapitaniaPorStr,
+    aprobadoComandanciaPor: aprobadoComandanciaPorStr,
     nroLista: raw.nroLista ?? raw.numeroLista ?? '',
     clave: String(raw.clave || raw.acto || '').trim(),
     tipo: String(raw.tipo || '').trim(),
@@ -991,6 +1008,7 @@ export const useDispatchStore = create((set, get) => ({
   sciChatMessagesRaw: '',
   sciUnreadCount: 0,
   isSciTabActive: false,
+  localSciIncidentsMap: {},
   isRespondingInterCorps: false,
   isLoading: false,
   soundObject: null,
@@ -1686,14 +1704,14 @@ export const useDispatchStore = create((set, get) => ({
         isLoading: false,
         isLiveConnected: true
       });
-      // Cuando no existe ningún despacho ni salida abierta en curso, limpiar registros residuales en RTDB
+      // Cuando no existe ningún despacho ni salida abierta en curso, limpiar registros residuales de bomberos en RTDB
+      // (NO borrar la raíz `telemetria/alertantes` para preservar los tombstones `desconectado: true` que apagan pestañas web `geo` abiertas)
       try {
         const rtdb = getRtdb();
         if (rtdb) {
           if ((get().openBitacorasList || []).length === 0) {
             rtdbRemove(ref(rtdb, 'telemetria/bomberos')).catch(() => {});
           }
-          rtdbRemove(ref(rtdb, 'telemetria/alertantes')).catch(() => {});
         }
       } catch (_) {}
     }
@@ -2554,6 +2572,26 @@ export const useDispatchStore = create((set, get) => ({
         () => {}
       );
 
+      // 6C. LISTENER LIGERO: `sci_incidentes` PROPIOS DEL CUERPO (NIVEL 1 SCI LOCAL — SOLO ACTIVOS)
+      if (unsubLocalSciIncidents) {
+        try { unsubLocalSciIncidents(); } catch (_) {}
+        unsubLocalSciIncidents = null;
+      }
+      unsubLocalSciIncidents = onSnapshot(
+        query(collection(db, 'sci_incidentes'), where('activo', '==', true)),
+        (snap) => {
+          const nextLocalSci = {};
+          snap.forEach((d) => {
+            if (d.id === 'init') return;
+            const raw = d.data() || {};
+            if (raw.activo === false) return;
+            nextLocalSci[d.id] = { id: d.id, ...raw };
+          });
+          set({ localSciIncidentsMap: nextLocalSci });
+        },
+        () => {}
+      );
+
       // =====================================================================
       // 7. LISTENER EN TIEMPO REAL: COLECCIÓN `sci_incidentes` Y SUBCOLECCIONES
       //    (`solicitudes` y `mensajes`) EN `sisbom-central`.
@@ -3213,14 +3251,14 @@ export const useDispatchStore = create((set, get) => ({
       try {
         if (canUseDelta) {
           usedDeltaQuery = true;
-          let maxCachedAttId = '';
+          let maxCachedSingleId = '';
           cachedList.forEach((it) => {
             const cid = String(it?.idLista || it?.id || '').trim();
-            if (/^\d{4}-\d+$/.test(cid) && cid > maxCachedAttId) maxCachedAttId = cid;
+            if (/^\d{4}-\d+$/.test(cid) && cid > maxCachedSingleId) maxCachedSingleId = cid;
           });
           const tasks = [getDocs(query(collection(db, 'asistencia'), where('_metaTimestamp', '>', savedWmTs)))];
-          if (maxCachedAttId) {
-            tasks.push(getDocs(query(collection(db, 'asistencia'), where(documentId(), '>', maxCachedAttId))));
+          if (maxCachedSingleId) {
+            tasks.push(getDocs(query(collection(db, 'asistencia'), where(documentId(), '>', maxCachedSingleId))));
           }
           const snaps = await Promise.all(tasks);
           const seenRawIds = new Set();
@@ -3295,28 +3333,38 @@ export const useDispatchStore = create((set, get) => ({
         } catch (_) {}
       }
 
+      const currentAuthUser = useAuthStore.getState().user;
+      const userCompNum = parseInt(String(currentAuthUser?.compania ?? '').replace(/\D/g, ''), 10) || null;
+      const licTotalComps = Math.max(
+        Number(useLicenseStore.getState().totalCompanias || 1),
+        Object.keys(useLicenseStore.getState().companias || {}).length
+      );
+      const isMultiComp = licTotalComps > 1;
+
       let nextWatermarkTs = savedWmTs;
-      const sheets = rawSheetDocs.map(({ id, data }) => {
+      const sheets = [];
+      rawSheetDocs.forEach(({ id, data }) => {
         const docTs = Number(data?._metaTimestamp || 0);
         if (docTs > nextWatermarkTs) nextWatermarkTs = docTs;
         const normalized = normalizeAttendanceSheetDoc(id, data);
+        // En Cuerpos multi-compañía, cada bombero solo consulta y contabiliza listas de su propia Compañía
+        if (isMultiComp && userCompNum && normalized.compania && Number(normalized.compania) !== Number(userCompNum)) {
+          return;
+        }
         const existingCached = cachedById.get(String(normalized.idLista).trim());
         // Ley #4: Mayor Timestamp Gana en caché de listas de asistencia
         if (existingCached && getEntityMaxTimestamp(existingCached) > getEntityMaxTimestamp(normalized)) {
-          return {
+          sheets.push({
             ...normalized,
             ...existingCached,
             _metaTimestamp: Math.max(getEntityMaxTimestamp(existingCached), getEntityMaxTimestamp(normalized))
-          };
+          });
+          return;
         }
-        return normalized;
+        sheets.push(normalized);
       });
 
-      sheets.sort((a, b) => {
-        const numA = parseInt(String(a.idLista).replace(/\D/g, ''), 10) || 0;
-        const numB = parseInt(String(b.idLista).replace(/\D/g, ''), 10) || 0;
-        return numB - numA;
-      });
+      sheets.sort(compareAttendanceIdsDesc);
 
       // Asegurar que las listas ya aprobadas en cachedList estén registradas en statusCacheObj
       cachedList.forEach((item) => {
@@ -3423,11 +3471,8 @@ export const useDispatchStore = create((set, get) => ({
       });
 
       const validSheets = Array.from(mergedValidById.values())
-        .sort((a, b) => {
-          const numA = parseInt(String(a.idLista).replace(/\D/g, ''), 10) || 0;
-          const numB = parseInt(String(b.idLista).replace(/\D/g, ''), 10) || 0;
-          return numB - numA;
-        });
+        .filter((s) => !(isMultiComp && userCompNum && s.compania && Number(s.compania) !== Number(userCompNum)))
+        .sort(compareAttendanceIdsDesc);
 
       const finalWm = Math.max(nextWatermarkTs, Date.now() - 60000);
 
@@ -5412,7 +5457,8 @@ export const useDispatchStore = create((set, get) => ({
       unsubCentralSciRequests,
       unsubCentralSciIncidents,
       unsubSosReportes,
-      unsubOpenBitacoras
+      unsubOpenBitacoras,
+      unsubLocalSciIncidents
     ].forEach(unsub => {
       if (unsub) {
         try { unsub(); } catch (e) {}
@@ -5436,6 +5482,7 @@ export const useDispatchStore = create((set, get) => ({
     unsubCentralSciIncidents = null;
     unsubSosReportes = null;
     unsubOpenBitacoras = null;
+    unsubLocalSciIncidents = null;
     hasLoadedOpenBitacoras = false;
     activeSubscribedProjectId = '';
     lastRestHydrationTs = 0;

@@ -25,6 +25,7 @@ import {
   CheckCircle, 
   AlertCircle,
   HeartPulse,
+  Crosshair,
   Compass,
   Sparkles
 } from 'lucide-react-native';
@@ -32,11 +33,13 @@ import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
 import { SENTINEL_ONE_VERSION_DISPLAY } from '../../config/version';
 import { triggerClickSpark } from '../reactbits/ReactBitsKit';
+import { SentinelSlideButton } from '../common/SentinelSlideButton';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
 import {
   hasCommanderPrivileges,
   hasMedSystemAccess,
+  hasSciSystemAccess,
   isUserActiveCentralOperator,
   formatCanonicalInstitutionTitle
 } from '../../shared/sentinelCore';
@@ -81,7 +84,7 @@ function ensureDrawerKeyframes() {
   } catch (_) {}
 }
 
-export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuidedTour }) => {
+export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSentinelSci, onStartGuidedTour }) => {
   const { 
     user, 
     isDarkMode, 
@@ -374,6 +377,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
 
   const canOpenDoor = isComandante || isMyCentralTurn || isCentralActive || hasPuertaPermission;
   const canOpenMed = Boolean(hasMedSystemAccess(liveUser) || hasMedSystemAccess(user));
+  const canOpenSci = Boolean(hasSciSystemAccess(liveUser) || hasSciSystemAccess(user));
   const canCloseOp = Boolean(centralOperatorName) && (isComandante || isMyCentralTurn || displayCargo.toUpperCase().includes('OPERADOR'));
 
   const photoUri = formatProfilePhotoUrl(liveUser?.foto || user?.foto);
@@ -718,29 +722,35 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                 </View>
               )}
 
-              {/* SECCIÓN 4: ACCESOS (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
-              {canOpenDoor || canOpenMed ? (
+              {/* SECCIÓN 4: ACCESOS CON LOGOS OFICIALES DE SENTINEL SCI Y SENTINEL MED */}
+              {canOpenMed || canOpenSci ? (
                 <>
                   <Text style={styles.sectionTitle}>ACCESOS</Text>
-                  {canOpenDoor ? (
-                    <TouchableOpacity 
+                  {canOpenSci ? (
+                    <TouchableOpacity
                       style={[
                         styles.unifiedBtn,
-                        isDoorOpening
-                          ? {
-                              backgroundColor: 'rgba(16, 185, 129, 0.20)',
-                              borderColor: 'rgba(52, 211, 153, 0.60)'
-                            }
-                          : unifiedBtnSurface
-                      ]} 
-                      onPress={handleOpenDoor}
-                      disabled={isDoorOpening}
-                      activeOpacity={0.8}
+                        styles.moduleLogoBtn,
+                        unifiedBtnSurface
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('medium');
+                        runAnimatedCloseWithCallback(() => {
+                          if (onOpenSentinelSci) onOpenSentinelSci();
+                        });
+                      }}
+                      accessibilityLabel="Abrir SENTINEL SCI"
+                      activeOpacity={0.82}
                     >
-                      <LockOpen size={16} color="#34D399" style={styles.btnIconLeft} />
-                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
-                        {isDoorOpening ? 'ABRIENDO PUERTA...' : 'APERTURA DE PUERTA'}
-                      </Text>
+                      <Image
+                        source={
+                          isDarkMode
+                            ? require('../../../assets/SENTINEL_SCI.png')
+                            : require('../../../assets/SENTINEL_SCI_LIGHT.png')
+                        }
+                        style={styles.moduleBtnLogoImage}
+                        resizeMode="contain"
+                      />
                     </TouchableOpacity>
                   ) : null}
 
@@ -748,8 +758,9 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                     <TouchableOpacity
                       style={[
                         styles.unifiedBtn,
+                        styles.moduleLogoBtn,
                         unifiedBtnSurface,
-                        canOpenDoor && { marginTop: 8 }
+                        canOpenSci && { marginTop: 8 }
                       ]}
                       onPress={() => {
                         triggerHaptic('medium');
@@ -757,40 +768,68 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onStartGuid
                           if (onOpenSentinelMed) onOpenSentinelMed();
                         });
                       }}
+                      accessibilityLabel="Abrir SENTINEL MED"
                       activeOpacity={0.82}
                     >
-                      <HeartPulse size={16} color="#F87171" style={styles.btnIconLeft} />
-                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
-                        SENTINEL MED
-                      </Text>
+                      <Image
+                        source={
+                          isDarkMode
+                            ? require('../../../assets/SENTINEL_MED.png')
+                            : require('../../../assets/SENTINEL_MED_LIGHT.png')
+                        }
+                        style={styles.moduleBtnLogoImage}
+                        resizeMode="contain"
+                      />
                     </TouchableOpacity>
                   ) : null}
                 </>
               ) : null}
 
-              {/* SECCIÓN 5: GUÍA DE USO (MISMO DISEÑO UNIFICADO DE BOTÓN) */}
-              {onStartGuidedTour ? (
+              {/* SECCIÓN 5: GUÍA DE USO + APERTURA DE PUERTA DESLIZANTE DEBAJO DE RECORRIDO INTERACTIVO */}
+              {onStartGuidedTour || canOpenDoor ? (
                 <>
-                  <Text style={styles.sectionTitle}>GUÍA DE USO</Text>
-                  <TouchableOpacity
-                    style={[styles.unifiedBtn, unifiedBtnSurface]}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      runAnimatedCloseWithCallback(() => {
-                        onStartGuidedTour();
-                      });
-                    }}
-                    activeOpacity={0.82}
-                  >
-                    <Compass
-                      size={16}
-                      color={isDarkMode ? '#FB923C' : '#EA580C'}
-                      style={styles.btnIconLeft}
-                    />
-                    <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
-                      RECORRIDO INTERACTIVO
-                    </Text>
-                  </TouchableOpacity>
+                  {onStartGuidedTour ? (
+                    <>
+                      <Text style={styles.sectionTitle}>GUÍA DE USO</Text>
+                      <TouchableOpacity
+                        style={[styles.unifiedBtn, unifiedBtnSurface]}
+                        onPress={() => {
+                          triggerHaptic('medium');
+                          runAnimatedCloseWithCallback(() => {
+                            onStartGuidedTour();
+                          });
+                        }}
+                        activeOpacity={0.82}
+                      >
+                        <Compass
+                          size={16}
+                          color={isDarkMode ? '#FB923C' : '#EA580C'}
+                          style={styles.btnIconLeft}
+                        />
+                        <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                          RECORRIDO INTERACTIVO
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <Text style={styles.sectionTitle}>APERTURA DE CUARTEL</Text>
+                  )}
+
+                  {canOpenDoor ? (
+                    <View style={{ marginTop: onStartGuidedTour ? 10 : 0 }}>
+                      <SentinelSlideButton
+                        label="DESLIZAR PARA ABRIR PUERTA"
+                        activeLabel="ABRIENDO PUERTA..."
+                        variant="emerald"
+                        height={48}
+                        active={isDoorOpening}
+                        isDarkMode={isDarkMode}
+                        isPinkMode={isPinkMode}
+                        icon={<LockOpen size={18} color="#FFFFFF" />}
+                        onSlideComplete={handleOpenDoor}
+                      />
+                    </View>
+                  ) : null}
                 </>
               ) : null}
             </View>
@@ -1014,6 +1053,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 12
+  },
+  moduleLogoBtn: {
+    height: 52,
+    paddingHorizontal: 14
+  },
+  moduleBtnLogoImage: {
+    width: 162,
+    height: 30
   },
   halfBtn: {
     flex: 1,

@@ -1060,19 +1060,56 @@ export function normalizeBitacoraDoc(docId, raw = {}) {
     if (!estadoMovil) estadoMovil = 'en trayecto';
   }
 
-  const maxTs = Math.max(h68 || 0, h610 || 0, h69 || 0, h63 || 0, h60 || 0, h615 || 0, Number(raw._metaTimestamp || 0));
+  const maxTs = Math.max(
+    h68 || 0,
+    h610 || 0,
+    h69 || 0,
+    h63 || 0,
+    h60 || 0,
+    h615 || 0,
+    Number(raw.aprobadoCapitaniaAt || 0),
+    Number(raw.aprobadoComandanciaAt || 0),
+    Number(raw.observadoAt || 0),
+    Number(raw.dirigirse?.updatedAt || raw.dirigirse?.timestampOrden || 0),
+    Number(raw._metaTimestamp || 0)
+  );
+
+  const aprobadoCapitaniaPor = String(raw.aprobadoCapitaniaPor || '').trim().toUpperCase();
+  const aprobadoCapitaniaAt = parseToEpochMs(raw.aprobadoCapitaniaAt) || null;
+  const aprobadoComandanciaPor = String(raw.aprobadoComandanciaPor || raw.aprobadoPor || '').trim().toUpperCase();
+  const aprobadoComandanciaAt = parseToEpochMs(raw.aprobadoComandanciaAt ?? raw.aprobadoAt) || null;
+  const observacionComandancia = String(raw.observacionComandancia || '').trim();
+  const observadoPor = String(raw.observadoPor || '').trim().toUpperCase();
+  const observadoAt = parseToEpochMs(raw.observadoAt) || null;
+  const estadoRevision = normalizeCoreReviewState(raw);
 
   const rawDirigirse = raw.dirigirse && typeof raw.dirigirse === 'object' ? raw.dirigirse : null;
   const dirLat = Number(rawDirigirse?.lat ?? rawDirigirse?.latitude ?? 0);
   const dirLng = Number(rawDirigirse?.long ?? rawDirigirse?.lng ?? rawDirigirse?.lon ?? rawDirigirse?.longitude ?? 0);
-  const dirigirse =
-    !isNaN(dirLat) && !isNaN(dirLng) && (dirLat !== 0 || dirLng !== 0)
+  const dirSinRuta = rawDirigirse?.sinRuta === true;
+  const dirUpdatedAt =
+    Number(rawDirigirse?.updatedAt || rawDirigirse?.timestampOrden || raw._metaTimestamp || 0) || 0;
+  const dirigirse = dirSinRuta
+    ? {
+        lat: 0,
+        long: 0,
+        lng: 0,
+        sinRuta: true,
+        lado: String(rawDirigirse?.lado || rawDirigirse?.sector || '').trim().toUpperCase(),
+        instruccion: String(rawDirigirse?.instruccion || rawDirigirse?.tarea || 'SIN RUTA').trim(),
+        ...(rawDirigirse?.origen ? { origen: String(rawDirigirse.origen).trim().toUpperCase() } : {}),
+        updatedAt: dirUpdatedAt
+      }
+    : !isNaN(dirLat) && !isNaN(dirLng) && (dirLat !== 0 || dirLng !== 0)
       ? {
           lat: dirLat,
           long: dirLng,
           lng: dirLng,
+          sinRuta: false,
           lado: String(rawDirigirse?.lado || rawDirigirse?.sector || '').trim().toUpperCase(),
-          instruccion: String(rawDirigirse?.instruccion || rawDirigirse?.tarea || '').trim()
+          instruccion: String(rawDirigirse?.instruccion || rawDirigirse?.tarea || '').trim(),
+          ...(rawDirigirse?.origen ? { origen: String(rawDirigirse.origen).trim().toUpperCase() } : {}),
+          updatedAt: dirUpdatedAt
         }
       : null;
 
@@ -1117,6 +1154,14 @@ export function normalizeBitacoraDoc(docId, raw = {}) {
     fecha610,
     fecha68,
     unitStatus,
+    estadoRevision,
+    aprobadoCapitaniaPor,
+    aprobadoCapitaniaAt,
+    aprobadoComandanciaPor,
+    aprobadoComandanciaAt,
+    observacionComandancia,
+    observadoPor,
+    observadoAt,
     _metaTimestamp: maxTs
   };
 }
@@ -1461,7 +1506,19 @@ export function buildCanonicalBitacoraPayload(svc = {}, unit = {}, vehicles = []
     observacion: String(sourceUnit.observation ?? sourceUnit.observacion ?? sourceUnit.observaciones ?? '').trim(),
     preinforme: String(sourceUnit.tripInfo ?? sourceUnit.preinforme ?? sourceUnit.preinformeUnidad ?? '').trim(),
     informe63: String(sourceUnit.report ?? sourceUnit.informe63 ?? '').trim(),
-    ...(sourceUnit.dirigirse && typeof sourceUnit.dirigirse === 'object' ? { dirigirse: sourceUnit.dirigirse } : {})
+    ...((sourceUnit.dirigirse && typeof sourceUnit.dirigirse === 'object')
+      ? { dirigirse: sourceUnit.dirigirse }
+      : (sourceSvc.dirigirse && typeof sourceSvc.dirigirse === 'object')
+        ? { dirigirse: sourceSvc.dirigirse }
+        : {}),
+    ...(sourceUnit.estadoRevision !== undefined ? { estadoRevision: normalizeCoreReviewState(sourceUnit) } : {}),
+    ...(sourceUnit.aprobadoCapitaniaPor !== undefined ? { aprobadoCapitaniaPor: String(sourceUnit.aprobadoCapitaniaPor || '').trim().toUpperCase() } : {}),
+    ...(sourceUnit.aprobadoCapitaniaAt !== undefined ? { aprobadoCapitaniaAt: sourceUnit.aprobadoCapitaniaAt ? Number(sourceUnit.aprobadoCapitaniaAt) : null } : {}),
+    ...(sourceUnit.aprobadoComandanciaPor !== undefined ? { aprobadoComandanciaPor: String(sourceUnit.aprobadoComandanciaPor || '').trim().toUpperCase() } : {}),
+    ...(sourceUnit.aprobadoComandanciaAt !== undefined ? { aprobadoComandanciaAt: sourceUnit.aprobadoComandanciaAt ? Number(sourceUnit.aprobadoComandanciaAt) : null } : {}),
+    ...(sourceUnit.observacionComandancia !== undefined ? { observacionComandancia: String(sourceUnit.observacionComandancia || '').trim() } : {}),
+    ...(sourceUnit.observadoPor !== undefined ? { observadoPor: String(sourceUnit.observadoPor || '').trim().toUpperCase() } : {}),
+    ...(sourceUnit.observadoAt !== undefined ? { observadoAt: sourceUnit.observadoAt ? Number(sourceUnit.observadoAt) : null } : {})
   };
 }
 
@@ -1551,6 +1608,24 @@ export function sanitizeCanonicalPersonnelUpdate(partial = {}) {
   if (partial.modoAdmin !== undefined) {
     clean.modoAdmin = hasAdminModeFlag(partial);
   }
+  if (partial.accesoSci !== undefined || partial.acceso_sci !== undefined) {
+    clean.accesoSci = hasSciAccessFlag(partial);
+  }
+  if (partial.accesoCore !== undefined) {
+    clean.accesoCore = Boolean(partial.accesoCore);
+  }
+  if (partial.alcanceCore !== undefined) {
+    const scopeUp = String(partial.alcanceCore || '').trim().toUpperCase();
+    clean.alcanceCore = scopeUp === 'COMANDANCIA' ? 'COMANDANCIA' : 'CAPITANIA';
+  }
+  if (partial.pestanasCore !== undefined) {
+    const rawTabs = Array.isArray(partial.pestanasCore)
+      ? partial.pestanasCore
+      : String(partial.pestanasCore || '').split(',');
+    clean.pestanasCore = rawTabs
+      .map((t) => String(t || '').trim().toLowerCase())
+      .filter((t) => CORE_ALL_TAB_IDS.includes(t));
+  }
   if (partial.conductor !== undefined || partial.esConductor !== undefined) {
     clean.conductor = Boolean(partial.conductor ?? partial.esConductor);
   }
@@ -1583,8 +1658,21 @@ export function sanitizeCanonicalPersonnelUpdate(partial = {}) {
  */
 export function buildCanonicalAttendanceDoc(raw = {}) {
   const idLista = String(raw.idLista || raw.idAsistencia || '').trim();
+  const parsedId = parseAttendanceIdParts(idLista);
+  const companiaNum = parseInt(String(raw.compania ?? parsedId.compania ?? 1).replace(/\D/g, ''), 10) || 1;
+  const aprobadoComandanciaPor = String(raw.aprobadoComandanciaPor ?? raw.aprobadoPor ?? '').trim();
+  const aprobadoComandanciaAt = raw.aprobadoComandanciaAt
+    ? Number(raw.aprobadoComandanciaAt)
+    : (raw.aprobadoAt ? Number(raw.aprobadoAt) : null);
+  const estadoRevision = normalizeCoreReviewState({
+    ...raw,
+    aprobadoComandanciaPor,
+    aprobadoPor: aprobadoComandanciaPor,
+  });
+
   return {
     idLista,
+    compania: companiaNum,
     idServicio: String(raw.idServicio || '').trim(),
     clave: String(raw.clave || '10-0').trim(),
     subclave: String(raw.subclave || '').trim(),
@@ -1598,8 +1686,16 @@ export function buildCanonicalAttendanceDoc(raw = {}) {
     listaPor: (raw.listaPor && typeof raw.listaPor === 'object')
       ? { idRadial: String(raw.listaPor.idRadial || ''), nombre: String(raw.listaPor.nombre || '') }
       : { idRadial: '', nombre: String(raw.registradoPor || '') },
-    aprobadoPor: String(raw.aprobadoPor || '').trim(),
-    aprobadoAt: raw.aprobadoAt ? Number(raw.aprobadoAt) : null,
+    estadoRevision,
+    aprobadoCapitaniaPor: String(raw.aprobadoCapitaniaPor || '').trim(),
+    aprobadoCapitaniaAt: raw.aprobadoCapitaniaAt ? Number(raw.aprobadoCapitaniaAt) : null,
+    aprobadoComandanciaPor,
+    aprobadoComandanciaAt,
+    observacionComandancia: String(raw.observacionComandancia || '').trim(),
+    observadoPor: String(raw.observadoPor || '').trim(),
+    observadoAt: raw.observadoAt ? Number(raw.observadoAt) : null,
+    aprobadoPor: estadoRevision === 'APROBADO' ? aprobadoComandanciaPor : '',
+    aprobadoAt: estadoRevision === 'APROBADO' ? aprobadoComandanciaAt : null,
     anulada: Boolean(raw.anulada),
     anuladaPor: String(raw.anuladaPor || '').trim(),
     observacion: String(raw.observacion || '').trim()
@@ -2491,35 +2587,48 @@ export function buildCanonicalSaasClientDoc(raw = {}) {
 // ============================================================================
 
 /**
- * Extrae el año de ciclo y el número correlativo secuencial de un `idLista`
- * soportando tanto el formato antiguo `"cicloxxxx"` (`"20260453"`, `"2026453"`)
- * como el formato nuevo `"ciclo-xxxx"` (`"2026-00453"`, `"2026-0453"`).
+ * Extrae el año de ciclo, compañía opcional y número correlativo secuencial de un `idLista`
+ * soportando:
+ * - Multi-compañía V3: `"AAAA-C{compania}-00000"` (`"2026-C1-00001"`, `"2026-C3-00048"`)
+ * - 1 Compañía V3: `"AAAA-00000"` (`"2026-00453"`, `"2026-0453"`)
+ * - Legado V2: `"AAAA000"` (`"20260453"`, `"2026453"`).
  */
 export function parseAttendanceIdParts(idLista = '') {
   const s = String(idLista || '').trim();
-  if (!s) return { cycleYear: null, seq: 0 };
+  if (!s) return { cycleYear: null, compania: null, seq: 0 };
+  const multiMatch = s.match(/^(\d{4})-C(\d+)-(\d+)$/i);
+  if (multiMatch) {
+    return {
+      cycleYear: parseInt(multiMatch[1], 10) || null,
+      compania: parseInt(multiMatch[2], 10) || null,
+      seq: parseInt(multiMatch[3], 10) || 0,
+    };
+  }
   if (/^\d{4}-\d+$/.test(s)) {
     const [yrStr, seqStr] = s.split('-');
     return {
       cycleYear: parseInt(yrStr, 10) || null,
+      compania: null,
       seq: parseInt(seqStr, 10) || 0,
     };
   }
   if (/^\d{7,10}$/.test(s)) {
     return {
       cycleYear: parseInt(s.substring(0, 4), 10) || null,
+      compania: null,
       seq: parseInt(s.substring(4), 10) || 0,
     };
   }
   return {
     cycleYear: null,
+    compania: null,
     seq: parseInt(s.replace(/\D/g, ''), 10) || 0,
   };
 }
 
 /**
  * Compara dos documentos o identificadores de asistencia ordenando del más reciente al más antiguo
- * unificando los formatos `"cicloxxxx"` y `"ciclo-xxxx"`.
+ * unificando los formatos `"AAAA-C{N}-00000"`, `"AAAA-00000"` y `"AAAA000"`.
  */
 export function compareAttendanceIdsDesc(a, b) {
   const idA = typeof a === 'object' ? (a?.idLista || a?.serviceId || a?.id || '') : a;
@@ -2529,14 +2638,26 @@ export function compareAttendanceIdsDesc(a, b) {
   if (pA.cycleYear && pB.cycleYear && pA.cycleYear !== pB.cycleYear) {
     return pB.cycleYear - pA.cycleYear;
   }
+  const compA = (typeof a === 'object' ? Number(a?.compania) : 0) || pA.compania || null;
+  const compB = (typeof b === 'object' ? Number(b?.compania) : 0) || pB.compania || null;
+  if (compA && compB && compA !== compB && typeof a === 'object' && typeof b === 'object') {
+    const tsA = Number(a?.timestamp || a?.timestampCreacion || 0);
+    const tsB = Number(b?.timestamp || b?.timestampCreacion || 0);
+    if (tsA > 0 && tsB > 0 && tsA !== tsB) {
+      return tsB - tsA;
+    }
+  }
   if (pB.seq !== pA.seq) {
     return pB.seq - pA.seq;
+  }
+  if (compA && compB && compA !== compB) {
+    return compA - compB;
   }
   return String(idB).localeCompare(String(idA));
 }
 
 /**
- * Formatea un identificador de lista (`"2026-00453"`, `"2026-0453"`, `"20260453"` o `"2026453"`) a su número correlativo corto (`"453"`).
+ * Formatea un identificador de lista (`"2026-C3-00015"`, `"2026-00453"`, `"20260453"`) a su número correlativo corto (`"15"`, `"453"`).
  */
 export function formatAttendanceIdShort(idLista = '') {
   const s = String(idLista || '').trim();
@@ -2556,33 +2677,94 @@ export function formatAttendanceIdShort(idLista = '') {
 }
 
 /**
- * Calcula el siguiente correlativo canónico `AAAA-00000` (ej: `"2026-00453"`) compatible
- * con historiales mixtos V2 (`"2026001"`) y V3 (`"2026-00001"`).
+ * Calcula el siguiente correlativo canónico de lista de asistencia:
+ * - Cuerpo de 1 sola compañía (`isSingleCompany !== false`): `AAAA-00000` (ej: `"2026-00454"`)
+ * - Cuerpo multi-compañía (`isSingleCompany === false`): `AAAA-C{compania}-00000` (ej: `"2026-C1-00454"`, `"2026-C3-00001"`)
+ *   calculando el correlativo únicamente sobre las listas de esa misma compañía.
  */
-export function calculateNextCanonicalAttendanceId(historyArray = [], dateObj = new Date()) {
+export function calculateNextCanonicalAttendanceId(historyArray = [], dateObj = new Date(), options = {}) {
   const d = dateObj instanceof Date ? dateObj : new Date(dateObj || Date.now());
   const y = d.getFullYear();
   const m = d.getMonth() + 1;
   const cycleYear = m === 12 ? y + 1 : y;
   const yearPrefix = String(cycleYear);
 
+  const opts = typeof options === 'number'
+    ? { compania: options, isSingleCompany: false }
+    : (options && typeof options === 'object' ? options : {});
+  const targetComp = parseInt(String(opts.compania ?? 1).replace(/\D/g, ''), 10) || 1;
+  const isSingleCompany = opts.isSingleCompany !== undefined ? Boolean(opts.isSingleCompany) : true;
+
   let maxSeq = 0;
   if (Array.isArray(historyArray)) {
     historyArray.forEach((h) => {
-      const idStr = String(h?.idLista || h?.serviceId || h?.id || '').trim();
+      const idStr = typeof h === 'string'
+        ? h.trim()
+        : String(h?.idLista || h?.serviceId || h?.id || '').trim();
       if (!idStr) return;
-      if (idStr.startsWith(`${yearPrefix}-`)) {
-        const seq = parseInt(idStr.split('-')[1], 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
-      } else if (idStr.startsWith(yearPrefix) && idStr.length >= 7) {
-        const seq = parseInt(idStr.substring(4), 10);
-        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      const parsed = parseAttendanceIdParts(idStr);
+      if (parsed.cycleYear !== cycleYear || parsed.seq <= 0) return;
+
+      if (!isSingleCompany) {
+        const rawDocComp = typeof h === 'object' ? parseInt(String(h?.compania ?? '').replace(/\D/g, ''), 10) : NaN;
+        const itemComp = parsed.compania || (!isNaN(rawDocComp) && rawDocComp > 0 ? rawDocComp : 1);
+        if (itemComp !== targetComp) return;
       }
+
+      if (parsed.seq > maxSeq) maxSeq = parsed.seq;
     });
   }
 
   const nextSeq = maxSeq + 1;
-  return `${yearPrefix}-${String(nextSeq).padStart(5, '0')}`;
+  const paddedSeq = String(nextSeq).padStart(5, '0');
+  if (!isSingleCompany) {
+    return `${yearPrefix}-C${targetComp}-${paddedSeq}`;
+  }
+  return `${yearPrefix}-${paddedSeq}`;
+}
+
+/**
+ * Resuelve el número de compañía canónico (`1`, `2`, `3`...) de un documento de asistencia,
+ * soportando documentos multi-compañía (`compania` o `AAAA-C{N}-00000`) y documentos históricos.
+ */
+export function resolveAttendanceCompany(raw = {}, personalList = []) {
+  if (!raw || typeof raw !== 'object') return 1;
+  const parsedId = parseAttendanceIdParts(raw.idLista || raw.serviceId || raw.id || '');
+  if (parsedId.compania && parsedId.compania > 0) return parsedId.compania;
+  const directComp = parseInt(String(raw.compania ?? '').replace(/\D/g, ''), 10);
+  if (!isNaN(directComp) && directComp > 0) return directComp;
+
+  if (Array.isArray(personalList) && personalList.length > 0) {
+    const matchRefComp = (refVal) => {
+      const rad = extractPersonRadial(refVal);
+      const name = extractPersonName(refVal);
+      const found = personalList.find((p) => {
+        const pRad = String(p?.idRadial || '').trim().toUpperCase();
+        const pReg = String(p?.idRegistro || p?.id || '').trim().toUpperCase();
+        const pNom = String(p?.nombreBombero || p?.nombre || '').trim().toUpperCase();
+        return (rad && (pRad === rad.toUpperCase() || pReg === rad.toUpperCase())) ||
+          (name && pNom && pNom === name.toUpperCase());
+      });
+      const c = parseInt(String(found?.compania ?? '').replace(/\D/g, ''), 10);
+      return !isNaN(c) && c > 0 ? c : null;
+    };
+
+    const byListaPor = matchRefComp(raw.listaPor || raw.registradoPor);
+    if (byListaPor) return byListaPor;
+    const byObac = matchRefComp(raw.obac);
+    if (byObac) return byObac;
+
+    const ffs = Array.isArray(raw.firefighters) ? raw.firefighters : [];
+    for (const ff of ffs) {
+      const regId = String(ff?.idRegistro || ff?.id || '').trim();
+      if (!regId) continue;
+      const found = personalList.find((p) => String(p?.idRegistro || p?.id || '').trim() === regId);
+      const c = parseInt(String(found?.compania ?? '').replace(/\D/g, ''), 10);
+      if (!isNaN(c) && c > 0) return c;
+    }
+  }
+
+  return 1;
 }
 
 /**
@@ -2626,8 +2808,21 @@ export function normalizeAttendanceDoc(docId, raw = {}) {
   const obacObj = extractPersonRef(raw.obac);
   const listaPorObj = extractPersonRef(raw.listaPor || raw.registradoPor);
 
-  const aprobadoPor = String(raw.aprobadoPor || '').trim().toUpperCase();
-  const aprobadoAt = parseToEpochMs(raw.aprobadoAt, '', raw.fechaAprobacion);
+  const aprobadoCapitaniaPor = String(raw.aprobadoCapitaniaPor || '').trim().toUpperCase();
+  const aprobadoCapitaniaAt = parseToEpochMs(raw.aprobadoCapitaniaAt) || null;
+  const aprobadoComandanciaPor = String(raw.aprobadoComandanciaPor || raw.aprobadoPor || raw.aprobadaPor || '').trim().toUpperCase();
+  const aprobadoComandanciaAt = parseToEpochMs(raw.aprobadoComandanciaAt ?? raw.aprobadoAt, '', raw.fechaAprobacion) || null;
+  const observacionComandancia = String(raw.observacionComandancia || '').trim();
+  const observadoPor = String(raw.observadoPor || '').trim().toUpperCase();
+  const observadoAt = parseToEpochMs(raw.observadoAt) || null;
+  const estadoRevision = normalizeCoreReviewState({
+    ...raw,
+    aprobadoComandanciaPor,
+    aprobadoPor: aprobadoComandanciaPor,
+  });
+  const aprobadoPor = estadoRevision === 'APROBADO' ? aprobadoComandanciaPor : '';
+  const aprobadoAt = estadoRevision === 'APROBADO' ? aprobadoComandanciaAt : null;
+  const compania = resolveAttendanceCompany({ ...raw, idLista });
 
   const rawAnulada = raw.anulada;
   const anulada =
@@ -2642,6 +2837,7 @@ export function normalizeAttendanceDoc(docId, raw = {}) {
 
   return {
     idLista,
+    compania,
     serviceId: idLista,
     shortId: formatAttendanceIdShort(idLista),
     idServicio,
@@ -2661,6 +2857,14 @@ export function normalizeAttendanceDoc(docId, raw = {}) {
     obacDisplay: obacObj.display,
     listaPor: { idRadial: listaPorObj.idRadial, nombre: listaPorObj.nombre },
     listaPorDisplay: listaPorObj.display,
+    estadoRevision,
+    aprobadoCapitaniaPor,
+    aprobadoCapitaniaAt,
+    aprobadoComandanciaPor,
+    aprobadoComandanciaAt,
+    observacionComandancia,
+    observadoPor,
+    observadoAt,
     aprobadoPor,
     aprobadoAt,
     anulada,
@@ -3934,12 +4138,235 @@ export function hasMedSystemAccess(personDoc = {}) {
 }
 
 /**
+ * Evalúa si un registro de `personal/{idRegistro}` posee habilitado `accesoSci: true`
+ * (`true` / `"true"` / `"verdadero"` / `"1"`).
+ */
+export function hasSciAccessFlag(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') return false;
+  const rawVal =
+    personDoc.accesoSci ??
+    personDoc.acceso_sci ??
+    personDoc.AccesoSci ??
+    personDoc.autorizadoSci;
+  if (rawVal === undefined || rawVal === null || rawVal === false || rawVal === 0) return false;
+  if (rawVal === true || rawVal === 1) return true;
+  const str = String(rawVal).trim().toLowerCase();
+  return str === 'true' || str === 'verdadero' || str === '1';
+}
+
+/**
+ * Evalúa si un bombero está autorizado para abrir el Puesto de Comando Táctico `SENTINEL SCI` desde `SENTINEL ONE` o tablet SCI
+ * (Comandante `idRadial === "1"`, Ayudante General `idRadial === "24"` / Acceso Total, `modoAdmin: true` o `accesoSci: true`).
+ */
+export function hasSciSystemAccess(personDoc = {}) {
+  return (
+    isCanonicalCommander(personDoc) ||
+    hasAdminModeFlag(personDoc) ||
+    isCoreFullAccessUser(personDoc) ||
+    hasSciAccessFlag(personDoc)
+  );
+}
+
+/**
  * Evalúa si un bombero posee todas las facultades operativas del Comandante en la app
  * (`idRadial === "1"` o `modoAdmin: true` en `personal/{idRegistro}`).
  * Nota: `verifyCommanderAuthorization` para autorizar dispositivos mantiene estricto `idRadial === "1"`.
  */
 export function hasCommanderPrivileges(personDoc = {}) {
   return isCanonicalCommander(personDoc) || hasAdminModeFlag(personDoc);
+}
+
+/**
+ * Estados oficiales del flujo de visación en 2 niveles (Capitanía -> Comandancia)
+ * aplicable a Servicios / Bitácora (`bitacora/{idSalida}`) y Listas de Asistencia (`asistencia/{idLista}`).
+ */
+export const CORE_REVIEW_STATES = {
+  PENDIENTE_CAPITANIA: 'PENDIENTE_CAPITANIA',
+  PENDIENTE_COMANDANCIA: 'PENDIENTE_COMANDANCIA',
+  OBSERVADO: 'OBSERVADO',
+  APROBADO: 'APROBADO',
+};
+
+/**
+ * Fecha oficial de entrada en vigencia automática de la doble aprobación obligatoria
+ * (Capitanía -> Comandancia) para Listas de Asistencia en SENTINEL CORE:
+ * 1 de enero de 2027 a las 00:00:00 (hora local).
+ * Antes de esta fecha, Comandancia puede revisar, editar y aprobar directamente cualquier lista.
+ */
+export const CORE_ATTENDANCE_DOUBLE_APPROVAL_START_EPOCH_MS = new Date(2027, 0, 1, 0, 0, 0, 0).getTime();
+
+export function isAttendanceDoubleApprovalEnforced(nowEpochMs = Date.now()) {
+  const ts = Number(nowEpochMs);
+  const effectiveNow = Number.isFinite(ts) && ts > 0 ? ts : Date.now();
+  return effectiveNow >= CORE_ATTENDANCE_DOUBLE_APPROVAL_START_EPOCH_MS;
+}
+
+/**
+ * Normaliza en modo Dual-Read el estado de visación de un Servicio (`bitacora`) o Lista (`asistencia`).
+ */
+export function normalizeCoreReviewState(raw = {}) {
+  if (!raw || typeof raw !== 'object') return CORE_REVIEW_STATES.PENDIENTE_CAPITANIA;
+  const explicit = String(raw.estadoRevision || '').trim().toUpperCase();
+  if (
+    explicit === CORE_REVIEW_STATES.PENDIENTE_CAPITANIA ||
+    explicit === CORE_REVIEW_STATES.PENDIENTE_COMANDANCIA ||
+    explicit === CORE_REVIEW_STATES.OBSERVADO ||
+    explicit === CORE_REVIEW_STATES.APROBADO
+  ) {
+    return explicit;
+  }
+  const hasCmdApproval =
+    String(raw.aprobadoComandanciaPor || raw.aprobadoPor || raw.aprobadaPor || '').trim() !== '';
+  if (hasCmdApproval) return CORE_REVIEW_STATES.APROBADO;
+
+  const hasObs = String(raw.observacionComandancia || raw.observadoPor || '').trim() !== '';
+  const obsTs = Number(raw.observadoAt || 0);
+  const capTs = Number(raw.aprobadoCapitaniaAt || 0);
+  if (hasObs && (!capTs || obsTs >= capTs)) {
+    return CORE_REVIEW_STATES.OBSERVADO;
+  }
+
+  const hasCapApproval = String(raw.aprobadoCapitaniaPor || '').trim() !== '';
+  if (hasCapApproval) return CORE_REVIEW_STATES.PENDIENTE_COMANDANCIA;
+
+  return CORE_REVIEW_STATES.PENDIENTE_CAPITANIA;
+}
+
+/**
+ * Catálogo canónico de las 11 pestañas de SENTINEL CORE.
+ */
+export const CORE_ALL_TAB_IDS = [
+  'dashboard',
+  'personal',
+  'asistencia',
+  'vehiculos',
+  'sos',
+  'accesos',
+  'bitacora',
+  'despachos',
+  'victimas',
+  'alertas',
+  'radio',
+];
+
+export const CORE_CAPITANIA_DEFAULT_TABS = ['bitacora', 'asistencia'];
+
+/**
+ * Evalúa si un registro corresponde al Comandante (`idRadial === "1"`) o al Ayudante General (`idRadial === "24"`),
+ * quienes poseen Acceso Total fijo en SENTINEL CORE y son los únicos autorizados para gestionar `Permisos`
+ * y modificar registros ya aprobados definitivamente.
+ */
+export function isCoreFullAccessUser(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') return false;
+  const rad = String(personDoc.idRadial ?? '').trim().toUpperCase();
+  return rad === '1' || rad === '24';
+}
+
+/**
+ * Infiere el alcance jurisdiccional en SENTINEL CORE (`"COMANDANCIA"` vs `"CAPITANIA"`).
+ */
+export function inferDefaultCoreScope(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') return 'CAPITANIA';
+  if (isCoreFullAccessUser(personDoc) || hasAdminModeFlag(personDoc)) return 'COMANDANCIA';
+  const explicit = String(personDoc.alcanceCore || '').trim().toUpperCase();
+  if (explicit === 'COMANDANCIA' || explicit === 'CAPITANIA') return explicit;
+  const cargo = String(personDoc.cargo || '').trim().toUpperCase();
+  if (
+    cargo.includes('COMANDAN') ||
+    cargo.includes('AYUDANTE GENERAL') ||
+    cargo.includes('INSPECTOR') ||
+    cargo.includes('SUPERINTEND')
+  ) {
+    return 'COMANDANCIA';
+  }
+  return 'CAPITANIA';
+}
+
+/**
+ * Resuelve de forma unificada los permisos efectivos de un usuario para SENTINEL CORE:
+ * `{ hasCoreAccess, isFullAccess, canManageCorePermissions, alcanceCore, compania, allowedTabs }`.
+ */
+export function resolveCoreUserPermissions(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') {
+    return {
+      hasCoreAccess: false,
+      isFullAccess: false,
+      canManageCorePermissions: false,
+      alcanceCore: 'CAPITANIA',
+      compania: 1,
+      allowedTabs: [],
+    };
+  }
+
+  const compania = parseInt(String(personDoc.compania ?? 1).replace(/\D/g, ''), 10) || 1;
+  if (isCoreFullAccessUser(personDoc) || hasAdminModeFlag(personDoc)) {
+    return {
+      hasCoreAccess: true,
+      isFullAccess: true,
+      canManageCorePermissions: true,
+      alcanceCore: 'COMANDANCIA',
+      compania,
+      allowedTabs: [...CORE_ALL_TAB_IDS],
+    };
+  }
+
+  const parseBoolFlag = (v) => {
+    if (v === undefined || v === null || v === '') return null;
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return v === 1;
+    const s = String(v).trim().toUpperCase();
+    if (['1', 'SI', 'SÍ', 'S', 'TRUE', 'VERDADERO'].includes(s)) return true;
+    if (['0', 'NO', 'N', 'FALSE', 'FALSO'].includes(s)) return false;
+    return null;
+  };
+
+  const explicitAcceso = parseBoolFlag(personDoc.accesoCore);
+  const legacyAcceso = parseBoolFlag(personDoc.autorizadoAdmin);
+  const cargoUp = String(personDoc.cargo || '').trim().toUpperCase();
+  const implicitCommander = explicitAcceso === null && legacyAcceso === null && cargoUp.includes('COMANDAN');
+  const rawAccessFlag = explicitAcceso !== null ? explicitAcceso : (legacyAcceso !== null ? legacyAcceso : implicitCommander);
+
+  const alcanceCore = inferDefaultCoreScope(personDoc);
+
+  const hasExplicitPestanas = Array.isArray(personDoc.pestanasCore);
+  const rawTabsSource = hasExplicitPestanas ? personDoc.pestanasCore : personDoc.modulosComandancia;
+  let parsedTabs = [];
+  if (Array.isArray(rawTabsSource)) {
+    parsedTabs = rawTabsSource.map((t) => String(t || '').trim().toLowerCase()).filter((t) => CORE_ALL_TAB_IDS.includes(t));
+  } else if (typeof rawTabsSource === 'string' && rawTabsSource.trim() !== '') {
+    parsedTabs = rawTabsSource
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => CORE_ALL_TAB_IDS.includes(t));
+  }
+
+  let allowedTabs = parsedTabs;
+  const legacy9 = ['dashboard', 'personal', 'asistencia', 'vehiculos', 'accesos', 'bitacora', 'despachos', 'victimas', 'alertas'];
+  if (alcanceCore === 'COMANDANCIA' && legacy9.every((m) => allowedTabs.includes(m))) {
+    if (!allowedTabs.includes('sos')) allowedTabs = [...allowedTabs, 'sos'];
+    if (!allowedTabs.includes('radio')) allowedTabs = [...allowedTabs, 'radio'];
+  }
+  if (!hasExplicitPestanas) {
+    if (allowedTabs.length === 0 && rawAccessFlag) {
+      allowedTabs = alcanceCore === 'CAPITANIA' ? [...CORE_CAPITANIA_DEFAULT_TABS] : [...CORE_ALL_TAB_IDS];
+    }
+  }
+
+  // En Capitanía nunca corresponden las pestañas Despachos ni Radio CAD (exclusivas de Comandancia)
+  if (alcanceCore === 'CAPITANIA') {
+    allowedTabs = allowedTabs.filter((t) => t !== 'despachos' && t !== 'radio');
+  }
+
+  const hasCoreAccess = Boolean(rawAccessFlag && allowedTabs.length > 0);
+
+  return {
+    hasCoreAccess,
+    isFullAccess: false,
+    canManageCorePermissions: false,
+    alcanceCore,
+    compania,
+    allowedTabs: hasCoreAccess ? allowedTabs : [],
+  };
 }
 
 /**
@@ -4065,6 +4492,10 @@ export function normalizeFirefighterDoc(docId, raw = {}) {
     isConductor,
     personalMedico: hasMedicalStaffFlag(raw),
     modoAdmin: hasAdminModeFlag(raw),
+    accesoSci: hasSciAccessFlag(raw),
+    ...(raw.accesoCore !== undefined ? { accesoCore: Boolean(raw.accesoCore) } : {}),
+    ...(raw.alcanceCore !== undefined ? { alcanceCore: String(raw.alcanceCore || '').trim().toUpperCase() === 'COMANDANCIA' ? 'COMANDANCIA' : 'CAPITANIA' } : {}),
+    ...(Array.isArray(raw.pestanasCore) ? { pestanasCore: raw.pestanasCore.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean) } : {}),
     estado: normalizedEstado,
     enServicio: String(rawEnServicio ?? '0').trim(),
     contrasena: String(raw.contrasena ?? raw.password ?? '').trim(),
@@ -5098,13 +5529,22 @@ export const CANONICAL_GEO_PORTAL_URL = 'https://geo.sistemasentinel.cl';
  */
 export function buildCanonicalGeoPortalUrl({ licenseKey = '', serviceId = '', phone = '' } = {}) {
   const cleanLic = String(licenseKey || '').trim().toUpperCase();
-  const cleanId = String(serviceId || 'draft-session').trim() || 'draft-session';
+  const rawId = String(serviceId || '').trim();
+  const lowerId = rawId.toLowerCase();
+  const isRealServiceId =
+    Boolean(rawId) &&
+    lowerId !== 'draft-session' &&
+    lowerId !== 'direct_alert' &&
+    lowerId !== 'sin_id' &&
+    !lowerId.startsWith('draft-');
   const cleanPhone = String(phone || '').replace(/\D/g, '').slice(-8) || 'alertante';
   const params = new URLSearchParams();
   if (cleanLic) {
     params.set('l', cleanLic);
   }
-  params.set('id', cleanId);
+  if (isRealServiceId) {
+    params.set('id', rawId);
+  }
   params.set('t', cleanPhone);
   return `${CANONICAL_GEO_PORTAL_URL}/?${params.toString()}`;
 }
@@ -5858,6 +6298,16 @@ export function buildCanonicalSosUserDoc(raw = {}) {
     authUid: String(raw.authUid || '').trim(),
     deviceId: String(raw.deviceId || '').trim(),
     tokenFcm: String(raw.tokenFcm || '').trim(),
+    tokensFcm: Array.from(
+      new Set(
+        [
+          ...(Array.isArray(raw.tokensFcm) ? raw.tokensFcm : []),
+          raw.tokenFcm || ''
+        ]
+          .map((t) => String(t || '').trim())
+          .filter((t) => t.length > 20)
+      )
+    ).slice(-8),
     creadoPor: String(raw.creadoPor || 'COMANDANCIA').trim().toUpperCase(),
     createdAt: Number(raw.createdAt || nowMs),
     ultimoAccesoAt: raw.ultimoAccesoAt ? Number(raw.ultimoAccesoAt) : null,
@@ -5897,6 +6347,26 @@ export function calculateNextCanonicalSosReportId(recordsOrIds = [], dateObj = n
   }
 
   return `SOS-${targetYear}-${String(maxSeq + 1).padStart(5, '0')}`;
+}
+
+/**
+ * Genera un identificador canónico único y libre de colisiones para `sos_reportes/{idReporte}`.
+ * Dado que las Reglas de Seguridad aíslan a cada vecino (`reportante.authUid == request.auth.uid`),
+ * un correlativo secuencial calculado localmente colisionaría entre distintos vecinos o historiales largos.
+ * Formato: `SOS-AAAA-UUUU-TTTTTTTRR` (<= 26 caracteres, compatible con Firestore Rules <= 64 y claves RTDB).
+ */
+export function generateUniqueCanonicalSosReportId(idUsuarioSos = '', dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj || Date.now());
+  const targetYear = d.getFullYear();
+  const userTail =
+    String(idUsuarioSos || '')
+      .replace(/[^A-Z0-9]/gi, '')
+      .toUpperCase()
+      .slice(-4)
+      .padStart(4, '0') || '0000';
+  const timeTail = String(Date.now()).slice(-7);
+  const randTail = String(Math.floor(10 + Math.random() * 90));
+  return `SOS-${targetYear}-${userTail}-${timeTail}${randTail}`;
 }
 
 /**
@@ -6049,7 +6519,12 @@ export function normalizeCommunityAlertDoc(docId, raw = {}) {
 export function buildCanonicalCommunityAlertResponseDoc(raw = {}) {
   const nowMs = Date.now();
   const rawEstado = String(raw.estado || 'A_SALVO').trim().toUpperCase();
-  const estado = rawEstado === 'NECESITA_AYUDA' ? 'NECESITA_AYUDA' : 'A_SALVO';
+  const estado =
+    rawEstado === 'NECESITA_AYUDA'
+      ? 'NECESITA_AYUDA'
+      : rawEstado === 'EVACUANDO'
+        ? 'EVACUANDO'
+        : 'A_SALVO';
   const geoRaw = raw.geo && typeof raw.geo === 'object' ? raw.geo : {};
   const lat = Number(geoRaw.lat);
   const lng = Number(geoRaw.lng ?? geoRaw.long);
@@ -7214,6 +7689,609 @@ export function resolvePersonnelAppVersionInfo(person = {}, latestExpectedVersio
     shortBadgeText: 'SIN APP'
   };
 }
+
+/**
+ * Comparador canónico determinista para ordenar unidades / carros de forma 100% fija e invariante
+ * ante actualizaciones de Firestore (JS SDK, REST o HashMap nativo Android), cambios de estado (6-0..6-10),
+ * telemetría GPS o asignación/cancelación de órdenes tácticas SCI.
+ *
+ * Orden:
+ *   1. Unidades propias antes que unidades de apoyo inter-cuerpos.
+ *   2. En apoyo inter-cuerpos, agrupa por Cuerpo/Licencia de origen.
+ *   3. Número de Compañía ascendente (1ª Cía -> 2ª Cía -> 3ª Cía, vía `resolveCompanyFromVehicleId`).
+ *   4. Prefijo y número natural del carro normalizado sin guiones (`B1`, `BF1`, `BT1`, `BX1`, `K1`, `R1`, `RS1`, `Z1`).
+ */
+export function compareVehicleIdsCanonical(unitA, unitB) {
+  const isObjA = unitA !== null && typeof unitA === 'object';
+  const isObjB = unitB !== null && typeof unitB === 'object';
+
+  const isExtA = Boolean(isObjA && (unitA.isInterCorps || unitA.isExternalSupport));
+  const isExtB = Boolean(isObjB && (unitB.isInterCorps || unitB.isExternalSupport));
+  if (isExtA !== isExtB) return isExtA ? 1 : -1;
+
+  if (isExtA && isExtB) {
+    const corpA = String(
+      unitA?.interCorpsRequest?.licenciaApoyo ||
+        unitA?.interCorpsRequest?.comunaApoyo ||
+        unitA?.origenCuerpo ||
+        unitA?.cuerpoApoyo ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+    const corpB = String(
+      unitB?.interCorpsRequest?.licenciaApoyo ||
+        unitB?.interCorpsRequest?.comunaApoyo ||
+        unitB?.origenCuerpo ||
+        unitB?.cuerpoApoyo ||
+        ''
+    )
+      .trim()
+      .toUpperCase();
+    if (corpA !== corpB) {
+      return corpA.localeCompare(corpB, 'es', { numeric: true, sensitivity: 'base' });
+    }
+  }
+
+  const rawIdA = String(
+    isObjA ? unitA.idCarro ?? unitA.name ?? unitA.unidad ?? unitA.carro ?? unitA.id ?? '' : unitA ?? ''
+  )
+    .trim()
+    .toUpperCase();
+  const rawIdB = String(
+    isObjB ? unitB.idCarro ?? unitB.name ?? unitB.unidad ?? unitB.carro ?? unitB.id ?? '' : unitB ?? ''
+  )
+    .trim()
+    .toUpperCase();
+
+  const compA = resolveCompanyFromVehicleId(rawIdA, isObjA ? unitA.compania ?? unitA.companiaNum : null);
+  const compB = resolveCompanyFromVehicleId(rawIdB, isObjB ? unitB.compania ?? unitB.companiaNum : null);
+  if (compA !== compB) return compA - compB;
+
+  const normA = rawIdA.replace(/[^A-Z0-9]/g, '');
+  const normB = rawIdB.replace(/[^A-Z0-9]/g, '');
+  const cmpNorm = normA.localeCompare(normB, 'es', { numeric: true, sensitivity: 'base' });
+  if (cmpNorm !== 0) return cmpNorm;
+
+  const cmpRaw = rawIdA.localeCompare(rawIdB, 'es', { numeric: true, sensitivity: 'base' });
+  if (cmpRaw !== 0) return cmpRaw;
+
+  const salA = String(isObjA ? unitA.idSalida ?? '' : '').trim();
+  const salB = String(isObjB ? unitB.idSalida ?? '' : '').trim();
+  return salA.localeCompare(salB, 'es', { numeric: true, sensitivity: 'base' });
+}
+
+// ============================================================================
+// BLOQUE 11: CONFIGURACIÓN MULTITENANT DE RADIO VHF / PTT Y TONOS DE DESPACHO
+// Documento Firestore por institución: `configuracion/radio_despacho`
+// Archivos de audio en Firebase Storage: `orders/radio_tonos/{slotId}_{ts}.{ext}`
+// ============================================================================
+
+export const RADIO_PTT_METHODS = [
+  {
+    id: 'SERIAL_ASCII',
+    label: 'Módem Serial por Comando ASCII (Interfaz Digital)',
+    shortLabel: 'Serial ASCII',
+    description: 'Envía comandos de texto ASCII por puerto COM para activar y cortar PTT (ej. LU78_N / Ce78_T5 a 9600 bps) y emite el audio por la tarjeta de sonido del PC.',
+    requiresComPort: true,
+    defaultBaudRate: 9600,
+    defaultPttOnCmd: 'LU78_N',
+    defaultPttOffCmd: 'Ce78_T5',
+    defaultPreDelayMs: 600,
+    defaultPostDelayMs: 250,
+  },
+  {
+    id: 'SERIAL_RTS',
+    label: 'Interfaz Serial por Línea RTS (Motorola / Kenwood Estándar)',
+    shortLabel: 'Serial RTS',
+    description: 'Activa el pin RTS del cable USB-Serial mientras se reproduce el tono por la salida de audio del PC y lo libera al finalizar.',
+    requiresComPort: true,
+    defaultBaudRate: 9600,
+    defaultPttOnCmd: '',
+    defaultPttOffCmd: '',
+    defaultPreDelayMs: 450,
+    defaultPostDelayMs: 200,
+  },
+  {
+    id: 'SERIAL_DTR',
+    label: 'Interfaz Serial por Línea DTR',
+    shortLabel: 'Serial DTR',
+    description: 'Activa el pin DTR del adaptador USB-Serial durante la reproducción del tono y lo baja al finalizar.',
+    requiresComPort: true,
+    defaultBaudRate: 9600,
+    defaultPttOnCmd: '',
+    defaultPttOffCmd: '',
+    defaultPreDelayMs: 450,
+    defaultPostDelayMs: 200,
+  },
+  {
+    id: 'SERIAL_RTS_DTR',
+    label: 'Interfaz Serial por Líneas RTS + DTR Simultáneas',
+    shortLabel: 'Serial RTS+DTR',
+    description: 'Activa ambos pines RTS y DTR durante la transmisión del tono radial.',
+    requiresComPort: true,
+    defaultBaudRate: 9600,
+    defaultPttOnCmd: '',
+    defaultPttOffCmd: '',
+    defaultPreDelayMs: 450,
+    defaultPostDelayMs: 200,
+  },
+  {
+    id: 'SOLO_AUDIO_PC',
+    label: 'Salida de Audio Directa VOX (Sin Puerto COM)',
+    shortLabel: 'Solo Audio (VOX)',
+    description: 'Reproduce únicamente el tono por la salida de audio del PC hacia una radio o consola con VOX automático, sin usar puerto COM.',
+    requiresComPort: false,
+    defaultBaudRate: 9600,
+    defaultPttOnCmd: '',
+    defaultPttOffCmd: '',
+    defaultPreDelayMs: 150,
+    defaultPostDelayMs: 150,
+  },
+];
+
+export const RADIO_TONE_SLOTS = [
+  { id: '10-0', group: 'CLAVES', code: '10-0', label: 'Incendio Estructural' },
+  { id: '10-1', group: 'CLAVES', code: '10-1', label: 'Incendio de Vehículo' },
+  { id: '10-2', group: 'CLAVES', code: '10-2', label: 'Incendio de Pastizal / Basura' },
+  { id: 'ALARMA_FORESTAL', group: 'CLAVES', code: 'ALARMA FORESTAL', label: 'Alarma de Incendio Forestal' },
+  { id: '10-3', group: 'CLAVES', code: '10-3', label: 'Rescate de Personas' },
+  { id: '10-4', group: 'CLAVES', code: '10-4', label: 'Rescate Vehicular' },
+  { id: '10-5', group: 'CLAVES', code: '10-5', label: 'Materiales Peligrosos (Hazmat)' },
+  { id: '10-6', group: 'CLAVES', code: '10-6', label: 'Emanación de Gases' },
+  { id: '10-7', group: 'CLAVES', code: '10-7', label: 'Accidente Eléctrico' },
+  { id: '10-8', group: 'CLAVES', code: '10-8', label: 'Otro Servicio No Clasificado' },
+  { id: '10-9', group: 'CLAVES', code: '10-9', label: 'Otros Servicios / Comisión' },
+  { id: '10-10', group: 'CLAVES', code: '10-10', label: 'Rebrote de Incendio' },
+  { id: '10-11', group: 'CLAVES', code: '10-11', label: 'Servicio Aéreo' },
+  { id: '10-12', group: 'CLAVES', code: '10-12', label: 'Apoyo a Otros Cuerpos' },
+  { id: '10-13', group: 'CLAVES', code: '10-13', label: 'Atentado Terrorista / Artefacto' },
+  { id: '10-14', group: 'CLAVES', code: '10-14', label: 'Caída de Aeronave' },
+  { id: '10-15', group: 'CLAVES', code: '10-15', label: 'Simulacro' },
+  { id: '10-30', group: 'CLAVES', code: '10-30', label: 'Incendio Declarado / Alarma General' },
+  { id: '9-0', group: 'CLAVES', code: '9-0', label: 'Acuartelamiento General' },
+  { id: 'LLAMADO_COMANDANCIA', group: 'CLAVES', code: 'LLAMADO', label: 'Llamado de Comandancia' },
+  { id: 'ALERTA_PERSONAL', group: 'CLAVES', code: 'ALERTA', label: 'Alerta Radial (Solo Radio)' },
+];
+
+export const CONSOLA_DESPACHO_KEY_CATALOG = [
+  { clave: '10-0', descripcion: 'Incendio Estructural', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-1', descripcion: 'Incendio Vehicular', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-2', descripcion: 'Pastizales / Basura', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-3', descripcion: 'Rescate Personas', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-4', descripcion: 'Rescate Vehicular', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-5', descripcion: 'Hazmat', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-6', descripcion: 'Emanación Gas', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-7', descripcion: 'Eléctrico', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-8', descripcion: 'No Clasificado', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-9', descripcion: 'Otros Servicios', tipoAccion: 'DESPACHO', modoEmision: 'SOLO_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-10', descripcion: 'Rebrote', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-11', descripcion: 'Servicio Aéreo', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: false },
+  { clave: '10-12', descripcion: 'Apoyo Otros Cuerpos', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-13', descripcion: 'Artefacto / Atentado', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: false },
+  { clave: '10-14', descripcion: 'Caída de Aeronave', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: false },
+  { clave: '10-15', descripcion: 'Simulacro', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '9-0', descripcion: 'Acuartelamiento', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: 'LLAMADO', descripcion: 'Comandancia', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'GRID', color: 'default', defaultTemplate: true },
+  { clave: '10-30', descripcion: '10-30 Incendio Declarado', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'WIDE', color: 'red', defaultTemplate: true },
+  { clave: 'ALARMA FORESTAL', descripcion: '10-2 Alarma Forestal', tipoAccion: 'DESPACHO', modoEmision: 'RADIO_Y_ONE', layout: 'WIDE', color: 'amber', defaultTemplate: true },
+  { clave: 'ALERTA', descripcion: 'Alerta Radial (Solo Radio)', tipoAccion: 'SOLO_RADIO', modoEmision: 'SOLO_RADIO', layout: 'WIDE', color: 'cyan', defaultTemplate: false },
+];
+
+export function normalizeRadioToneSlotId(rawKey = '') {
+  const k = String(rawKey || '').trim().toUpperCase();
+  if (!k) return '';
+  if (k.startsWith('CONS_BTN__') || k.startsWith('BTN__')) return k;
+  if (k === 'ALARMA FORESTAL' || k === 'ALARMA_FORESTAL' || k.includes('FORESTAL')) return 'ALARMA_FORESTAL';
+  if (k === 'LLAMADO' || k === 'LLAMADO COMANDANCIA' || k === 'LLAMADO_COMANDANCIA' || k.includes('COMANDANCIA')) {
+    return 'LLAMADO_COMANDANCIA';
+  }
+  if (k === 'ALERTA' || k === 'ALERTA_PERSONAL' || k === '11-5') return 'ALERTA_PERSONAL';
+  if (k.startsWith('10-12')) return '10-12';
+  const exact = RADIO_TONE_SLOTS.find((s) => s.id === k || s.code === k);
+  if (exact) return exact.id;
+  const m10 = k.match(/^(10-\d{1,2}|9-0)\b/);
+  if (m10) return m10[1];
+  return k.replace(/\s+/g, '_');
+}
+
+export function normalizeRadioDispatchConfig(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const validMethodIds = new Set(RADIO_PTT_METHODS.map((m) => m.id));
+  const rawMethod = String(src.metodoPtt || 'SERIAL_ASCII').trim().toUpperCase();
+  const metodoPtt = validMethodIds.has(rawMethod) ? rawMethod : 'SERIAL_ASCII';
+  const methodDef = RADIO_PTT_METHODS.find((m) => m.id === metodoPtt) || RADIO_PTT_METHODS[0];
+
+  const rawModoPuerto = String(src.modoPuerto || 'AUTO').trim().toUpperCase();
+  const modoPuerto = rawModoPuerto === 'MANUAL' ? 'MANUAL' : 'AUTO';
+  const puertoManual = String(src.puertoManual || '').trim().toUpperCase();
+
+  const parsedBaud = parseInt(String(src.baudRate ?? methodDef.defaultBaudRate), 10);
+  const baudRate = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].includes(parsedBaud)
+    ? parsedBaud
+    : methodDef.defaultBaudRate;
+
+  const rawEnding = String(src.lineEnding || 'NONE').trim().toUpperCase();
+  const lineEnding = ['NONE', 'LF', 'CR', 'CRLF'].includes(rawEnding) ? rawEnding : 'NONE';
+
+  const pttOnCmd =
+    src.pttOnCmd !== undefined
+      ? String(src.pttOnCmd)
+      : methodDef.defaultPttOnCmd;
+  const pttOffCmd =
+    src.pttOffCmd !== undefined
+      ? String(src.pttOffCmd)
+      : methodDef.defaultPttOffCmd;
+
+  const pttPreDelayMs = Math.min(
+    5000,
+    Math.max(0, Number.isFinite(Number(src.pttPreDelayMs)) ? Math.round(Number(src.pttPreDelayMs)) : methodDef.defaultPreDelayMs)
+  );
+  const pttPostDelayMs = Math.min(
+    3000,
+    Math.max(0, Number.isFinite(Number(src.pttPostDelayMs)) ? Math.round(Number(src.pttPostDelayMs)) : methodDef.defaultPostDelayMs)
+  );
+  const maxPttDurationSec = Math.min(
+    60,
+    Math.max(3, Number.isFinite(Number(src.maxPttDurationSec)) ? Math.round(Number(src.maxPttDurationSec)) : 25)
+  );
+
+  const rawMomento = String(src.momentoEmision || 'PRE_DESPACHO').trim().toUpperCase();
+  const momentoEmision = ['PRE_DESPACHO', 'DESPACHO', 'MANUAL'].includes(rawMomento)
+    ? rawMomento
+    : 'PRE_DESPACHO';
+
+  const rawTonos = src.tonos && typeof src.tonos === 'object' ? src.tonos : {};
+  const tonos = {};
+  Object.entries(rawTonos).forEach(([slotKey, item]) => {
+    if (!item || typeof item !== 'object') return;
+    const url = String(item.url || item.downloadUrl || '').trim();
+    if (!url.startsWith('https://')) return;
+    const cleanSlot = normalizeRadioToneSlotId(slotKey);
+    if (!cleanSlot) return;
+    tonos[cleanSlot] = {
+      slotId: cleanSlot,
+      url,
+      storagePath: String(item.storagePath || '').trim(),
+      fileName: String(item.fileName || `${cleanSlot}.wav`).trim(),
+      mimeType: String(item.mimeType || 'audio/wav').trim(),
+      sizeBytes: Math.max(0, Number(item.sizeBytes || 0) || 0),
+      durationSec: Math.max(0, Math.round((Number(item.durationSec || 0) || 0) * 100) / 100),
+      updatedAt: Number(item.updatedAt || src.updatedAt || 0) || 0,
+    };
+  });
+
+  const validBtnColors = ['cyan', 'amber', 'red', 'emerald', 'purple'];
+  const rawBotones = Array.isArray(src.botonesDespacho) ? src.botonesDespacho : [];
+  const seenBtnIds = new Set();
+  const botonesDespacho = [];
+  rawBotones.slice(0, 24).forEach((btn, idx) => {
+    if (!btn || typeof btn !== 'object') return;
+    const rawLabel = String(btn.label || btn.nombre || '').trim().toUpperCase();
+    if (!rawLabel) return;
+    let cleanId = String(btn.id || `BTN_${idx + 1}`)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '_');
+    if (!cleanId) cleanId = `BTN_${idx + 1}`;
+    if (seenBtnIds.has(cleanId)) return;
+    seenBtnIds.add(cleanId);
+
+    const rawUrl = String(btn.url || btn.audioUrl || btn.downloadUrl || '').trim();
+    const url = rawUrl.startsWith('https://') ? rawUrl : '';
+    const linkedSlotId = btn.slotId ? normalizeRadioToneSlotId(btn.slotId) : '';
+    const rawColor = String(btn.color || 'cyan').trim().toLowerCase();
+    const color = validBtnColors.includes(rawColor) ? rawColor : 'cyan';
+
+    botonesDespacho.push({
+      id: cleanId,
+      label: rawLabel.slice(0, 40),
+      visible: btn.visible !== false,
+      color,
+      slotId: linkedSlotId,
+      url,
+      storagePath: String(btn.storagePath || '').trim(),
+      fileName: String(btn.fileName || '').trim(),
+      mimeType: String(btn.mimeType || 'audio/wav').trim(),
+      sizeBytes: Math.max(0, Number(btn.sizeBytes || 0) || 0),
+      durationSec: Math.max(0, Math.round((Number(btn.durationSec || 0) || 0) * 100) / 100),
+      updatedAt: Number(btn.updatedAt || src.updatedAt || 0) || 0,
+    });
+  });
+
+  const rawModoAudio = String(src.modoAudioDespacho || '').trim().toUpperCase();
+  const modoAudioDespacho =
+    rawModoAudio === 'RADIO_Y_ONE' || rawModoAudio === 'SOLO_ONE'
+      ? rawModoAudio
+      : src.enabled === true
+        ? 'RADIO_Y_ONE'
+        : 'SOLO_ONE';
+  const enabled = modoAudioDespacho === 'RADIO_Y_ONE';
+
+  const validConsoleColors = ['default', 'red', 'amber', 'cyan', 'emerald', 'purple'];
+  const rawConsola = Array.isArray(src.botonesConsola) ? src.botonesConsola : [];
+  const seenConsoleIds = new Set();
+  const botonesConsola = [];
+  rawConsola.slice(0, 48).forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
+    const rawClave = String(item.clave || item.label || item.key || '').trim().toUpperCase();
+    if (!rawClave) return;
+    let cleanId = String(item.id || `CON_${idx + 1}`)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '_');
+    if (!cleanId) cleanId = `CON_${idx + 1}`;
+    if (seenConsoleIds.has(cleanId)) return;
+    seenConsoleIds.add(cleanId);
+
+    const rawTipo = String(item.tipoAccion || '').trim().toUpperCase();
+    const tipoAccion = rawTipo === 'SOLO_RADIO' ? 'SOLO_RADIO' : 'DESPACHO';
+
+    const rawEmision = String(item.modoEmision || '').trim().toUpperCase();
+    const modoEmision =
+      tipoAccion === 'SOLO_RADIO'
+        ? 'SOLO_RADIO'
+        : rawEmision === 'SOLO_ONE'
+          ? 'SOLO_ONE'
+          : 'RADIO_Y_ONE';
+
+    const rawLayout = String(item.layout || '').trim().toUpperCase();
+    const layout =
+      rawLayout === 'WIDE' || rawLayout === 'GRID'
+        ? rawLayout
+        : rawClave === '10-30' || rawClave === 'ALARMA FORESTAL' || tipoAccion === 'SOLO_RADIO'
+          ? 'WIDE'
+          : 'GRID';
+
+    const rawCol = String(item.color || 'default').trim().toLowerCase();
+    const color = validConsoleColors.includes(rawCol)
+      ? rawCol
+      : tipoAccion === 'SOLO_RADIO'
+        ? 'cyan'
+        : 'default';
+
+    const rawUrl = String(item.url || item.audioUrl || item.downloadUrl || '').trim();
+    const url = rawUrl.startsWith('https://') ? rawUrl : '';
+    const linkedSlotId = item.slotId ? normalizeRadioToneSlotId(item.slotId) : '';
+
+    botonesConsola.push({
+      id: cleanId,
+      clave: rawClave.slice(0, 32),
+      descripcion: String(item.descripcion || item.desc || rawClave).trim().slice(0, 64),
+      tipoAccion,
+      modoEmision,
+      layout,
+      color,
+      visible: item.visible !== false,
+      slotId: linkedSlotId,
+      url,
+      storagePath: String(item.storagePath || '').trim(),
+      fileName: String(item.fileName || '').trim(),
+      mimeType: String(item.mimeType || 'audio/wav').trim(),
+      sizeBytes: Math.max(0, Number(item.sizeBytes || 0) || 0),
+      durationSec: Math.max(0, Math.round((Number(item.durationSec || 0) || 0) * 100) / 100),
+      updatedAt: Number(item.updatedAt || src.updatedAt || 0) || 0,
+    });
+  });
+
+  const resolvedTs = Number(src._metaTimestamp || src.updatedAt || 0) || 0;
+
+  return {
+    enabled,
+    modoAudioDespacho,
+    metodoPtt,
+    modoPuerto,
+    puertoManual,
+    baudRate,
+    lineEnding,
+    pttOnCmd,
+    pttOffCmd,
+    pttPreDelayMs,
+    pttPostDelayMs,
+    maxPttDurationSec,
+    momentoEmision,
+    emitirEnEscalamiento: src.emitirEnEscalamiento !== false,
+    emitirEnSalidasSinSirena: src.emitirEnSalidasSinSirena !== false,
+    usarRespaldoCategoria: false,
+    tonos,
+    botonesDespacho,
+    botonesConsola,
+    updatedAt: Number(src.updatedAt || resolvedTs) || 0,
+    _metaTimestamp: resolvedTs,
+    updatedBy: String(src.updatedBy || '').trim(),
+  };
+}
+
+export function buildCanonicalRadioDispatchConfig(raw = {}) {
+  const norm = normalizeRadioDispatchConfig(raw);
+  const nowTs = Number(raw.updatedAt) > 0 ? Number(raw.updatedAt) : Date.now();
+  return {
+    ...norm,
+    usarRespaldoCategoria: false,
+    updatedAt: nowTs,
+    _metaTimestamp: nowTs,
+  };
+}
+
+export function resolveActiveRadioDispatchButtons(radioConfig = {}) {
+  const consola = resolveConsolaDespachoForCad(radioConfig);
+  return consola.soloRadioButtons;
+}
+
+export function resolveConsolaDespachoForCad(radioConfig = {}) {
+  const cfg = normalizeRadioDispatchConfig(radioConfig);
+  const tonos = cfg.tonos || {};
+  const radioEnabled = Boolean(cfg.enabled && cfg.modoAudioDespacho === 'RADIO_Y_ONE');
+
+  const activeButtons = (cfg.botonesConsola || [])
+    .filter((b) => {
+      if (!b || b.visible === false || !b.clave) return false;
+      // Si la institución opera en modo SOLO POR SENTINEL ONE, los botones exclusivos de radio no aplican
+      if (!radioEnabled && b.tipoAccion === 'SOLO_RADIO') return false;
+      return true;
+    })
+    .map((b) => {
+      const autoSlot = normalizeRadioToneSlotId(b.slotId || b.clave);
+      const linked = !b.url && autoSlot ? tonos[autoSlot] : null;
+      const effectiveUrl = b.url || linked?.url || '';
+      const effectiveFileName = b.fileName || linked?.fileName || '';
+      const effectiveDurationSec = b.durationSec || linked?.durationSec || 0;
+      const nativeSlotId = b.url
+        ? `CONS_BTN__${b.id}`
+        : linked?.url
+          ? autoSlot
+          : `CONS_BTN__${b.id}`;
+
+      return {
+        ...b,
+        label: b.clave,
+        effectiveUrl,
+        effectiveFileName,
+        effectiveDurationSec,
+        nativeSlotId,
+        hasAudio: Boolean(effectiveUrl),
+        emitRadioOnDispatch: Boolean(
+          radioEnabled && b.tipoAccion === 'DESPACHO' && b.modoEmision !== 'SOLO_ONE'
+        ),
+      };
+    });
+
+  return {
+    radioEnabled,
+    modoAudioDespacho: cfg.modoAudioDespacho,
+    gridButtons: activeButtons.filter((b) => b.layout !== 'WIDE'),
+    wideButtons: activeButtons.filter((b) => b.layout === 'WIDE'),
+    soloRadioButtons: activeButtons.filter((b) => b.tipoAccion === 'SOLO_RADIO'),
+    allVisibleButtons: activeButtons,
+    totalConfigured: (cfg.botonesConsola || []).length,
+    totalVisible: activeButtons.length,
+  };
+}
+
+export function resolveRadioToneForDispatchKey(radioConfig = {}, rawClave = '', claveApoyo = '') {
+  const cfg = normalizeRadioDispatchConfig(radioConfig);
+  const tonos = cfg.tonos || {};
+  const cleanReqKey = String(rawClave || '').trim().toUpperCase();
+  const slotId = normalizeRadioToneSlotId(rawClave);
+  if (!slotId && !cleanReqKey) return null;
+
+  // 1. Prioridad máxima: Botón configurado en Consola de Despachos (botonesConsola)
+  const consoleList = Array.isArray(cfg.botonesConsola) ? cfg.botonesConsola : [];
+  if (consoleList.length > 0) {
+    const baseLookup = cleanReqKey.startsWith('10-12') ? '10-12' : cleanReqKey;
+    const matchedBtn = consoleList.find(
+      (b) =>
+        b.tipoAccion === 'DESPACHO' &&
+        (b.clave === cleanReqKey ||
+          b.clave === baseLookup ||
+          (slotId && normalizeRadioToneSlotId(b.clave) === slotId))
+    );
+    if (matchedBtn) {
+      if (matchedBtn.modoEmision === 'SOLO_ONE') {
+        return null; // Este botón alerta únicamente por SENTINEL ONE (sin audio radial)
+      }
+      if (matchedBtn.url) {
+        return {
+          slotId: `CONS_BTN__${matchedBtn.id}`,
+          resolvedSlotId: `CONS_BTN__${matchedBtn.id}`,
+          url: matchedBtn.url,
+          storagePath: matchedBtn.storagePath,
+          fileName: matchedBtn.fileName || `${matchedBtn.clave}.wav`,
+          mimeType: matchedBtn.mimeType || 'audio/wav',
+          sizeBytes: matchedBtn.sizeBytes || 0,
+          durationSec: matchedBtn.durationSec || 0,
+          updatedAt: matchedBtn.updatedAt || 0,
+          requestedKey: cleanReqKey || slotId,
+          matchType: 'CONSOLE_BUTTON',
+        };
+      }
+      const btnSlot = normalizeRadioToneSlotId(matchedBtn.slotId || matchedBtn.clave);
+      if (btnSlot && tonos[btnSlot]?.url) {
+        return {
+          ...tonos[btnSlot],
+          resolvedSlotId: btnSlot,
+          requestedKey: cleanReqKey || slotId,
+          matchType: 'CONSOLE_LINKED_SLOT',
+        };
+      }
+      // Si el botón existe en Consola pero no tiene sonido propio ni tono individual para su clave, no usar tonos familiares
+      if (claveApoyo && baseLookup === '10-12') {
+        const apoyoBtn = consoleList.find(
+          (b) =>
+            b.tipoAccion === 'DESPACHO' &&
+            b.modoEmision !== 'SOLO_ONE' &&
+            normalizeRadioToneSlotId(b.clave) === normalizeRadioToneSlotId(claveApoyo)
+        );
+        if (apoyoBtn?.url) {
+          return {
+            slotId: `CONS_BTN__${apoyoBtn.id}`,
+            resolvedSlotId: `CONS_BTN__${apoyoBtn.id}`,
+            url: apoyoBtn.url,
+            storagePath: apoyoBtn.storagePath,
+            fileName: apoyoBtn.fileName || `${apoyoBtn.clave}.wav`,
+            mimeType: apoyoBtn.mimeType || 'audio/wav',
+            sizeBytes: apoyoBtn.sizeBytes || 0,
+            durationSec: apoyoBtn.durationSec || 0,
+            updatedAt: apoyoBtn.updatedAt || 0,
+            requestedKey: cleanReqKey || slotId,
+            matchType: 'SUPPORT_KEY',
+          };
+        }
+      }
+      return null;
+    }
+  }
+
+  if (!slotId) return null;
+
+  // 2. Tono individual exacto para la clave (sin respaldos por familia)
+  if (tonos[slotId]?.url) {
+    return {
+      ...tonos[slotId],
+      resolvedSlotId: slotId,
+      requestedKey: String(rawClave || slotId).trim().toUpperCase(),
+      matchType: 'EXACT',
+    };
+  }
+
+  if (claveApoyo && slotId === '10-12') {
+    const apoyoSlot = normalizeRadioToneSlotId(claveApoyo);
+    if (apoyoSlot && tonos[apoyoSlot]?.url) {
+      return {
+        ...tonos[apoyoSlot],
+        resolvedSlotId: apoyoSlot,
+        requestedKey: String(rawClave || slotId).trim().toUpperCase(),
+        matchType: 'SUPPORT_KEY',
+      };
+    }
+  }
+
+  return null;
+}
+
+export function guessRadioToneSlotFromFilename(filename = '') {
+  const base = String(filename || '')
+    .trim()
+    .replace(/\.[^.]+$/, '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (!base) return '';
+
+  if (base.includes('FORESTAL')) return 'ALARMA_FORESTAL';
+  if (base.includes('COMANDANCIA') || base.includes('COMANDO') || base.includes('LLAMADO')) return 'LLAMADO_COMANDANCIA';
+  if (base.includes('ALERTA') || base === '11_5' || base === 'C11_5') return 'ALERTA_PERSONAL';
+  if (base === '9_0' || base === 'C9_0') return '9-0';
+
+  // Detectar c10_0, 10_0, c10_30, 10_12, etc. (ordenando primero 2 dígitos para no confundir 10_10 con 10_1)
+  const twoDigit = base.match(/(?:^|C)10_(10|11|12|13|14|15|30)(?:$|[^0-9])/);
+  if (twoDigit) return `10-${twoDigit[1]}`;
+  const oneDigit = base.match(/(?:^|C)10_([0-9])(?:$|[^0-9])/);
+  if (oneDigit) return `10-${oneDigit[1]}`;
+
+  return '';
+}
+
+
 
 
 

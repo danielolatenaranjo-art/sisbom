@@ -29,6 +29,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -612,8 +613,107 @@ object SoundPlayer {
         }
     }
 
+    @Volatile
+    private var sosLinkEvacLoopActive: Boolean = false
+    private var sosLinkEvacLoopThread: Thread? = null
+    private var sosLinkEvacToneGen: ToneGenerator? = null
+
+    @Synchronized
+    fun startSosLinkStyleEvacuationLoop(context: Context) {
+        val appContext = context.applicationContext
+        val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (sosLinkEvacLoopActive && sosLinkEvacLoopThread?.isAlive == true) {
+            enforceMaxVolumes(audioManager)
+            return
+        }
+
+        stopAudioOnly(appContext)
+        lastAlarmStartMs = System.currentTimeMillis()
+        saveAndEnforceMaxVolumes(audioManager)
+        requestExclusiveAlarmAudioFocus(audioManager)
+
+        try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            if (alarmWakeLock == null) {
+                alarmWakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "SentinelOneV3::SoundPlayerWakeLock"
+                ).apply {
+                    setReferenceCounted(false)
+                }
+            }
+            alarmWakeLock?.acquire(20 * 60_000L)
+        } catch (_: Exception) {}
+
+        sosLinkEvacLoopActive = true
+        val startedAt = System.currentTimeMillis()
+        val maxDurationMs = 20 * 60_000L
+
+        val worker = Thread({
+            var tg: ToneGenerator? = null
+            try {
+                tg = ToneGenerator(AudioManager.STREAM_ALARM, 100)
+                sosLinkEvacToneGen = tg
+                var cycle = 0
+                while (sosLinkEvacLoopActive && (System.currentTimeMillis() - startedAt) < maxDurationMs) {
+                    try {
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                        if (maxVol > 0) {
+                            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+                        }
+                    } catch (_: Exception) {}
+
+                    if (cycle % 2 == 0) {
+                        vibrateStrong(appContext, longArrayOf(0, 750, 180, 750))
+                    }
+                    tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 420)
+                    Thread.sleep(500L)
+                    if (!sosLinkEvacLoopActive) break
+                    tg.startTone(ToneGenerator.TONE_CDMA_HIGH_L, 340)
+                    Thread.sleep(440L)
+                    cycle++
+                }
+            } catch (_: InterruptedException) {
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    tg?.stopTone()
+                    tg?.release()
+                } catch (_: Throwable) {}
+                if (sosLinkEvacToneGen === tg) {
+                    sosLinkEvacToneGen = null
+                }
+                sosLinkEvacLoopActive = false
+            }
+        }, "SentinelSosEvacAlarmLoop").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY
+        }
+        sosLinkEvacLoopThread = worker
+        worker.start()
+    }
+
+    @Synchronized
+    fun stopSosLinkStyleEvacuationLoop(context: Context? = null) {
+        sosLinkEvacLoopActive = false
+        try {
+            sosLinkEvacToneGen?.stopTone()
+        } catch (_: Throwable) {}
+        try {
+            sosLinkEvacLoopThread?.interrupt()
+        } catch (_: Throwable) {}
+        sosLinkEvacLoopThread = null
+        if (context != null) {
+            try {
+                val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(9480)
+            } catch (_: Throwable) {}
+        }
+    }
+
     @Synchronized
     fun stopAudioOnly(context: Context? = null) {
+        stopSosLinkStyleEvacuationLoop(context)
         restoreRunnable?.let { restoreHandler.removeCallbacks(it) }
         restoreRunnable = null
         try {
@@ -1432,8 +1532,9 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
         val data = remoteMessage.data
         val type = data["type"]
 
-        if (ecoMode == "SOS") {
-            if (type !in setOf("SOS_COMMUNITY_EVACUATION", "SOS_COMMUNITY_ALERT", "SOS_DISPATCHED", "SOS_STATUS_UPDATE")) {
+        val isSosPushType = type in setOf("SOS_COMMUNITY_EVACUATION", "SOS_COMMUNITY_ALERT", "SOS_DISPATCHED", "SOS_STATUS_UPDATE")
+        if (ecoMode == "SOS" || isSosPushType) {
+            if (!isSosPushType) {
                 return
             }
             val sosTitle = remoteMessage.notification?.title ?: data["title"] ?: "🚨 ALERTA COMUNITARIA BOMBEROS"
@@ -1449,9 +1550,28 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             }
             NotificationHelper.ensureChannels(applicationContext)
             if (type == "SOS_COMMUNITY_EVACUATION") {
+                val evacJson = try {
+                    JSONObject().apply {
+                        put("idAlerta", data["idAlerta"] ?: sosPayloadId)
+                        put("tipo", data["tipoAlerta"] ?: "EVACUACION")
+                        put("severidad", data["severidad"] ?: "CRITICA")
+                        put("titulo", data["titulo"] ?: sosTitle.removePrefix("🚨 EVACUACIÓN:").trim())
+                        put("mensaje", data["mensaje"] ?: sosBody)
+                        put("instrucciones", data["instrucciones"] ?: "")
+                        put("puntoSeguroNombre", data["puntoSeguroNombre"] ?: "")
+                        put("sectoresDestino", data["sectoresDestino"] ?: "[\"TODOS\"]")
+                        put("createdAt", (data["alertCreatedAt"] ?: data["createdAt"])?.toLongOrNull() ?: System.currentTimeMillis())
+                        put("activa", true)
+                    }.toString()
+                } catch (_: Exception) {
+                    ""
+                }
+                if (evacJson.isNotEmpty()) {
+                    prefs.edit().putString("PENDING_SOS_EVAC_JSON", evacJson).apply()
+                    MainActivity.notifyWebViewSosEvacuation(evacJson)
+                }
                 if (!alreadyPlayedSos) {
-                    SoundPlayer.playEvacuationMaxVolume(applicationContext)
-                    SoundPlayer.vibrateStrong(applicationContext, longArrayOf(0, 1500, 300, 1500, 300, 1500, 300, 1500))
+                    SoundPlayer.startSosLinkStyleEvacuationLoop(applicationContext)
                 }
                 try {
                     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -1459,14 +1579,17 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     pm.newWakeLock(
                         PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
                         "SentinelSosV3::EvacWake"
-                    ).acquire(15_000L)
+                    ).acquire(20_000L)
                 } catch (_: Exception) {}
-                try {
-                    val fullScreenIntent = Intent(this, MainActivity::class.java).apply {
-                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    }
-                    startActivity(fullScreenIntent)
-                } catch (_: Exception) {}
+                Handler(Looper.getMainLooper()).post {
+                    try {
+                        val fullScreenIntent = Intent(this@MyFirebaseMessagingService, MainActivity::class.java).apply {
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            putExtra("SOS_EVACUATION_ALERT_ID", sosPayloadId)
+                        }
+                        startActivity(fullScreenIntent)
+                    } catch (_: Exception) {}
+                }
             } else if (!alreadyPlayedSos) {
                 val soundRes = if (type == "SOS_DISPATCHED" || type == "SOS_COMMUNITY_ALERT") R.raw.alertas else R.raw.alerta
                 SoundPlayer.play(applicationContext, soundRes, forceMaxVolume = true)
@@ -1476,10 +1599,14 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 val tapIntent = Intent(this, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    if (type == "SOS_COMMUNITY_EVACUATION") {
+                        putExtra("SOS_EVACUATION_ALERT_ID", sosPayloadId)
+                    }
                 }
+                val notifId = if (type == "SOS_COMMUNITY_EVACUATION") 9480 else dedupKey.hashCode()
                 val pi = PendingIntent.getActivity(
                     this,
-                    dedupKey.hashCode(),
+                    notifId,
                     tapIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
@@ -1505,13 +1632,14 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
                     .setStyle(NotificationCompat.BigTextStyle().bigText(sosBody))
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
-                    .setAutoCancel(true)
+                    .setAutoCancel(type != "SOS_COMMUNITY_EVACUATION")
+                    .setOngoing(type == "SOS_COMMUNITY_EVACUATION")
                     .setContentIntent(pi)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 if (type == "SOS_COMMUNITY_EVACUATION") {
                     builder.setFullScreenIntent(pi, true)
                 }
-                nm.notify(dedupKey.hashCode(), builder.build())
+                nm.notify(notifId, builder.build())
             } catch (_: Exception) {}
             return
         }
@@ -3951,6 +4079,26 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        fun notifyWebViewSosEvacuation(evacJson: String) {
+            if (evacJson.isBlank()) return
+            val wv = activeWebView ?: return
+            wv.post {
+                try {
+                    val safeStr = JSONObject.quote(evacJson)
+                    val js = """
+                        (function() {
+                            try {
+                                var parsed = JSON.parse($safeStr);
+                                window.__SENTINEL_PENDING_SOS_EVAC__ = parsed;
+                                window.dispatchEvent(new CustomEvent('sentinelNativeSosEvacuation', { detail: parsed }));
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    wv.evaluateJavascript(js, null)
+                } catch (_: Throwable) {}
+            }
+        }
+
         fun normalizeEcosystemMode(raw: String?): String {
             val clean = (raw ?: "ONE").trim().uppercase(Locale.ROOT)
             if (clean == "SOS" || clean == "SENTINELSOS" || clean.startsWith("SOS:") || (clean.startsWith("SOS") && clean.length > 3)) {
@@ -3958,6 +4106,7 @@ class MainActivity : ComponentActivity() {
             }
             return when (clean) {
                 "NAV", "SENTINELNAV" -> "NAV"
+                "SCI", "SENTINELSCI" -> "SCI"
                 "MED", "SENTINELMED" -> "MED"
                 "CREW", "SENTINELCREW" -> "CREW"
                 else -> "ONE"
@@ -3976,6 +4125,7 @@ class MainActivity : ComponentActivity() {
         fun getEcosystemEntryUrl(mode: String): String {
             return when (normalizeEcosystemMode(mode)) {
                 "NAV" -> "https://appassets.androidplatform.net/nav/index.html"
+                "SCI" -> "https://appassets.androidplatform.net/nav/index.html?mode=sci"
                 "MED" -> "https://appassets.androidplatform.net/med/index.html"
                 "CREW" -> "https://appassets.androidplatform.net/crew/index.html"
                 "SOS" -> "https://appassets.androidplatform.net/sos/index.html"
@@ -4001,6 +4151,7 @@ class MainActivity : ComponentActivity() {
             if (rawUpper == "SENTINEL") return "SENTINEL"
             return when (normalizeEcosystemMode(mode)) {
                 "NAV" -> "SENTINEL NAV"
+                "SCI" -> "SENTINEL SCI"
                 "MED" -> "SENTINEL MED"
                 "CREW" -> "SENTINEL CREW"
                 "SOS" -> "SENTINEL SOS"
@@ -4024,6 +4175,7 @@ class MainActivity : ComponentActivity() {
                     "SENTINEL" to "$pkg.LauncherSentinel",
                     "ONE" to "$pkg.LauncherOne",
                     "NAV" to "$pkg.LauncherNav",
+                    "SCI" to "$pkg.LauncherSci",
                     "MED" to "$pkg.LauncherMed",
                     "CREW" to "$pkg.LauncherCrew",
                     "SOS" to "$pkg.LauncherSos"
@@ -4892,7 +5044,7 @@ class MainActivity : ComponentActivity() {
                     val bottomPad = maxOf(sysBars.bottom, imeInsets.bottom)
                     view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomPad)
                 }
-                "NAV" -> {
+                "NAV", "SCI" -> {
                     view.setPadding(0, 0, 0, imeInsets.bottom)
                 }
                 else -> {
@@ -5773,6 +5925,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Volatile
+    private var isLightStatusBarIconsDesired: Boolean = false
+
+    fun setSystemBarsLightAppearance(isLightBackground: Boolean) {
+        isLightStatusBarIconsDesired = isLightBackground
+        runOnUiThread {
+            try {
+                applyModeWindowChrome(getEcosystemAppMode(this))
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun applyModeWindowChrome(mode: String) {
         try {
             window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -5782,13 +5946,31 @@ class MainActivity : ComponentActivity() {
                 window.isNavigationBarContrastEnforced = false
             }
             val controller = WindowInsetsControllerCompat(window, window.decorView)
-            if (normalizeEcosystemMode(mode) == "NAV") {
+            val normMode = normalizeEcosystemMode(mode)
+            if (normMode == "NAV" || normMode == "SCI") {
                 controller.hide(WindowInsetsCompat.Type.systemBars())
                 controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
-                controller.isAppearanceLightStatusBars = false
-                controller.isAppearanceLightNavigationBars = false
+                controller.isAppearanceLightStatusBars = isLightStatusBarIconsDesired
+                controller.isAppearanceLightNavigationBars = isLightStatusBarIconsDesired
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val curVis = window.decorView.systemUiVisibility
+                    var nextVis = if (isLightStatusBarIconsDesired) {
+                        curVis or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    } else {
+                        curVis and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        nextVis = if (isLightStatusBarIconsDesired) {
+                            nextVis or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                        } else {
+                            nextVis and android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+                        }
+                    }
+                    window.decorView.systemUiVisibility = nextVis
+                }
             }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Exception) {}
@@ -6185,15 +6367,23 @@ class MainActivity : ComponentActivity() {
         return null
     }
 
+    private fun extractGoogleTileParam(uri: Uri, key: String): String? {
+        val qVal = uri.getQueryParameter(key)
+        if (!qVal.isNullOrBlank()) return qVal
+        val rawSource = (uri.encodedPath ?: "") + "&" + (uri.encodedQuery ?: "")
+        val match = Regex("(?:^|[/?&])${Regex.escape(key)}=([^&/]+)").find(rawSource)
+        return match?.groupValues?.getOrNull(1)
+    }
+
     private fun interceptAndCacheGoogleMapTile(uri: Uri): WebResourceResponse? {
-        val lyrsRaw = uri.getQueryParameter("lyrs") ?: "m"
+        val lyrsRaw = extractGoogleTileParam(uri, "lyrs") ?: "m"
         val lyrs = lyrsRaw.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "m" }
-        val apistyleRaw = uri.getQueryParameter("apistyle") ?: ""
+        val apistyleRaw = extractGoogleTileParam(uri, "apistyle") ?: ""
         val styleTag = if (apistyleRaw.isNotEmpty()) "_clean" else ""
         val tileLayerDir = "$lyrs$styleTag"
-        val z = uri.getQueryParameter("z")?.replace(Regex("[^0-9]"), "") ?: return null
-        val x = uri.getQueryParameter("x")?.replace(Regex("[^0-9]"), "") ?: return null
-        val y = uri.getQueryParameter("y")?.replace(Regex("[^0-9]"), "") ?: return null
+        val z = extractGoogleTileParam(uri, "z")?.replace(Regex("[^0-9]"), "") ?: return null
+        val x = extractGoogleTileParam(uri, "x")?.replace(Regex("[^0-9]"), "") ?: return null
+        val y = extractGoogleTileParam(uri, "y")?.replace(Regex("[^0-9]"), "") ?: return null
         val zInt = z.toIntOrNull() ?: return null
         val xInt = x.toIntOrNull() ?: return null
         val yInt = y.toIntOrNull() ?: return null
@@ -6222,8 +6412,8 @@ class MainActivity : ComponentActivity() {
         return try {
             val url = URL(uri.toString())
             conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 2800
-                readTimeout = 4000
+                connectTimeout = 1800
+                readTimeout = 2500
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
             }
@@ -6393,6 +6583,11 @@ class MainActivity : ComponentActivity() {
         fun switchEcosystemAppMode(mode: String?) {
             if (mode.isNullOrBlank()) return
             switchEcosystemModeOnDevice(mode)
+        }
+
+        @JavascriptInterface
+        fun setStatusBarLightAppearance(isLightBackground: Boolean) {
+            setSystemBarsLightAppearance(isLightBackground)
         }
 
         @JavascriptInterface
@@ -6801,6 +6996,55 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun stopEvacuationAlarm() {
             SoundPlayer.stop(context)
+        }
+
+        @JavascriptInterface
+        fun startSosEvacuationAlarm() {
+            SoundPlayer.startSosLinkStyleEvacuationLoop(context)
+            runOnUiThread {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        setShowWhenLocked(true)
+                        setTurnScreenOn(true)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        window.addFlags(
+                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                        )
+                    }
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun stopSosEvacuationAlarm() {
+            try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                prefs.edit().remove("PENDING_SOS_EVAC_JSON").apply()
+            } catch (_: Exception) {}
+            SoundPlayer.stopSosLinkStyleEvacuationLoop(context)
+            SoundPlayer.stop(context)
+            runOnUiThread {
+                try {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } catch (_: Exception) {}
+            }
+        }
+
+        @JavascriptInterface
+        fun consumePendingSosEvacuationJson(): String {
+            return try {
+                val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val pending = prefs.getString("PENDING_SOS_EVAC_JSON", "") ?: ""
+                if (pending.isNotEmpty()) {
+                    prefs.edit().remove("PENDING_SOS_EVAC_JSON").apply()
+                }
+                pending
+            } catch (_: Exception) {
+                ""
+            }
         }
 
         @JavascriptInterface
@@ -7594,6 +7838,11 @@ class MainActivity : ComponentActivity() {
                 put("tiles", offlineDiskTilesCounter.get())
                 put("bytes", offlineDiskBytesCounter.get())
             }.toString()
+        }
+
+        @JavascriptInterface
+        fun setStatusBarLightAppearance(isLightBackground: Boolean) {
+            setSystemBarsLightAppearance(isLightBackground)
         }
 
         @JavascriptInterface

@@ -107,9 +107,13 @@ function resolveHostSafeInsets() {
 }
 
 export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
-  const { user } = useAuthStore();
+  const { user, isDarkMode, isPinkMode } = useAuthStore();
   const { licenseKey } = useLicenseStore();
   const { firefightersList } = useDispatchStore();
+
+  const resolvedTheme = isPinkMode ? 'pink' : isDarkMode === false ? 'light' : 'dark';
+  const modalBackdropBg =
+    resolvedTheme === 'pink' ? '#1D0617' : resolvedTheme === 'light' ? '#F8FAFC' : '#060911';
 
   const iframeRef = useRef(null);
   const [hasMountedOnce, setHasMountedOnce] = useState(false);
@@ -133,9 +137,23 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
       if (cw) {
         cw.postMessage({ type: 'SENTINEL_SAFE_INSETS', ...insets }, '*');
         cw.postMessage({ type: 'SENTINEL_EMBEDDED_ACTIVE', active: Boolean(activeFlag) }, '*');
+        cw.postMessage(
+          {
+            type: 'SENTINEL_THEME_CHANGE',
+            theme: resolvedTheme,
+            isDarkMode: isDarkMode !== false,
+            isPinkMode: Boolean(isPinkMode)
+          },
+          '*'
+        );
       }
     } catch (_) {}
   };
+
+  useEffect(() => {
+    if (!hasMountedOnce) return;
+    pushInsetsAndStateToIframe(visible);
+  }, [resolvedTheme, isDarkMode, isPinkMode, hasMountedOnce]);
 
   useEffect(() => {
     if (hideTimerRef.current) {
@@ -245,13 +263,13 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
         width: '100%',
         height: '100%',
         zIndex: 9999,
-        backgroundColor: '#030712',
+        backgroundColor: modalBackdropBg,
         opacity: isEntered ? 1 : 0,
-        transform: isEntered ? 'scale(1) translateY(0px)' : 'scale(0.975) translateY(12px)',
+        transform: isEntered ? 'none' : 'scale(0.975) translateY(12px)',
         visibility: visible || isVisibleOnDom ? 'visible' : 'hidden',
         pointerEvents: visible ? 'auto' : 'none',
         transition: 'opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
-        willChange: 'opacity, transform',
+        willChange: isEntered ? 'auto' : 'opacity, transform',
         overflow: 'hidden'
       }}
     >
@@ -267,7 +285,7 @@ export const SentinelMedEmbeddedModal = ({ visible, onClose }) => {
           border: 'none',
           margin: 0,
           padding: 0,
-          backgroundColor: '#030712',
+          backgroundColor: modalBackdropBg,
           display: 'block'
         }}
         allow="geolocation; clipboard-read; clipboard-write"

@@ -533,18 +533,69 @@ export function subscribeTenantTelemetryRtdb(
 }
 
 /**
+ * Marca como desconectada/finalizada la sesión de geolocalización web (`geo.sistemasentinel.cl`)
+ * de un pre-despacho o despacho cerrado, deteniendo de inmediato cualquier página que haya quedado abierta
+ * e impidiendo re-escrituras posteriores por reglas de RTDB y Firestore.
+ */
+export async function terminateAlertanteGeoSessionCrossSystem(rtdb, db, serviceId) {
+  const cleanSvc = String(serviceId || '').trim();
+  const lowerSvc = cleanSvc.toLowerCase();
+  if (
+    !cleanSvc ||
+    lowerSvc === 'draft-session' ||
+    lowerSvc === 'direct_alert' ||
+    lowerSvc === 'sin_id' ||
+    lowerSvc.startsWith('draft-')
+  ) {
+    return false;
+  }
+
+  const nowMs = Date.now();
+  const tasks = [];
+
+  if (rtdb) {
+    tasks.push(
+      rtdbSet(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.alertante(cleanSvc)), {
+        idServicio: cleanSvc,
+        estado: 'desconectado',
+        desconectado: true,
+        finalizado: true,
+        closedAt: nowMs,
+        updatedAt: nowMs
+      }).catch(() => {})
+    );
+  }
+
+  if (db) {
+    tasks.push(
+      updateDoc(doc(db, 'geolocalizaciones_alertantes', cleanSvc), {
+        estado: 'desconectado',
+        desconectado: true,
+        finalizadoAt: nowMs,
+        _metaTimestamp: nowMs
+      }).catch(() => {})
+    );
+  }
+
+  if (tasks.length > 0) {
+    await Promise.all(tasks);
+  }
+  return true;
+}
+
+/**
  * Limpia nodos RTDB efímeros cuando finaliza un servicio.
  */
 export async function cleanupServiceTelemetryRtdb(
   rtdb,
-  { serviceId = '', remainingActiveServicesCount = 0, vehiclesMap = {}, bomberosMap = {} } = {}
+  { serviceId = '', remainingActiveServicesCount = 0, vehiclesMap = {}, bomberosMap = {}, db = null } = {}
 ) {
   if (!rtdb) return false;
   const cleanSvc = String(serviceId || '').trim();
   const tasks = [];
 
   if (cleanSvc) {
-    tasks.push(rtdbRemove(rtdbRef(rtdb, SENTINEL_RTDB_PATHS.alertante(cleanSvc))).catch(() => {}));
+    tasks.push(terminateAlertanteGeoSessionCrossSystem(rtdb, db, cleanSvc).catch(() => {}));
   }
 
   if (remainingActiveServicesCount <= 0) {
@@ -1451,6 +1502,7 @@ export async function releasePersonnelEnServicioForClosedDispatch(
   } catch (_) {}
 
   const ids = Array.from(targetDocIds).filter(Boolean);
+  await terminateAlertanteGeoSessionCrossSystem(rtdb, db, rawId).catch(() => {});
   if (ids.length === 0) {
     return { ok: true, releasedIds: [] };
   }

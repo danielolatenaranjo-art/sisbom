@@ -137,6 +137,7 @@ export const LicenseActivationView = ({
     if (isAndroidNativeRuntime) {
       const modeMap = {
         SENTINELNAV: 'NAV',
+        SENTINELSCI: 'SCI',
         SENTINELMED: 'MED',
         SENTINELCREW: 'CREW'
       };
@@ -171,16 +172,38 @@ export const LicenseActivationView = ({
       style={styles.container}
     >
       <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
-        {/* Tarjeta Unificada #login-box (Sin título ni subtítulo en Paso 1) */}
+        {/* Tarjeta Unificada #login-box (Sin título ni subtítulo en Paso 1; oculta backdrop-filter mientras corre el video intro) */}
         <View
-          dataSet={{ rbCard: '1' }}
+          dataSet={introMode && clampedReveal < 0.05 ? undefined : { rbCard: '1' }}
           style={[
             styles.loginBoxCard,
-            introMode && {
-              backgroundColor: `rgba(15, 23, 42, ${(0.85 * clampedReveal).toFixed(3)})`,
-              borderColor: `rgba(30, 41, 59, ${(0.8 * clampedReveal).toFixed(3)})`,
-              shadowOpacity: 0.65 * clampedReveal
-            }
+            introMode &&
+              (clampedReveal < 0.02
+                ? {
+                    backgroundColor: 'transparent',
+                    borderColor: 'transparent',
+                    borderWidth: 0,
+                    shadowOpacity: 0,
+                    elevation: 0,
+                    ...(Platform.OS === 'web'
+                      ? {
+                          backdropFilter: 'none',
+                          WebkitBackdropFilter: 'none',
+                          boxShadow: 'none'
+                        }
+                      : {})
+                  }
+                : {
+                    backgroundColor: `rgba(14, 18, 30, ${(0.58 * clampedReveal).toFixed(3)})`,
+                    borderColor: `rgba(255, 255, 255, ${(0.15 * clampedReveal).toFixed(3)})`,
+                    shadowOpacity: 0.65 * clampedReveal,
+                    ...(Platform.OS === 'web'
+                      ? {
+                          backdropFilter: `blur(${(24 * clampedReveal).toFixed(1)}px) saturate(${Math.round(100 + 80 * clampedReveal)}%)`,
+                          WebkitBackdropFilter: `blur(${(24 * clampedReveal).toFixed(1)}px) saturate(${Math.round(100 + 80 * clampedReveal)}%)`
+                        }
+                      : {})
+                  })
           ]}
         >
           {/* Logo superior transparente LOGO.png (Sin círculo) */}

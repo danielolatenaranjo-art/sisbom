@@ -916,6 +916,34 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
             freedIds.join(", ")
           );
         }
+
+        // 4. Apagar de inmediato cualquier página web `geo.sistemasentinel.cl` abierta para este pre-despacho/despacho
+        try {
+          const rtdb = admin.database();
+          await Promise.all([
+            rtdb
+              .ref(`telemetria/alertantes/${dispatchId}`)
+              .set({
+                idServicio: dispatchId,
+                estado: "desconectado",
+                desconectado: true,
+                finalizado: true,
+                closedAt: closeNowMs,
+                updatedAt: closeNowMs
+              })
+              .catch(() => {}),
+            db
+              .collection("geolocalizaciones_alertantes")
+              .doc(dispatchId)
+              .update({
+                estado: "desconectado",
+                desconectado: true,
+                finalizadoAt: closeNowMs,
+                _metaTimestamp: closeNowMs
+              })
+              .catch(() => {})
+          ]);
+        } catch (_) {}
       } catch (cleanupErr) {
         console.warn(`[Dispatch Closed Cleanup Warning] ${dispatchId}:`, cleanupErr?.message || cleanupErr);
       }
@@ -2015,6 +2043,9 @@ async function sendPushToSosCommunityUsers({
     const validFcm = isValidFcmRegistrationToken(rawFcm)
       ? rawFcm
       : (isValidFcmRegistrationToken(rawDevice) ? rawDevice : "");
+    const extraFcmList = Array.isArray(u.tokensFcm)
+      ? u.tokensFcm.map((t) => String(t || "").trim()).filter((t) => isValidFcmRegistrationToken(t))
+      : [];
 
     if (cleanApns || lowerDevice === "ios") {
       const key = cleanApns ? `apns:${cleanApns}` : (validFcm ? `fcm:${validFcm}` : "");
@@ -2026,8 +2057,12 @@ async function sendPushToSosCommunityUsers({
           fcmTok: validFcm
         });
       }
-    } else if (validFcm) {
-      androidTokensSet.add(validFcm);
+      extraFcmList.forEach((tok) => {
+        if (tok !== validFcm) androidTokensSet.add(tok);
+      });
+    } else {
+      if (validFcm) androidTokensSet.add(validFcm);
+      extraFcmList.forEach((tok) => androidTokensSet.add(tok));
     }
   }
 
@@ -2365,7 +2400,13 @@ exports.enviarAlertaComunidadSos = onDocumentWritten(
         idAlerta: alertaId,
         tipoAlerta: tipo,
         severidad: severidad || (isEvac ? "CRITICA" : "ALTA"),
-        idServicio: String(after.idServicio || "")
+        idServicio: String(after.idServicio || ""),
+        titulo: rawTitulo,
+        mensaje,
+        instrucciones,
+        puntoSeguroNombre,
+        sectoresDestino: JSON.stringify(sectoresUpper.length > 0 ? sectoresUpper : ["TODOS"]),
+        alertCreatedAt: String(after.createdAt || Date.now())
       }
     });
 

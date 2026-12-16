@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-nati
 import { LinearGradient } from 'expo-linear-gradient';
 import { CheckCircle, XCircle, X } from 'lucide-react-native';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
+import { formatAttendanceIdShort, normalizeCoreReviewState } from '../../shared/sentinelCore';
 
 export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
   const lastItemRef = useRef(rawItem);
@@ -50,8 +51,10 @@ export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
 
   const obacDisplay = formatPersonDisplay(item.obac, 'NO ESPECIFICADO');
   const listaPorDisplay = formatPersonDisplay(item.listaPasadaPor || item.listaPor, 'AYUDANTE');
-  const aprobadoPorClean = formatPersonDisplay(item.aprobadoPor, '');
-  const isApproved = aprobadoPorClean.length > 0;
+  const aprobadoCapitaniaClean = formatPersonDisplay(item.aprobadoCapitaniaPor, '');
+  const aprobadoPorClean = formatPersonDisplay(item.aprobadoComandanciaPor || item.aprobadoPor, '');
+  const revState = normalizeCoreReviewState(item);
+  const isApproved = revState === 'APROBADO' && aprobadoPorClean.length > 0;
 
   const statusText = (() => {
     switch (rawSt) {
@@ -77,8 +80,9 @@ export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
   const formatShortListId = (rawVal) => {
     const clean = String(rawVal || '').replace(/^['"#\s]+|['"\s]+$/g, '').trim();
     if (!clean) return '1';
-    // Si viene en formato anual de V2/V3 como "20260001" o "2026-0001", extraer solo el número correlativo (ej: "1")
-    const yearMatch = clean.match(/^(?:19|20)\d{2}[-_]?(\d+)$/);
+    const shortParsed = formatAttendanceIdShort(clean);
+    if (shortParsed && /^\d+$/.test(shortParsed)) return shortParsed;
+    const yearMatch = clean.match(/^(?:19|20)\d{2}(?:[-_]C\d+)?[-_]?(\d+)$/i);
     if (yearMatch && yearMatch[1]) {
       const seq = parseInt(yearMatch[1], 10);
       return Number.isFinite(seq) && seq > 0 ? String(seq) : yearMatch[1];
@@ -195,15 +199,33 @@ export const AttendanceDetailModal = ({ visible, item: rawItem, onClose }) => {
                 </Text>
               </View>
 
-              {/* Aprobado por (Solo se muestra si la lista ya fue aprobada) */}
+              {/* Visación Capitanía y Aprobación Comandancia */}
+              {aprobadoCapitaniaClean ? (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>VISADO CAPITANÍA:</Text>
+                  <Text style={[styles.infoValue, { color: '#38bdf8' }]}>
+                    {aprobadoCapitaniaClean}
+                  </Text>
+                </View>
+              ) : null}
+
               {isApproved ? (
                 <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>APROBADO POR:</Text>
+                  <Text style={styles.infoLabel}>APROBADO CMD.:</Text>
                   <Text style={[styles.infoValue, { color: '#34d399' }]}>
                     {aprobadoPorClean}
                   </Text>
                 </View>
-              ) : null}
+              ) : (
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>REVISIÓN:</Text>
+                  <Text style={[styles.infoValue, { color: '#fbbf24' }]}>
+                    {revState === 'PENDIENTE_COMANDANCIA'
+                      ? 'EN REVISIÓN COMANDANCIA'
+                      : 'EN REVISIÓN CAPITANÍA'}
+                  </Text>
+                </View>
+              )}
 
               {/* Detalle / Observación */}
               <View style={styles.detailSection}>

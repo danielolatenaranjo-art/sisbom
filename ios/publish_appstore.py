@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.8"
-TARGET_BUILD_NUMBER = "3055"
+TARGET_VERSION = "3.3.10"
+TARGET_BUILD_NUMBER = "3057"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.8:\n"
-    "- Edición directa de Alertas del Muro de Comunicaciones y Órdenes del Día.\n"
-    "- Interfaz Liquid Glass optimizada con desenfoque instantáneo a 120 FPS en todas las tarjetas, modales y barra lateral.\n"
-    "- Transición gradual fluida entre Modo Oscuro y Modo Claro, cambio instantáneo entre ciclos de asistencia y mejoras generales de rendimiento."
+    "SENTINEL V.3.3.10:\n"
+    "- Solicitud deslizante de despacho por claves radiales con mapa interactivo, GPS en vivo y adjunto de fotografías.\n"
+    "- Controles deslizantes de seguridad en Timbre y Apertura de Puerta para prevenir activaciones accidentales.\n"
+    "- Integración de módulos tácticos SENTINEL SCI y SENTINEL MED con logos oficiales y sincronización instantánea de ubicación GPS con Central de Alarmas."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -483,9 +483,9 @@ def main():
         print(f"   🔐 usesNonExemptEncryption=False -> HTTP {st_enc}")
 
         tf_whats_new = (
-            f"SENTINEL ONE V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
-            "Visualización conjunta de asistencia del ciclo en curso y ciclo anterior del 1 al 8 de diciembre (VOTA / CARGO + historial por ciclo), "
-            "sincronización Delta ultra ligera sin consumo innecesario de lecturas y audio al 100%."
+            f"SENTINEL V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
+            "Solicitud deslizante de despacho por claves con GPS en vivo y fotos, controles deslizantes en Timbre y Apertura de Puerta, "
+            "módulos integrados SENTINEL SCI y MED con logos oficiales, recepción instantánea de ubicación GPS desde Central y audio al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
         existing_locales = {}

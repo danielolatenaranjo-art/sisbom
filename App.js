@@ -273,10 +273,29 @@ export default function App() {
     setTimeout(() => setBgStage('login'), 650);
   };
 
+  const isLightStatusBarActive = Boolean(
+    !isBooting && authorized && isAuthenticated && !isDarkMode && !isPinkMode
+  );
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.AndroidApp?.setStatusBarLightAppearance?.(isLightStatusBarActive);
+        window.SentinelAndroidBridge?.setStatusBarLightAppearance?.(isLightStatusBarActive);
+        if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+          window.webkit.messageHandlers.iOSApp.postMessage({
+            action: 'setStatusBarLightAppearance',
+            isLight: isLightStatusBarActive
+          });
+        }
+      }
+    } catch (_) {}
+  }, [isLightStatusBarActive]);
+
   return (
     <View style={styles.container}>
       <StatusBar
-        style={!isBooting && authorized && isAuthenticated && !isDarkMode && !isPinkMode ? 'dark' : 'light'}
+        style={isLightStatusBarActive ? 'dark' : 'light'}
         translucent
         backgroundColor="transparent"
       />

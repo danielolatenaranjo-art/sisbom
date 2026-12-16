@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UIKit
 import WebKit
 import UserNotifications
@@ -75,6 +76,8 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private(set) var isTracking: Bool = false
     private(set) var isStandbyKeepAlive: Bool = false
+    private var isDispatchRequestWatching: Bool = false
+    private var pendingOneShotGps: Bool = false
     private var activeServiceId: String?
     private var activeUserId: String?
     private var activeNombre: String?
@@ -320,7 +323,9 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         isStandbyKeepAlive = false
         activeServiceId = nil
         activeUserId = nil
-        manager.stopUpdatingLocation()
+        if !isDispatchRequestWatching && !pendingOneShotGps {
+            manager.stopUpdatingLocation()
+        }
         manager.stopMonitoringSignificantLocationChanges()
         manager.showsBackgroundLocationIndicator = false
         if let uid = oldUserId, !uid.isEmpty {
@@ -328,7 +333,64 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private func emitLocationToWebView(_ loc: CLLocation) {
+        let lat = loc.coordinate.latitude
+        let lng = loc.coordinate.longitude
+        let acc = max(5.0, loc.horizontalAccuracy)
+        let spd = max(0.0, loc.speed)
+        let hdg = max(0.0, loc.course)
+        DispatchQueue.main.async {
+            guard let wv = AppDelegate.sharedWebView else { return }
+            let js = """
+            (function() {
+                try {
+                    var detail = { lat: \(lat), lng: \(lng), accuracy: \(acc), speed: \(spd), heading: \(hdg), updatedAt: Date.now() };
+                    window.__SENTINEL_LAST_NATIVE_GPS__ = detail;
+                    window.dispatchEvent(new CustomEvent('sentinelNativeGpsFix', { detail: detail }));
+                } catch (e) {}
+            })();
+            """
+            wv.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func requestOneShotGps() {
+        if let cached = manager.location, abs(cached.timestamp.timeIntervalSinceNow) < 20 {
+            emitLocationToWebView(cached)
+        }
+        pendingOneShotGps = true
+        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.startUpdatingLocation()
+    }
+
+    func startDispatchRequestGps() {
+        isDispatchRequestWatching = true
+        if let cached = manager.location {
+            emitLocationToWebView(cached)
+        }
+        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.distanceFilter = 4.0
+        manager.startUpdatingLocation()
+    }
+
+    func stopDispatchRequestGps() {
+        isDispatchRequestWatching = false
+        pendingOneShotGps = false
+        if !isTracking {
+            manager.stopUpdatingLocation()
+        }
+    }
+
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        if let latest = locations.last, (isDispatchRequestWatching || pendingOneShotGps) {
+            emitLocationToWebView(latest)
+            if pendingOneShotGps {
+                pendingOneShotGps = false
+                if !isTracking && !isDispatchRequestWatching {
+                    manager.stopUpdatingLocation()
+                }
+            }
+        }
         let defaults = UserDefaults.standard
         let isAirplane = defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "SILENCIO_ABSOLUTO")
         let enServicio = (defaults.string(forKey: "USER_EN_SERVICIO") ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -942,15 +1004,15 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    func playEvacuationLoop() {
+    func playEvacuationLoop(ignoreGuards: Bool = false) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in
-                self?.playEvacuationLoop()
+                self?.playEvacuationLoop(ignoreGuards: ignoreGuards)
             }
             return
         }
         let defaults = UserDefaults.standard
-        if defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "IS_CENTRAL_ACTIVE") {
+        if !ignoreGuards && (defaults.bool(forKey: "MODO_AVION") || defaults.bool(forKey: "IS_CENTRAL_ACTIVE")) {
             return
         }
         if let active = audioPlayer, active.isPlaying, lastPlayedSoundKey == "evacuacion", active.numberOfLoops < 0 {
@@ -4057,7 +4119,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = currentSafeInsets()
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.8"
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.10"
 
         let bootJs = """
         (function() {
@@ -4350,6 +4412,19 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                     )
                 }
             }
+        case "setStatusBarLightAppearance":
+            let isLight = (dict["isLight"] as? Bool) ?? (AppDelegate.stringFromAny(dict["isLight"]).lowercased() == "true")
+            DispatchQueue.main.async {
+                IOSStatusBarThemeStore.shared.isLightBackground = isLight
+                for scene in UIApplication.shared.connectedScenes {
+                    if let ws = scene as? UIWindowScene {
+                        for win in ws.windows {
+                            win.overrideUserInterfaceStyle = isLight ? .light : .dark
+                            win.rootViewController?.setNeedsStatusBarAppearanceUpdate()
+                        }
+                    }
+                }
+            }
         case "switchEcosystemAppMode":
             let rawMode = AppDelegate.stringFromAny(dict["mode"], fallback: "ONE").uppercased()
             let sosKey = AppDelegate.stringFromAny(dict["sosKey"]).uppercased()
@@ -4412,7 +4487,9 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             }
         case "playEvacuationAlarm":
             IOSSoundPlayer.shared.playEvacuationLoop()
-        case "stopEvacuationAlarm":
+        case "startSosEvacuationAlarm":
+            IOSSoundPlayer.shared.playEvacuationLoop(ignoreGuards: true)
+        case "stopEvacuationAlarm", "stopSosEvacuationAlarm":
             IOSSoundPlayer.shared.stop()
         case "playSound":
             let soundName = (dict["soundName"] as? String) ?? "despacho"
@@ -4428,6 +4505,12 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             }
         case "stopSound":
             IOSSoundPlayer.shared.stop()
+        case "requestOneShotGps":
+            IOSLocationService.shared.requestOneShotGps()
+        case "startDispatchRequestGps":
+            IOSLocationService.shared.startDispatchRequestGps()
+        case "stopDispatchRequestGps":
+            IOSLocationService.shared.stopDispatchRequestGps()
         case "vibrate":
             IOSSoundPlayer.shared.vibrateEmergency()
         case "syncStorageCache":
@@ -4894,7 +4977,7 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = SentinelWebBridge.currentSafeInsets()
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.8"
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.10"
 
         let bootJs = """
         (function() {
@@ -4965,15 +5048,21 @@ struct SentinelWebViewContainer: UIViewRepresentable {
     func updateUIView(_ uiView: WKWebView, context: Context) {}
 }
 
+final class IOSStatusBarThemeStore: ObservableObject {
+    static let shared = IOSStatusBarThemeStore()
+    @Published var isLightBackground: Bool = false
+}
+
 @main
 struct SisBomApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var statusBarTheme = IOSStatusBarThemeStore.shared
 
     var body: some Scene {
         WindowGroup {
             SentinelWebViewContainer()
                 .ignoresSafeArea()
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(statusBarTheme.isLightBackground ? .light : .dark)
         }
     }
 }
