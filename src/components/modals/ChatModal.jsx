@@ -17,6 +17,7 @@ import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
 import { SentinelBackground } from '../common/SentinelBackground';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
+import { FoldSendButton } from '../reactbits/ReactBitsKit';
 import {
   parseCanonicalChatMessages,
   formatShortPersonName
@@ -266,17 +267,11 @@ export const ChatModal = ({ visible, onClose }) => {
     };
   }, [visible]);
 
-  // Al abrir el chat interno, registrar conforme automáticamente
+  // Al abrir el chat interno, registrar conforme y visto con timestamp automáticamente
   useEffect(() => {
-    if (visible && !isSciChat && currentChat?.idAlerta && user?.idRadial) {
-      const confList = String(currentChat.conforme || '')
-        .split(',')
-        .map((s) => s.trim().toUpperCase())
-        .filter(Boolean);
-      const myRad = String(user.idRadial).trim().toUpperCase();
-      if (!confList.includes(myRad)) {
-        registerConforme(currentChat.idAlerta, myRad);
-      }
+    if (visible && !isSciChat && currentChat?.idAlerta && (user?.idRadial || user?.idRegistro)) {
+      const myRad = String(user?.idRadial || '').trim().toUpperCase();
+      registerConforme(currentChat, myRad);
     }
   }, [visible, isSciChat, currentChat?.idAlerta, currentChat?.mensajeAlerta]);
 
@@ -553,14 +548,13 @@ export const ChatModal = ({ visible, onClose }) => {
               onSubmitEditing={handleSend}
               returnKeyType="send"
             />
-            <TouchableOpacity
-              style={[styles.sendBtn, !inputText.trim() && styles.sendBtnDisabled]}
+            <FoldSendButton
               onPress={handleSend}
               disabled={!inputText.trim() || sending}
-              activeOpacity={0.8}
-            >
-              <Send size={17} color="#ffffff" />
-            </TouchableOpacity>
+              sending={sending}
+              size={44}
+              borderRadius={14}
+            />
           </View>
         </View>
       </KeyboardAvoidingView>

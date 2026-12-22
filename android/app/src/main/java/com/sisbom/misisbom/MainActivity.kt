@@ -79,6 +79,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
@@ -88,6 +89,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -103,6 +105,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.TimeUnit
 
 // ============================================================================
 // EXTENSIONES SEGURAS PARA DOCUMENT SNAPSHOT (EVITA CRASH POR TIPOS EN FIRESTORE)
@@ -216,34 +219,63 @@ object PlayedSoundsTracker {
     }
 }
 
-object TimeValidation {
-    private const val MAX_AGE_MS = 5 * 60 * 1000L // 5 minutos máximo
+fun DocumentSnapshot.isCanonicalDispatchClosed(): Boolean {
+    return try {
+        if (!this.exists()) return true
+        if (this.safeBool("cerrado", false)) return true
+        val finalizadoAt = (this.get("finalizadoAt") as? Number)?.toLong()
+            ?: this.safeString("finalizadoAt").toLongOrNull()
+            ?: 0L
+        if (finalizadoAt > 0L) return true
+        val opFinal = this.safeString("operadorFinal").trim()
+        if (opFinal.isNotEmpty() && !opFinal.equals("null", ignoreCase = true) && !opFinal.equals("<null>", ignoreCase = true)) {
+            return true
+        }
+        val estadoUpper = this.safeString("estado").trim().uppercase(Locale.ROOT)
+        estadoUpper in setOf(
+            "CERRADO",
+            "CERRADA",
+            "FINALIZADO",
+            "FINALIZADA",
+            "CANCELADO",
+            "CANCELADA",
+            "TERMINADO",
+            "TERMINADA",
+            "ANULADO",
+            "ANULADA"
+        )
+    } catch (_: Throwable) {
+        false
+    }
+}
 
-    fun isTooOld(
+object TimeValidation {
+    const val MAX_AGE_MS = 5 * 60 * 1000L // 5 minutos máximo general
+    const val MAX_FRESH_SOUND_AGE_MS = 2 * 60 * 1000L // 2 minutos máximo para sonar alarma audible; pasado eso es retardo por mala señal
+
+    fun extractDispatchEpochMs(
         fechaDespacho: String?,
         horaDespacho: String?,
         createdAt: Any?,
         timestampMs: Long? = null
-    ): Boolean {
-        val now = System.currentTimeMillis()
-
+    ): Long? {
         if (timestampMs != null && timestampMs > 1_000_000_000_000L) {
-            return (now - timestampMs) > MAX_AGE_MS
+            return timestampMs
         }
 
         when (createdAt) {
-            is Long -> if (createdAt > 1_000_000_000_000L) return (now - createdAt) > MAX_AGE_MS
+            is Long -> if (createdAt > 1_000_000_000_000L) return createdAt
             is Number -> {
                 val v = createdAt.toLong()
-                if (v > 1_000_000_000_000L) return (now - v) > MAX_AGE_MS
+                if (v > 1_000_000_000_000L) return v
             }
             is com.google.firebase.Timestamp -> {
-                return (now - createdAt.toDate().time) > MAX_AGE_MS
+                return createdAt.toDate().time
             }
             is String -> {
                 val asLong = createdAt.trim().toLongOrNull()
                 if (asLong != null && asLong > 1_000_000_000_000L) {
-                    return (now - asLong) > MAX_AGE_MS
+                    return asLong
                 }
                 try {
                     val sdfIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
@@ -252,7 +284,7 @@ object TimeValidation {
                     val cleanIso = createdAt.substringBefore(".").substringBefore("Z")
                     val parsed = sdfIso.parse(cleanIso)
                     if (parsed != null) {
-                        return (now - parsed.time) > MAX_AGE_MS
+                        return parsed.time
                     }
                 } catch (_: Exception) {}
             }
@@ -260,12 +292,12 @@ object TimeValidation {
 
         val horaLong = horaDespacho?.trim()?.toLongOrNull()
         if (horaLong != null && horaLong > 1_000_000_000_000L) {
-            return (now - horaLong) > MAX_AGE_MS
+            return horaLong
         }
 
         if (!fechaDespacho.isNullOrBlank() && !horaDespacho.isNullOrBlank()) {
-            val cleanFecha = fechaDespacho.trim()
-            val cleanHora = horaDespacho.trim()
+            val cleanFecha = fechaDespacho.trim().removePrefix("'")
+            val cleanHora = horaDespacho.trim().removePrefix("'")
             val formats = listOf(
                 "dd/MM/yyyy HH:mm:ss",
                 "dd/MM/yyyy HH:mm",
@@ -279,12 +311,27 @@ object TimeValidation {
                     val sdf = SimpleDateFormat(fmt, Locale.getDefault())
                     val date = sdf.parse("$cleanFecha $cleanHora")
                     if (date != null) {
-                        return (now - date.time) > MAX_AGE_MS
+                        return date.time
                     }
                 } catch (_: Exception) {}
             }
         }
 
+        return null
+    }
+
+    fun isTooOld(
+        fechaDespacho: String?,
+        horaDespacho: String?,
+        createdAt: Any?,
+        timestampMs: Long? = null,
+        maxAgeMs: Long = MAX_FRESH_SOUND_AGE_MS
+    ): Boolean {
+        val now = System.currentTimeMillis()
+        val epoch = extractDispatchEpochMs(fechaDespacho, horaDespacho, createdAt, timestampMs)
+        if (epoch != null) {
+            return (now - epoch) > maxAgeMs
+        }
         return false
     }
 }
@@ -1399,10 +1446,13 @@ object NotificationHelper {
             db.collection("despachos").document(dispatchId).get().addOnSuccessListener { doc ->
                 try {
                     if (doc != null && doc.exists()) {
-                        val opFinal = doc.safeString("operadorFinal")
-                        val estadoDoc = doc.safeString("estado").uppercase(Locale.ROOT)
-                        val cerrado = doc.safeBool("cerrado") || estadoDoc == "CERRADO"
-                        if (opFinal.isNotEmpty() || cerrado) return@addOnSuccessListener
+                        if (doc.isCanonicalDispatchClosed()) return@addOnSuccessListener
+                        val createdRepeat = doc.get("createdAt") ?: doc.get("timestamp") ?: doc.get("horaCreacion")
+                        val fechaRepeat = doc.safeString("fechaDespacho").ifEmpty { doc.safeString("fecha") }
+                        val horaRepeat = doc.safeString("horaDespacho").ifEmpty { doc.safeString("hora") }
+                        if (TimeValidation.isTooOld(fechaRepeat, horaRepeat, createdRepeat, maxAgeMs = TimeValidation.MAX_AGE_MS)) {
+                            return@addOnSuccessListener
+                        }
 
                         val asistentes = (doc.get("asistentes") as? List<*>) ?: emptyList<Any>()
                         val noAsistentes = (doc.get("noAsistentes") as? List<*>) ?: emptyList<Any>()
@@ -1479,9 +1529,7 @@ object NotificationHelper {
             db.collection("despachos").document(dispatchId).get().addOnSuccessListener { doc ->
                 try {
                     if (doc != null && doc.exists()) {
-                        val opFinal = doc.safeString("operadorFinal")
-                        val estadoDoc = doc.safeString("estado").uppercase(Locale.ROOT)
-                        if (opFinal.isNotEmpty() || estadoDoc == "CERRADO" || doc.safeBool("cerrado")) return@addOnSuccessListener
+                        if (doc.isCanonicalDispatchClosed()) return@addOnSuccessListener
 
                         val uServicio = (doc.get("unidadesEnServicio") ?: doc.get("unidades")) as? Map<*, *>
                         val uData = uServicio?.get(unitName) as? Map<*, *> ?: return@addOnSuccessListener
@@ -1819,7 +1867,34 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             return
         }
 
+        if (type == "DISPATCH_CLOSED") {
+            val closedId = (data["dispatchId"] ?: payloadId ?: "").trim()
+            if (closedId.isNotEmpty()) {
+                NotificationHelper.cancelRepeatForDispatch(closedId)
+                // Si el bombero NUNCA recibió el despacho original mientras estuvo activo por falta de señal,
+                // vibrar únicamente y entregar aviso de retardo por mala señal (JAMÁS sonar alarma).
+                if (!prefs.getBoolean("IS_CENTRAL_ACTIVE", false) && !PlayedSoundsTracker.hasPlayed(applicationContext, closedId)) {
+                    PlayedSoundsTracker.markPlayed(applicationContext, closedId)
+                    val closedClave = (clave ?: data["key"] ?: "Emergencia").trim()
+                    val closedBodyBase = (data["body"] ?: data["direccion"] ?: data["lugar"] ?: "Servicio finalizado").trim()
+                    NotificationHelper.sendNotification(
+                        context = applicationContext,
+                        title = "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
+                        body = "Servicio finalizado — Despacho $closedClave recibido con retardo por mala señal: $closedBodyBase",
+                        isCritical = false,
+                        customSoundRes = null,
+                        dispatchId = null,
+                        forceMaxVolume = false,
+                        forceVibrateOnly = true,
+                        skipSoundBecauseAlreadyPlayed = false
+                    )
+                }
+            }
+            return
+        }
+
         var isLateDispatch = false
+        var isAlreadyFinalizedDispatch = false
         if (type == "DISPATCH" || type == "DISPATCH_UPDATE") {
             // Si el usuario se encuentra de Operador Central activo, NO hacer sonar el teléfono ni abrir pantalla de asistencia
             if (prefs.getBoolean("IS_CENTRAL_ACTIVE", false)) {
@@ -1831,9 +1906,60 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             val fechaDespacho = data["fechaDespacho"]
             val horaDespacho = data["horaDespacho"]
             val createdAt = data["createdAt"] ?: data["timestamp"]
-            if (TimeValidation.isTooOld(fechaDespacho, horaDespacho, createdAt)) {
-                Log.w("FCM", "Despacho recibido tardíamente (> 5 min): solo vibrar y mostrar notificación: $payloadId")
+            val estadoPayload = (data["estado"] ?: "").trim().uppercase(Locale.ROOT)
+            val finalizadoPayload = (data["finalizadoAt"] ?: "").trim().toLongOrNull() ?: 0L
+            val opFinalPayload = (data["operadorFinal"] ?: "").trim()
+            if (
+                finalizadoPayload > 0L ||
+                (opFinalPayload.isNotEmpty() && !opFinalPayload.equals("null", ignoreCase = true)) ||
+                estadoPayload in setOf("CERRADO", "CERRADA", "FINALIZADO", "FINALIZADA", "CANCELADO", "CANCELADA", "TERMINADO", "ANULADO")
+            ) {
+                isAlreadyFinalizedDispatch = true
                 isLateDispatch = true
+            }
+
+            // Detectar retardo en tránsito de FCM por mala cobertura celular (> 45s en cola del operador móvil)
+            val sentTimeMs = remoteMessage.sentTime
+            val nowMs = System.currentTimeMillis()
+            if (sentTimeMs > 1_000_000_000_000L && (nowMs - sentTimeMs) > 45_000L) {
+                Log.w("FCM", "Push recibido con retardo de red móvil (${nowMs - sentTimeMs}ms): vibrar sin sonido ($payloadId)")
+                isLateDispatch = true
+            }
+
+            if (TimeValidation.isTooOld(fechaDespacho, horaDespacho, createdAt, maxAgeMs = TimeValidation.MAX_FRESH_SOUND_AGE_MS)) {
+                Log.w("FCM", "Despacho recibido con retardo (> 2 min): solo vibrar y mostrar retardo por mala señal: $payloadId")
+                isLateDispatch = true
+            }
+
+            // Verificación en vivo contra Firestore antes de emitir cualquier alarma audible:
+            // si el servicio ya fue finalizado o cancelado mientras el teléfono estuvo sin señal, JAMÁS debe sonar.
+            if (!payloadId.isNullOrBlank()) {
+                try {
+                    val dbCheck = MainActivity.getActiveFirestore(applicationContext)
+                    val docSnap = try {
+                        Tasks.await(
+                            dbCheck.collection("despachos").document(payloadId).get(Source.SERVER),
+                            2200L,
+                            TimeUnit.MILLISECONDS
+                        )
+                    } catch (_: Throwable) {
+                        try {
+                            Tasks.await(
+                                dbCheck.collection("despachos").document(payloadId).get(),
+                                900L,
+                                TimeUnit.MILLISECONDS
+                            )
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    if (docSnap != null && (!docSnap.exists() || docSnap.isCanonicalDispatchClosed())) {
+                        Log.w("FCM", "Despacho $payloadId ya se encuentra FINALIZADO en Firestore al llegar Push: solo vibrar + aviso de retardo")
+                        isAlreadyFinalizedDispatch = true
+                        isLateDispatch = true
+                        NotificationHelper.cancelRepeatForDispatch(payloadId)
+                    }
+                } catch (_: Throwable) {}
             }
         }
 
@@ -1895,17 +2021,26 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             played
         } else false
 
-        val effectiveTitle = if (isLateDispatch) "⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA" else title
-        val effectiveBody = if (isLateDispatch) "$title — $body" else body
+        if (isLateDispatch && !dispatchId.isNullOrBlank()) {
+            PlayedSoundsTracker.markPlayed(applicationContext, dispatchId)
+            NotificationHelper.cancelRepeatForDispatch(dispatchId)
+        }
+
+        val effectiveTitle = if (isLateDispatch) "⚠️ ALERTA CON RETARDO POR MALA SEÑAL" else title
+        val effectiveBody = when {
+            isAlreadyFinalizedDispatch -> "Servicio finalizado — $title ($body)"
+            isLateDispatch -> "Recibido con retardo por mala señal — $title ($body)"
+            else -> body
+        }
 
         NotificationHelper.sendNotification(
             context = applicationContext,
             title = effectiveTitle,
             body = effectiveBody,
             isCritical = isCritical && !isLateDispatch,
-            customSoundRes = customSoundRes,
+            customSoundRes = if (isLateDispatch) null else customSoundRes,
             chatId = chatId,
-            dispatchId = dispatchId,
+            dispatchId = if (isAlreadyFinalizedDispatch) null else dispatchId,
             alertId = alertId,
             forceMaxVolume = when {
                 isLateDispatch -> false
@@ -1916,7 +2051,7 @@ class MyFirebaseMessagingService : FirebaseMessagingService() {
             forceVibrateOnly = isLateDispatch,
             alertGrade = alertGrade,
             skipSoundBecauseAlreadyPlayed = alreadyPlayed,
-            claveForRepeat = clave
+            claveForRepeat = if (isLateDispatch) null else clave
         )
 
         // Despertar pantalla completa automáticamente si es despacho nuevo (< 5 min, en 0-9) o escalamiento, y no ha respondido aún
@@ -2093,6 +2228,7 @@ class DispatchForegroundService : Service() {
     private val sciSubcolListeners = mutableMapOf<String, ListenerRegistration>()
     private var serviceWakeLock: PowerManager.WakeLock? = null
     private val notifiedDispatches = mutableSetOf<String>()
+    private val previousActiveDispatchIds = mutableSetOf<String>()
     private val lastUnitConductorReq = mutableMapOf<String, Long>()
     private val lastUnitPersonalReq = mutableMapOf<String, Long>()
     private val lastDispatchClaves = mutableMapOf<String, String>()
@@ -2339,22 +2475,21 @@ class DispatchForegroundService : Service() {
                     if (e != null || snapshots == null) return@addSnapshotListener
 
                     val activeDocs = snapshots.documents.filter { doc ->
-                        val opFinal = doc.safeString("operadorFinal")
-                        val finalizadoAt = (doc.get("finalizadoAt") as? Number)?.toLong() ?: 0L
-                        val estado = doc.safeString("estado").uppercase(Locale.ROOT)
-                        val cerrado = doc.safeBool("cerrado") ||
-                            finalizadoAt > 0L ||
-                            estado == "CERRADO" ||
-                            estado == "CERRADA" ||
-                            estado == "FINALIZADO" ||
-                            estado == "FINALIZADA" ||
-                            estado == "CANCELADO" ||
-                            estado == "CANCELADA"
-                        opFinal.isEmpty() && !cerrado
+                        !doc.isCanonicalDispatchClosed()
                     }
+
+                    val currentActiveIds = activeDocs.map { it.id }.toSet()
+                    val closedIdsNow = previousActiveDispatchIds.filter { !currentActiveIds.contains(it) }
+                    for (closedId in closedIdsNow) {
+                        NotificationHelper.cancelRepeatForDispatch(closedId)
+                        PlayedSoundsTracker.markPlayed(applicationContext, closedId)
+                    }
+                    previousActiveDispatchIds.clear()
+                    previousActiveDispatchIds.addAll(currentActiveIds)
 
                     MainActivity.emitNativeDispatchesSnapshot(activeDocs)
                     if (activeDocs.isEmpty()) {
+                        SoundPlayer.stop(applicationContext)
                         val curSvc = (prefs.getString("USER_EN_SERVICIO", "0") ?: "0").trim()
                         val curSvcUp = curSvc.uppercase(Locale.ROOT)
                         val isSpecialSalida = curSvcUp == "10-9" || curSvcUp == "6-14" || curSvcUp == "6-13"
@@ -2418,18 +2553,18 @@ class DispatchForegroundService : Service() {
                                     val unidadesStr = unidadesList.joinToString(" / ")
                                     val soundRes = NotificationHelper.getSoundResForClave(applicationContext, clave)
                                     val baseBody = if (unidadesStr.isNotEmpty()) "$direccion\nUnidades: $unidadesStr" else direccion
-                                    val notifTitle = if (isLateInit) "⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA" else "DESPACHO: $clave"
-                                    val bodyText = if (isLateInit) "DESPACHO $clave — $baseBody" else baseBody
+                                    val notifTitle = if (isLateInit) "⚠️ ALERTA CON RETARDO POR MALA SEÑAL" else "DESPACHO: $clave"
+                                    val bodyText = if (isLateInit) "Recibido con retardo por mala señal — DESPACHO $clave: $baseBody" else baseBody
                                     NotificationHelper.sendNotification(
                                         context = applicationContext,
                                         title = notifTitle,
                                         body = bodyText,
                                         isCritical = !isLateInit,
-                                        customSoundRes = soundRes,
+                                        customSoundRes = if (isLateInit) null else soundRes,
                                         dispatchId = id,
                                         forceVibrateOnly = isLateInit,
                                         skipSoundBecauseAlreadyPlayed = false,
-                                        claveForRepeat = clave
+                                        claveForRepeat = if (isLateInit) null else clave
                                     )
 
                                     val userEstadoInit = (prefs.getString("USER_ESTADO", "0-9") ?: "0-9").trim().uppercase(Locale.ROOT)
@@ -2542,18 +2677,18 @@ class DispatchForegroundService : Service() {
 
                         val soundRes = NotificationHelper.getSoundResForClave(applicationContext, clave)
                         val baseBody = if (unidadesStr.isNotEmpty()) "$direccion\nUnidades: $unidadesStr" else direccion
-                        val notifTitle = if (isLateLive) "⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA" else "DESPACHO: $clave"
-                        val bodyText = if (isLateLive) "DESPACHO $clave — $baseBody" else baseBody
+                        val notifTitle = if (isLateLive) "⚠️ ALERTA CON RETARDO POR MALA SEÑAL" else "DESPACHO: $clave"
+                        val bodyText = if (isLateLive) "Recibido con retardo por mala señal — DESPACHO $clave: $baseBody" else baseBody
                         NotificationHelper.sendNotification(
                             context = applicationContext,
                             title = notifTitle,
                             body = bodyText,
                             isCritical = !isLateLive,
-                            customSoundRes = soundRes,
+                            customSoundRes = if (isLateLive) null else soundRes,
                             dispatchId = id,
                             forceVibrateOnly = isLateLive,
                             skipSoundBecauseAlreadyPlayed = alreadyPlayed,
-                            claveForRepeat = clave
+                            claveForRepeat = if (isLateLive) null else clave
                         )
 
                         // Levantar pantalla completa si el usuario está en 0-9, el despacho no es antiguo (> 5 min) y aún no ha sonado/respondido
@@ -2665,6 +2800,7 @@ class DispatchForegroundService : Service() {
                         val prevCTs = lastUnitConductorReq[key] ?: 0L
                         if (cTs > prevCTs && cTs > 0L) {
                             lastUnitConductorReq[key] = cTs
+                            val isLate1210 = (System.currentTimeMillis() - cTs) > 90_000L
                             if (isConductor && !isAlreadyAttending && !hasAlreadyDeclined) {
                                 val trackKey = "${key}_1210_$cTs"
                                 val alreadyPlayed = PlayedSoundsTracker.hasPlayed(applicationContext, trackKey)
@@ -2672,16 +2808,16 @@ class DispatchForegroundService : Service() {
                                 val claveSoundRes = NotificationHelper.getSoundResForClave(applicationContext, clave)
                                 NotificationHelper.sendNotification(
                                     context = applicationContext,
-                                    title = "SOLICITUD 12-10 ($uName)",
-                                    body = "Se solicita conductor para unidad $uName en $direccion",
-                                    isCritical = true,
-                                    customSoundRes = claveSoundRes,
+                                    title = if (isLate1210) "⚠️ ALERTA CON RETARDO POR MALA SEÑAL" else "SOLICITUD 12-10 ($uName)",
+                                    body = if (isLate1210) "Recibido con retardo — Se solicitó conductor (12-10) para $uName en $direccion" else "Se solicita conductor para unidad $uName en $direccion",
+                                    isCritical = !isLate1210,
+                                    customSoundRes = if (isLate1210) null else claveSoundRes,
                                     dispatchId = id,
-                                    forceMaxVolume = true,
-                                    forceVibrateOnly = (userEstado == "0-8"),
+                                    forceMaxVolume = if (isLate1210) false else true,
+                                    forceVibrateOnly = isLate1210 || (userEstado == "0-8"),
                                     skipSoundBecauseAlreadyPlayed = alreadyPlayed
                                 )
-                                if (userEstado == "0-9") {
+                                if (userEstado == "0-9" && !isLate1210) {
                                     NotificationHelper.scheduleRepeat1210or66(applicationContext, id, uName, true, clave)
                                 }
                             }
@@ -2692,6 +2828,7 @@ class DispatchForegroundService : Service() {
                         val prevPTs = lastUnitPersonalReq[key] ?: 0L
                         if (pTs > prevPTs && pTs > 0L) {
                             lastUnitPersonalReq[key] = pTs
+                            val isLate66 = (System.currentTimeMillis() - pTs) > 90_000L
                             if (!isAlreadyAttending && !hasAlreadyDeclined) {
                                 val trackKey = "${key}_66_$pTs"
                                 val alreadyPlayed = PlayedSoundsTracker.hasPlayed(applicationContext, trackKey)
@@ -2699,16 +2836,16 @@ class DispatchForegroundService : Service() {
                                 val claveSoundRes = NotificationHelper.getSoundResForClave(applicationContext, clave)
                                 NotificationHelper.sendNotification(
                                     context = applicationContext,
-                                    title = "SOLICITUD 6-6 ($uName)",
-                                    body = "Se solicita personal para unidad $uName en $direccion",
-                                    isCritical = true,
-                                    customSoundRes = claveSoundRes,
+                                    title = if (isLate66) "⚠️ ALERTA CON RETARDO POR MALA SEÑAL" else "SOLICITUD 6-6 ($uName)",
+                                    body = if (isLate66) "Recibido con retardo — Se solicitó personal (6-6) para $uName en $direccion" else "Se solicita personal para unidad $uName en $direccion",
+                                    isCritical = !isLate66,
+                                    customSoundRes = if (isLate66) null else claveSoundRes,
                                     dispatchId = id,
-                                    forceMaxVolume = true,
-                                    forceVibrateOnly = (userEstado == "0-8"),
+                                    forceMaxVolume = if (isLate66) false else true,
+                                    forceVibrateOnly = isLate66 || (userEstado == "0-8"),
                                     skipSoundBecauseAlreadyPlayed = alreadyPlayed
                                 )
-                                if (userEstado == "0-9") {
+                                if (userEstado == "0-9" && !isLate66) {
                                     NotificationHelper.scheduleRepeat1210or66(applicationContext, id, uName, false, clave)
                                 }
                             }
@@ -5250,6 +5387,10 @@ class MainActivity : ComponentActivity() {
                             val cachedTile = interceptAndCacheGoogleMapTile(url)
                             if (cachedTile != null) return cachedTile
                         }
+                        if ((request?.method ?: "GET").equals("GET", ignoreCase = true)) {
+                            val cachedAvatar = interceptAndCacheRemoteAvatarImage(url)
+                            if (cachedAvatar != null) return cachedAvatar
+                        }
                         return assetLoader.shouldInterceptRequest(url)
                     }
 
@@ -6375,6 +6516,126 @@ class MainActivity : ComponentActivity() {
         return match?.groupValues?.getOrNull(1)
     }
 
+    private fun sha256HexFast(input: String): String {
+        return try {
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(digest.size * 2)
+            for (b in digest) {
+                sb.append(String.format(Locale.US, "%02x", b))
+            }
+            sb.toString()
+        } catch (_: Exception) {
+            input.hashCode().toUInt().toString(16)
+        }
+    }
+
+    private fun isCacheableRemoteAvatarUri(uri: Uri): Boolean {
+        val scheme = (uri.scheme ?: "").lowercase(Locale.ROOT)
+        if (scheme != "https" && scheme != "http") return false
+        val host = (uri.host ?: "").lowercase(Locale.ROOT)
+        val pathLower = (uri.path ?: "").lowercase(Locale.ROOT)
+        val fullLower = uri.toString().lowercase(Locale.ROOT)
+
+        // Excluir explícitamente paquetes OTA o binarios
+        if (
+            pathLower.endsWith(".zip") ||
+            pathLower.endsWith(".apk") ||
+            pathLower.endsWith(".exe") ||
+            pathLower.endsWith(".json") ||
+            pathLower.endsWith(".js") ||
+            pathLower.endsWith(".css")
+        ) {
+            return false
+        }
+
+        if ((host.contains("firebasestorage.googleapis.com") || host.contains("firebasestorage.app")) && fullLower.contains("alt=media")) {
+            return true
+        }
+        if (
+            (host == "storage.googleapis.com" ||
+                host.endsWith(".storage.googleapis.com") ||
+                host.endsWith(".appspot.com") ||
+                host.endsWith(".web.app") ||
+                host.contains("cloudinary.com") ||
+                host.contains("imgur.com")) &&
+            (pathLower.endsWith(".jpg") ||
+                pathLower.endsWith(".jpeg") ||
+                pathLower.endsWith(".png") ||
+                pathLower.endsWith(".webp") ||
+                pathLower.endsWith(".gif"))
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun interceptAndCacheRemoteAvatarImage(uri: Uri): WebResourceResponse? {
+        if (!isCacheableRemoteAvatarUri(uri)) return null
+        val keyHash = sha256HexFast(uri.toString())
+        val avatarDir = File(filesDir, "sentinel_avatar_cache")
+        val imgFile = File(avatarDir, "$keyHash.img")
+        val mimeFile = File(avatarDir, "$keyHash.mime")
+        val headers = mapOf(
+            "Access-Control-Allow-Origin" to "*",
+            "Cache-Control" to "public, max-age=31536000, immutable"
+        )
+
+        if (imgFile.exists() && imgFile.length() > 64L) {
+            return try {
+                val cachedMime = if (mimeFile.exists()) {
+                    mimeFile.readText(Charsets.UTF_8).trim().ifEmpty { "image/jpeg" }
+                } else {
+                    "image/jpeg"
+                }
+                WebResourceResponse(cachedMime, null, 200, "OK", headers, FileInputStream(imgFile))
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        if (!isNetworkConnectedFast()) return null
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(uri.toString()).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000
+                readTimeout = 6000
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "image/webp,image/apng,image/*,*/*;q=0.8")
+            }
+            if (conn.responseCode == 200) {
+                val contentType = (conn.contentType ?: "").substringBefore(";").trim().lowercase(Locale.ROOT)
+                if (contentType.startsWith("image/") || contentType == "application/octet-stream") {
+                    val bytes = conn.inputStream.use { it.readBytes() }
+                    if (bytes.size in 65..(8 * 1024 * 1024)) {
+                        val effectiveMime = if (contentType.startsWith("image/")) contentType else "image/jpeg"
+                        try {
+                            avatarDir.mkdirs()
+                            val tmp = File(avatarDir, "$keyHash.tmp")
+                            FileOutputStream(tmp).use { it.write(bytes) }
+                            tmp.renameTo(imgFile)
+                            mimeFile.writeText(effectiveMime, Charsets.UTF_8)
+                        } catch (_: Exception) {}
+                        return WebResourceResponse(
+                            effectiveMime,
+                            null,
+                            200,
+                            "OK",
+                            headers,
+                            java.io.ByteArrayInputStream(bytes)
+                        )
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
     private fun interceptAndCacheGoogleMapTile(uri: Uri): WebResourceResponse? {
         val lyrsRaw = extractGoogleTileParam(uri, "lyrs") ?: "m"
         val lyrs = lyrsRaw.replace(Regex("[^a-zA-Z0-9_-]"), "").ifEmpty { "m" }
@@ -7424,6 +7685,18 @@ class MainActivity : ComponentActivity() {
         fun setCriticalPatientAlertJson(active: Boolean, reason: String?, explicitHost: String?): String {
             EdanMonitorBridgeServer.start(context.applicationContext)
             return EdanMonitorBridgeServer.setCriticalAlertJson(context, active, reason, explicitHost)
+        }
+
+        @JavascriptInterface
+        fun clearStaleMonitorAlert(): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
+            return EdanMonitorBridgeServer.clearCriticalAndStaleSession(context)
+        }
+
+        @JavascriptInterface
+        fun dismissMonitorNibpForNewPatient(): String {
+            EdanMonitorBridgeServer.start(context.applicationContext)
+            return EdanMonitorBridgeServer.dismissCurrentNibpForNewPatient(context)
         }
 
         @JavascriptInterface

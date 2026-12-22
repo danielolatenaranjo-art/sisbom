@@ -69,6 +69,54 @@ function isIosNativeShell() {
   }
 }
 
+async function reverseGeocodeIncidentFast(lat, lng, timeoutMs = 1700) {
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return '';
+  let timer = null;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ctrl) {
+      timer = setTimeout(() => {
+        try {
+          ctrl.abort();
+        } catch (_) {}
+      }, timeoutMs);
+    }
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${Number(lat)}&lon=${Number(lng)}&zoom=18&addressdetails=1`,
+      {
+        headers: { 'Accept-Language': 'es' },
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      }
+    );
+    if (!res.ok) return '';
+    const geoJson = await res.json();
+    const addr = geoJson?.address || {};
+    const roadOnly =
+      addr.road ||
+      addr.street ||
+      addr.pedestrian ||
+      addr.alley ||
+      addr.footway ||
+      addr.track ||
+      addr.path ||
+      addr.residential ||
+      '';
+    const subArea = addr.neighbourhood || addr.suburb || addr.hamlet || addr.village || '';
+    const house = addr.house_number || '';
+    const locality = addr.town || addr.city || addr.municipality || addr.village || '';
+    const street = roadOnly || subArea;
+    return [[street, house].filter(Boolean).join(' ').trim(), locality]
+      .filter(Boolean)
+      .join(', ')
+      .trim()
+      .toUpperCase();
+  } catch (_) {
+    return '';
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function showNativeOrWebToast(msg) {
   if (!msg) return;
   try {
@@ -679,13 +727,20 @@ export const useOneDispatchRequestStore = create((set, get) => ({
       const compNum = Number(user?.compania || 0);
       const claveClean = String(selectedKeyObj.key).trim().toUpperCase();
       const descClean = String(selectedKeyObj.desc || '').trim().toUpperCase();
+      const initialResolvedAddr = await reverseGeocodeIncidentFast(finalIncGeo.lat, finalIncGeo.lng, 1600);
+      const rawUserRut = String(user?.rut || '').trim().toUpperCase();
+      const cargoParts = ['BOMBERO SENTINEL ONE'];
+      if (user?.cargo) cargoParts.push(String(user.cargo).trim().toUpperCase());
+      if (compNum > 0) cargoParts.push(`${compNum}ª CÍA`);
 
       const reportPayload = buildCanonicalSosReportDoc({
         idReporte,
+        origenSistema: 'SENTINEL_ONE',
         estado: 'PENDIENTE',
         tipoIncidenteId: selectedKeyObj.categoryId || 'OTRA_EMERGENCIA',
         tipoIncidenteNombre: descClean ? `${claveClean} • ${descClean}` : claveClean,
         claveSugeridaCad: claveClean,
+        direccionIncidente: initialResolvedAddr,
         detalle: String(detalle || '').trim(),
         enElLugar,
         geoIncidente: {
@@ -700,17 +755,34 @@ export const useOneDispatchRequestStore = create((set, get) => ({
         reportante: {
           idUsuarioSos: reporterKey,
           authUid: liveAuthUid,
-          rut: String(user?.rut || (idRadial ? `ID RADIAL ${idRadial}` : '')).trim().toUpperCase(),
+          idRadial,
+          compania: compNum,
+          rut: rawUserRut,
           nombre: displayReporterName,
           telefono: String(user?.telefono || '').trim(),
-          cargo: `BOMBERO SENTINEL ONE${user?.cargo ? ` • ${String(user.cargo).trim().toUpperCase()}` : ''}`,
-          sector: compNum > 0 ? `${compNum}ª COMPAÑÍA` : 'CUERPO DE BOMBEROS',
+          cargo: cargoParts.join(' • '),
+          sector: '',
           direccionDomicilio: ''
         },
         fotos: initialInlineFotos
       });
 
       await setDoc(doc(db, 'sos_reportes', idReporte), reportPayload);
+
+      // Si la geocodificación inversa tardó más de 1.6s en red móvil, completarla en segundo plano
+      // para que LINK y CAD reciban exactamente la misma calle/sector oficial en `sos_reportes`.
+      if (!initialResolvedAddr) {
+        reverseGeocodeIncidentFast(finalIncGeo.lat, finalIncGeo.lng, 5000)
+          .then((bgAddr) => {
+            if (bgAddr) {
+              updateDoc(doc(db, 'sos_reportes', idReporte), {
+                direccionIncidente: bgAddr,
+                _metaTimestamp: Date.now()
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
 
       set((st) => ({
         activeReport: reportPayload,

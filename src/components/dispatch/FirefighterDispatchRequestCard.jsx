@@ -33,6 +33,11 @@ import {
 } from '../../store/useOneDispatchRequestStore';
 import { SentinelSlideButton } from '../common/SentinelSlideButton';
 import { GeminiLiveRing } from '../common/GeminiLiveRing';
+import {
+  FoldSendButton,
+  StarBorder,
+  triggerClickSpark
+} from '../reactbits/ReactBitsKit';
 
 const DEFAULT_FALLBACK_GEO = { lat: -34.6367, lng: -71.1203 };
 
@@ -44,6 +49,7 @@ function buildGoogleInteractiveMapHtml({
   hasUserDot,
   layer = 'hybrid',
   interactive = true,
+  mapBgColor = '#060911',
   messageType = 'SENTINEL_ONE_REQ_MAP_PICK'
 }) {
   const isSat = layer !== 'streets';
@@ -54,7 +60,7 @@ function buildGoogleInteractiveMapHtml({
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
-    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #060911; overflow: hidden; user-select: none; -webkit-user-select: none; }
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: ${mapBgColor}; overflow: hidden; user-select: none; -webkit-user-select: none; }
     .leaflet-control-attribution { display: none !important; }
     .inc-pin {
       width: 32px; height: 32px; border-radius: 9999px;
@@ -295,6 +301,208 @@ export const FirefighterDispatchRequestCard = ({
     }
   };
 
+  const reqTheme = useMemo(() => {
+    if (isPinkMode) {
+      return {
+        overlayBg: 'rgba(29, 6, 23, 0.86)',
+        mapShellBg: '#1D0617',
+        mapBarBg: 'rgba(42, 8, 30, 0.94)',
+        divider: 'rgba(244, 114, 182, 0.34)',
+        titleText: '#FDF2F8',
+        subtitleIdle: '#F9A8D4',
+        subtitleSelected: '#34D399',
+        cancelBg: 'rgba(88, 18, 62, 0.72)',
+        cancelBorder: 'rgba(244, 114, 182, 0.48)',
+        cancelText: '#FDF2F8',
+        cancelIcon: '#F9A8D4',
+        keyBg: 'rgba(88, 18, 62, 0.56)',
+        keyBorder: 'rgba(244, 114, 182, 0.38)',
+        keyCode: '#FDF2F8',
+        keyDesc: '#FBCFE8',
+        keySelBg: '#DB2777',
+        keySelBorder: '#FBCFE8',
+        keySelDesc: '#FCE7F3',
+        specialAmberBg: 'rgba(120, 53, 15, 0.52)',
+        specialAmberBorder: '#F59E0B',
+        specialAmberText: '#FDE68A',
+        specialRedBg: 'rgba(136, 19, 55, 0.58)',
+        specialRedBorder: '#FB7185',
+        specialRedText: '#FECDD3',
+        specialRedSelBg: '#E11D48',
+        photoCountText: '#6EE7B7',
+        photoThumbBorder: 'rgba(244, 114, 182, 0.45)',
+        locIdleBg: 'rgba(12, 74, 110, 0.62)',
+        locIdleBorder: 'rgba(56, 189, 248, 0.52)',
+        locIdleIcon: '#7DD3FC',
+        locIdleText: '#F8FAFC',
+        locActiveBg: 'rgba(120, 53, 15, 0.84)',
+        locActiveBorder: '#FBBF24',
+        locActiveIcon: '#FDE68A',
+        locActiveText: '#FFFFFF',
+        actionBg: 'rgba(88, 18, 62, 0.58)',
+        actionBorder: 'rgba(244, 114, 182, 0.38)',
+        actionText: '#FDF2F8',
+        cameraIcon: '#F472B6',
+        galleryIcon: '#38BDF8',
+        inputBg: 'rgba(58, 12, 42, 0.68)',
+        inputBorder: 'rgba(244, 114, 182, 0.38)',
+        inputText: '#FDF2F8',
+        inputPlaceholder: 'rgba(249, 168, 212, 0.72)',
+        submitIdleBg: 'rgba(68, 16, 48, 0.64)',
+        submitIdleBorder: 'rgba(244, 114, 182, 0.28)',
+        submitIdleText: '#F9A8D4',
+        submitActiveBg: '#DB2777',
+        submitActiveBorder: 'rgba(251, 207, 232, 0.78)',
+        mapPillIdleBg: 'rgba(42, 8, 30, 0.88)',
+        mapPillIdleBorder: 'rgba(244, 114, 182, 0.40)',
+        mapPillIdleText: '#FDF2F8',
+        mapCloseBg: 'rgba(88, 18, 62, 0.78)',
+        mapCloseBorder: 'rgba(244, 114, 182, 0.42)',
+        mapCloseText: '#FDF2F8',
+        activeCardBg: 'rgba(58, 12, 42, 0.74)',
+        activeCardDispatchedBg: 'rgba(6, 120, 62, 0.84)',
+        activeInnerBg: 'rgba(42, 8, 30, 0.62)',
+        activeInnerBorder: 'rgba(244, 114, 182, 0.26)',
+        activeSecondaryBtnBg: 'rgba(88, 18, 62, 0.68)',
+        activeSecondaryBtnBorder: 'rgba(244, 114, 182, 0.36)',
+        activeSecondaryBtnText: '#FDF2F8'
+      };
+    }
+
+    if (isDarkMode) {
+      return {
+        overlayBg: 'rgba(10, 15, 26, 0.86)',
+        mapShellBg: '#060911',
+        mapBarBg: 'rgba(10, 15, 26, 0.95)',
+        divider: 'rgba(255, 255, 255, 0.10)',
+        titleText: '#F8FAFC',
+        subtitleIdle: '#94A3B8',
+        subtitleSelected: '#34D399',
+        cancelBg: 'rgba(239, 68, 68, 0.16)',
+        cancelBorder: 'rgba(248, 113, 113, 0.38)',
+        cancelText: '#FECACA',
+        cancelIcon: '#F87171',
+        keyBg: 'rgba(30, 41, 59, 0.68)',
+        keyBorder: 'rgba(148, 163, 184, 0.22)',
+        keyCode: '#FFFFFF',
+        keyDesc: '#94A3B8',
+        keySelBg: '#DC2626',
+        keySelBorder: '#FCA5A5',
+        keySelDesc: '#FEE2E2',
+        specialAmberBg: 'rgba(217, 119, 6, 0.22)',
+        specialAmberBorder: '#F59E0B',
+        specialAmberText: '#FDE68A',
+        specialRedBg: 'rgba(220, 38, 38, 0.24)',
+        specialRedBorder: '#EF4444',
+        specialRedText: '#FECACA',
+        specialRedSelBg: '#DC2626',
+        photoCountText: '#6EE7B7',
+        photoThumbBorder: 'rgba(255, 255, 255, 0.28)',
+        locIdleBg: 'rgba(12, 74, 110, 0.68)',
+        locIdleBorder: 'rgba(56, 189, 248, 0.50)',
+        locIdleIcon: '#7DD3FC',
+        locIdleText: '#F8FAFC',
+        locActiveBg: 'rgba(120, 53, 15, 0.84)',
+        locActiveBorder: '#FBBF24',
+        locActiveIcon: '#FDE68A',
+        locActiveText: '#FFFFFF',
+        actionBg: 'rgba(30, 41, 59, 0.72)',
+        actionBorder: 'rgba(148, 163, 184, 0.22)',
+        actionText: '#F8FAFC',
+        cameraIcon: '#F87171',
+        galleryIcon: '#38BDF8',
+        inputBg: 'rgba(15, 23, 42, 0.76)',
+        inputBorder: 'rgba(148, 163, 184, 0.24)',
+        inputText: '#F8FAFC',
+        inputPlaceholder: '#94A3B8',
+        submitIdleBg: 'rgba(30, 41, 59, 0.82)',
+        submitIdleBorder: 'rgba(148, 163, 184, 0.20)',
+        submitIdleText: '#94A3B8',
+        submitActiveBg: '#DC2626',
+        submitActiveBorder: 'rgba(254, 202, 202, 0.70)',
+        mapPillIdleBg: 'rgba(15, 23, 42, 0.88)',
+        mapPillIdleBorder: 'rgba(255, 255, 255, 0.22)',
+        mapPillIdleText: '#FFFFFF',
+        mapCloseBg: '#1E293B',
+        mapCloseBorder: 'rgba(255, 255, 255, 0.20)',
+        mapCloseText: '#FFFFFF',
+        activeCardBg: 'rgba(14, 18, 30, 0.76)',
+        activeCardDispatchedBg: 'rgba(14, 58, 26, 0.74)',
+        activeInnerBg: 'rgba(2, 6, 23, 0.58)',
+        activeInnerBorder: 'rgba(255, 255, 255, 0.10)',
+        activeSecondaryBtnBg: 'rgba(30, 41, 59, 0.85)',
+        activeSecondaryBtnBorder: 'rgba(255, 255, 255, 0.15)',
+        activeSecondaryBtnText: '#E2E8F0'
+      };
+    }
+
+    // Modo Claro (!isDarkMode && !isPinkMode)
+    return {
+      overlayBg: 'rgba(248, 250, 252, 0.88)',
+      mapShellBg: '#F1F5F9',
+      mapBarBg: 'rgba(248, 250, 252, 0.96)',
+      divider: 'rgba(15, 23, 42, 0.12)',
+      titleText: '#0F172A',
+      subtitleIdle: '#475569',
+      subtitleSelected: '#059669',
+      cancelBg: 'rgba(254, 226, 226, 0.92)',
+      cancelBorder: 'rgba(220, 38, 38, 0.35)',
+      cancelText: '#991B1B',
+      cancelIcon: '#DC2626',
+      keyBg: 'rgba(255, 255, 255, 0.88)',
+      keyBorder: 'rgba(15, 23, 42, 0.14)',
+      keyCode: '#0F172A',
+      keyDesc: '#475569',
+      keySelBg: '#DC2626',
+      keySelBorder: '#B91C1C',
+      keySelDesc: '#FEE2E2',
+      specialAmberBg: 'rgba(254, 243, 199, 0.94)',
+      specialAmberBorder: 'rgba(217, 119, 6, 0.60)',
+      specialAmberText: '#92400E',
+      specialRedBg: 'rgba(254, 226, 226, 0.94)',
+      specialRedBorder: 'rgba(220, 38, 38, 0.55)',
+      specialRedText: '#991B1B',
+      specialRedSelBg: '#DC2626',
+      photoCountText: '#047857',
+      photoThumbBorder: 'rgba(15, 23, 42, 0.22)',
+      locIdleBg: 'rgba(224, 242, 254, 0.94)',
+      locIdleBorder: 'rgba(2, 132, 199, 0.45)',
+      locIdleIcon: '#0284C7',
+      locIdleText: '#0C4A6E',
+      locActiveBg: 'rgba(254, 243, 199, 0.95)',
+      locActiveBorder: '#D97706',
+      locActiveIcon: '#B45309',
+      locActiveText: '#78350F',
+      actionBg: 'rgba(255, 255, 255, 0.90)',
+      actionBorder: 'rgba(15, 23, 42, 0.14)',
+      actionText: '#0F172A',
+      cameraIcon: '#DC2626',
+      galleryIcon: '#0284C7',
+      inputBg: 'rgba(255, 255, 255, 0.94)',
+      inputBorder: 'rgba(15, 23, 42, 0.16)',
+      inputText: '#0F172A',
+      inputPlaceholder: '#64748B',
+      submitIdleBg: 'rgba(226, 232, 240, 0.94)',
+      submitIdleBorder: 'rgba(15, 23, 42, 0.12)',
+      submitIdleText: '#64748B',
+      submitActiveBg: '#DC2626',
+      submitActiveBorder: '#B91C1C',
+      mapPillIdleBg: 'rgba(255, 255, 255, 0.92)',
+      mapPillIdleBorder: 'rgba(15, 23, 42, 0.20)',
+      mapPillIdleText: '#0F172A',
+      mapCloseBg: '#E2E8F0',
+      mapCloseBorder: '#CBD5E1',
+      mapCloseText: '#0F172A',
+      activeCardBg: 'rgba(255, 255, 255, 0.88)',
+      activeCardDispatchedBg: 'rgba(200, 230, 201, 0.82)',
+      activeInnerBg: 'rgba(241, 245, 249, 0.88)',
+      activeInnerBorder: 'rgba(15, 23, 42, 0.10)',
+      activeSecondaryBtnBg: '#E2E8F0',
+      activeSecondaryBtnBorder: '#CBD5E1',
+      activeSecondaryBtnText: '#0F172A'
+    };
+  }, [isDarkMode, isPinkMode]);
+
   const pickerMapHtml = useMemo(() => {
     const startCenter =
       locationMode === 'MAP' && incidentCoords?.lat && incidentCoords?.lng
@@ -309,9 +517,10 @@ export const FirefighterDispatchRequestCard = ({
       userLng: currentCoords?.lng || 0,
       hasUserDot: Boolean(currentCoords?.lat && currentCoords?.lng),
       layer: mapLayer,
-      interactive: true
+      interactive: true,
+      mapBgColor: reqTheme.mapShellBg
     });
-  }, [mapModalOpen, mapLayer, locationMode, incidentCoords?.lat, incidentCoords?.lng, currentCoords?.lat, currentCoords?.lng, fallbackCenter]);
+  }, [mapModalOpen, mapLayer, locationMode, incidentCoords?.lat, incidentCoords?.lng, currentCoords?.lat, currentCoords?.lng, fallbackCenter, reqTheme.mapShellBg]);
 
   const activeMiniMapHtml = useMemo(() => {
     if (!activeReport) return '';
@@ -324,9 +533,10 @@ export const FirefighterDispatchRequestCard = ({
       userLng: currentCoords?.lng || 0,
       hasUserDot: Boolean(currentCoords?.lat && currentCoords?.lng),
       layer: 'hybrid',
-      interactive: false
+      interactive: false,
+      mapBgColor: reqTheme.mapShellBg
     });
-  }, [activeReport?.idReporte, activeReport?.geoIncidente?.lat, activeReport?.geoIncidente?.lng, fallbackCenter]);
+  }, [activeReport?.idReporte, activeReport?.geoIncidente?.lat, activeReport?.geoIncidente?.lng, fallbackCenter, reqTheme.mapShellBg]);
 
   const renderFullScreenMenuPortal = () => {
     if (!menuOpen || !isWeb || typeof document === 'undefined') return null;
@@ -338,9 +548,9 @@ export const FirefighterDispatchRequestCard = ({
           position: 'fixed',
           inset: 0,
           zIndex: 9600,
-          backgroundColor: 'rgba(6, 9, 17, 0.92)',
-          backdropFilter: 'blur(12px) saturate(145%)',
-          WebkitBackdropFilter: 'blur(12px) saturate(145%)',
+          backgroundColor: reqTheme.overlayBg,
+          backdropFilter: 'blur(16px) saturate(155%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(155%)',
           display: 'flex',
           flexDirection: 'column',
           paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
@@ -360,16 +570,16 @@ export const FirefighterDispatchRequestCard = ({
               justifyContent: 'space-between',
               paddingBottom: 8,
               borderBottomWidth: 1,
-              borderBottomColor: 'rgba(255,255,255,0.12)'
+              borderBottomColor: reqTheme.divider
             }}
           >
             <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={{ color: '#FFFFFF', fontSize: 14.5, fontWeight: '900', letterSpacing: 0.4 }} numberOfLines={1}>
+              <Text style={{ color: reqTheme.titleText, fontSize: 14.5, fontWeight: '900', letterSpacing: 0.4 }} numberOfLines={1}>
                 SOLICITAR DESPACHO A CENTRAL
               </Text>
               <Text
                 style={{
-                  color: selectedKeyObj ? '#34D399' : '#FBBF24',
+                  color: selectedKeyObj ? reqTheme.subtitleSelected : reqTheme.subtitleIdle,
                   fontSize: 11,
                   fontWeight: '800',
                   marginTop: 2
@@ -392,13 +602,13 @@ export const FirefighterDispatchRequestCard = ({
                 paddingHorizontal: 11,
                 paddingVertical: 8,
                 borderRadius: 11,
-                backgroundColor: 'rgba(24, 12, 14, 0.92)',
+                backgroundColor: reqTheme.cancelBg,
                 borderWidth: 1,
-                borderColor: 'rgba(239, 68, 68, 0.38)'
+                borderColor: reqTheme.cancelBorder
               }}
             >
-              <X size={15} color="#FCA5A5" />
-              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>CANCELAR</Text>
+              <X size={15} color={reqTheme.cancelIcon} />
+              <Text style={{ color: reqTheme.cancelText, fontSize: 11, fontWeight: '900' }}>CANCELAR</Text>
             </TouchableOpacity>
           </View>
 
@@ -419,29 +629,34 @@ export const FirefighterDispatchRequestCard = ({
               {FIREFIGHTER_DISPATCH_REQUEST_KEYS.map((item) => {
                 const isSel = selectedKeyCode === item.key;
                 return (
-                  <TouchableOpacity
+                  <div
                     key={item.key}
-                    onPress={() => {
+                    className={isSel ? 'rb-jelly-pop' : undefined}
+                    style={{ width: '31.8%', display: 'flex' }}
+                  >
+                  <TouchableOpacity
+                    onPress={(e) => {
                       triggerHaptic('medium');
+                      triggerClickSpark(e, '#F87171');
                       setSelectedKeyCode((prev) => (prev === item.key ? '' : item.key));
                     }}
                     activeOpacity={0.8}
                     style={{
-                      width: '31.8%',
+                      width: '100%',
                       minHeight: 58,
                       borderRadius: 12,
                       paddingVertical: 8,
                       paddingHorizontal: 6,
                       alignItems: 'center',
                       justifyContent: 'center',
-                      backgroundColor: isSel ? '#DC2626' : 'rgba(18, 12, 16, 0.86)',
+                      backgroundColor: isSel ? reqTheme.keySelBg : reqTheme.keyBg,
                       borderWidth: isSel ? 2 : 1,
-                      borderColor: isSel ? '#FFFFFF' : 'rgba(239, 68, 68, 0.24)'
+                      borderColor: isSel ? reqTheme.keySelBorder : reqTheme.keyBorder
                     }}
                   >
                     <Text
                       style={{
-                        color: '#FFFFFF',
+                        color: isSel ? '#FFFFFF' : reqTheme.keyCode,
                         fontSize: 16,
                         fontWeight: '900',
                         letterSpacing: 0.3
@@ -452,7 +667,7 @@ export const FirefighterDispatchRequestCard = ({
                     </Text>
                     <Text
                       style={{
-                        color: isSel ? '#FEE2E2' : '#94A3B8',
+                        color: isSel ? reqTheme.keySelDesc : reqTheme.keyDesc,
                         fontSize: 8.8,
                         fontWeight: '800',
                         textAlign: 'center',
@@ -464,6 +679,7 @@ export const FirefighterDispatchRequestCard = ({
                       {item.desc}
                     </Text>
                   </TouchableOpacity>
+                  </div>
                 );
               })}
             </View>
@@ -474,15 +690,20 @@ export const FirefighterDispatchRequestCard = ({
                 const isSel = selectedKeyCode === sp.key;
                 const isAmber = sp.variant === 'amber';
                 return (
-                  <TouchableOpacity
+                  <div
                     key={sp.key}
-                    onPress={() => {
+                    className={isSel ? 'rb-jelly-pop' : undefined}
+                    style={{ flex: 1, display: 'flex' }}
+                  >
+                  <TouchableOpacity
+                    onPress={(e) => {
                       triggerHaptic('medium');
+                      triggerClickSpark(e, isAmber ? '#FBBF24' : '#F87171');
                       setSelectedKeyCode((prev) => (prev === sp.key ? '' : sp.key));
                     }}
                     activeOpacity={0.82}
                     style={{
-                      flex: 1,
+                      width: '100%',
                       minHeight: 50,
                       borderRadius: 12,
                       paddingHorizontal: 8,
@@ -492,17 +713,25 @@ export const FirefighterDispatchRequestCard = ({
                       backgroundColor: isSel
                         ? isAmber
                           ? '#D97706'
-                          : '#DC2626'
+                          : reqTheme.specialRedSelBg
                         : isAmber
-                          ? 'rgba(120, 53, 15, 0.42)'
-                          : 'rgba(127, 29, 29, 0.42)',
+                          ? reqTheme.specialAmberBg
+                          : reqTheme.specialRedBg,
                       borderWidth: isSel ? 2 : 1.2,
-                      borderColor: isSel ? '#FFFFFF' : isAmber ? '#F59E0B' : '#EF4444'
+                      borderColor: isSel
+                        ? '#FFFFFF'
+                        : isAmber
+                          ? reqTheme.specialAmberBorder
+                          : reqTheme.specialRedBorder
                     }}
                   >
                     <Text
                       style={{
-                        color: isSel ? '#FFFFFF' : isAmber ? '#FDE68A' : '#FECACA',
+                        color: isSel
+                          ? '#FFFFFF'
+                          : isAmber
+                            ? reqTheme.specialAmberText
+                            : reqTheme.specialRedText,
                         fontSize: 10.5,
                         fontWeight: '900',
                         textAlign: 'center'
@@ -512,6 +741,7 @@ export const FirefighterDispatchRequestCard = ({
                       {isAmber ? `🌲 ${sp.label}` : `🔥 ${sp.label}`}
                     </Text>
                   </TouchableOpacity>
+                  </div>
                 );
               })}
             </View>
@@ -529,7 +759,7 @@ export const FirefighterDispatchRequestCard = ({
                       height: 46,
                       borderRadius: 10,
                       borderWidth: 1,
-                      borderColor: 'rgba(255,255,255,0.3)'
+                      borderColor: reqTheme.photoThumbBorder
                     }}
                   />
                   <TouchableOpacity
@@ -550,7 +780,7 @@ export const FirefighterDispatchRequestCard = ({
                   </TouchableOpacity>
                 </View>
               ))}
-              <Text style={{ color: '#6EE7B7', fontSize: 11, fontWeight: '800' }}>
+              <Text style={{ color: reqTheme.photoCountText, fontSize: 11, fontWeight: '800' }}>
                 {photos.length}/3 foto(s) lista(s)
               </Text>
             </View>
@@ -573,15 +803,19 @@ export const FirefighterDispatchRequestCard = ({
                 gap: 3,
                 backgroundColor:
                   locationMode === 'MAP'
-                    ? 'rgba(120, 53, 15, 0.88)'
-                    : 'rgba(12, 74, 110, 0.78)',
+                    ? reqTheme.locActiveBg
+                    : reqTheme.locIdleBg,
                 borderWidth: locationMode === 'MAP' ? 1.8 : 1,
-                borderColor: locationMode === 'MAP' ? '#FBBF24' : 'rgba(56, 189, 248, 0.55)'
+                borderColor: locationMode === 'MAP' ? reqTheme.locActiveBorder : reqTheme.locIdleBorder
               }}
             >
-              <MapPin size={17} color={locationMode === 'MAP' ? '#FDE68A' : '#7DD3FC'} />
+              <MapPin size={17} color={locationMode === 'MAP' ? reqTheme.locActiveIcon : reqTheme.locIdleIcon} />
               <Text
-                style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}
+                style={{
+                  color: locationMode === 'MAP' ? reqTheme.locActiveText : reqTheme.locIdleText,
+                  fontSize: 9.5,
+                  fontWeight: '900'
+                }}
                 numberOfLines={1}
               >
                 {locationMode === 'MAP' ? 'PUNTO MAPA ✓' : 'OTRA UBICACIÓN'}
@@ -599,14 +833,14 @@ export const FirefighterDispatchRequestCard = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 3,
-                backgroundColor: 'rgba(18, 12, 16, 0.88)',
+                backgroundColor: reqTheme.actionBg,
                 borderWidth: 1,
-                borderColor: 'rgba(239, 68, 68, 0.30)',
+                borderColor: reqTheme.actionBorder,
                 opacity: photos.length >= 3 ? 0.45 : 1
               }}
             >
-              <Camera size={17} color="#F87171" />
-              <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}>TOMAR FOTO</Text>
+              <Camera size={17} color={reqTheme.cameraIcon} />
+              <Text style={{ color: reqTheme.actionText, fontSize: 9.5, fontWeight: '900' }}>TOMAR FOTO</Text>
               <input
                 ref={camInputRef}
                 type="file"
@@ -631,14 +865,14 @@ export const FirefighterDispatchRequestCard = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 3,
-                backgroundColor: 'rgba(18, 12, 16, 0.88)',
+                backgroundColor: reqTheme.actionBg,
                 borderWidth: 1,
-                borderColor: 'rgba(239, 68, 68, 0.30)',
+                borderColor: reqTheme.actionBorder,
                 opacity: photos.length >= 3 ? 0.45 : 1
               }}
             >
-              <ImageIcon size={17} color="#38BDF8" />
-              <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}>GALERÍA</Text>
+              <ImageIcon size={17} color={reqTheme.galleryIcon} />
+              <Text style={{ color: reqTheme.actionText, fontSize: 9.5, fontWeight: '900' }}>GALERÍA</Text>
               <input
                 ref={galInputRef}
                 type="file"
@@ -658,56 +892,49 @@ export const FirefighterDispatchRequestCard = ({
             value={detalle}
             onChangeText={setDetalle}
             placeholder="Preinforme / Referencia opcional (ej: fuego libre, personas atrapadas...)"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={reqTheme.inputPlaceholder}
             style={{
               width: '100%',
               height: 43,
               borderRadius: 12,
-              backgroundColor: 'rgba(18, 12, 16, 0.88)',
+              backgroundColor: reqTheme.inputBg,
               borderWidth: 1,
-              borderColor: 'rgba(255, 255, 255, 0.20)',
+              borderColor: reqTheme.inputBorder,
               paddingHorizontal: 13,
-              color: '#FFFFFF',
+              color: reqTheme.inputText,
               fontSize: 12.5,
               fontWeight: '600'
             }}
           />
 
-          {/* 6. BOTÓN PRINCIPAL DE ENVÍO A CENTRAL */}
-          <TouchableOpacity
-            disabled={isSubmittingReport || !selectedKeyObj}
-            onPress={handleSubmit}
-            activeOpacity={0.85}
-            style={{
-              width: '100%',
-              height: 52,
-              borderRadius: 14,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              backgroundColor: selectedKeyObj ? '#DC2626' : 'rgba(30, 41, 59, 0.90)',
-              borderWidth: selectedKeyObj ? 1.5 : 1,
-              borderColor: selectedKeyObj ? 'rgba(254, 202, 202, 0.7)' : 'rgba(255,255,255,0.14)',
-              opacity: isSubmittingReport ? 0.72 : 1
-            }}
-          >
-            {selectedKeyObj ? <Send size={17} color="#FFFFFF" /> : null}
-            <Text
-              style={{
-                color: selectedKeyObj ? '#FFFFFF' : '#94A3B8',
-                fontSize: 12.5,
-                fontWeight: '900',
-                letterSpacing: 0.5
-              }}
-            >
-              {isSubmittingReport
-                ? 'ENVIANDO SOLICITUD A CENTRAL...'
-                : !selectedKeyObj
-                  ? 'SELECCIONE ARRIBA LA CLAVE RADIAL'
-                  : `SOLICITAR DESPACHO ${selectedKeyObj.key}`}
-            </Text>
-          </TouchableOpacity>
+          {/* 6. BOTÓN PRINCIPAL DE ENVÍO A CENTRAL CON FOLD SEND + STAR BORDER */}
+          <div style={{ position: 'relative', width: '100%', borderRadius: 14, overflow: 'hidden' }}>
+            <StarBorder
+              active={Boolean(selectedKeyObj && !isSubmittingReport)}
+              primaryColor="#FDE047"
+              secondaryColor="#FFFFFF"
+              speedSec={2.4}
+              borderRadius={14}
+            />
+            <FoldSendButton
+              disabled={isSubmittingReport || !selectedKeyObj}
+              sending={isSubmittingReport}
+              onPress={handleSubmit}
+              size={52}
+              borderRadius={14}
+              activeBg={reqTheme.submitActiveBg}
+              idleBg={reqTheme.submitIdleBg}
+              idleTextColor={reqTheme.submitIdleText}
+              label={
+                isSubmittingReport
+                  ? 'ENVIANDO SOLICITUD A CENTRAL...'
+                  : selectedKeyObj
+                    ? `SOLICITAR DESPACHO ${selectedKeyObj.key}`
+                    : ''
+              }
+              idleLabel="SELECCIONE ARRIBA LA CLAVE RADIAL"
+            />
+          </div>
         </View>
       </div>,
       document.body
@@ -724,7 +951,7 @@ export const FirefighterDispatchRequestCard = ({
           position: 'fixed',
           inset: 0,
           zIndex: 9850,
-          backgroundColor: '#060911',
+          backgroundColor: reqTheme.mapBarBg,
           display: 'flex',
           flexDirection: 'column',
           paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
@@ -739,14 +966,14 @@ export const FirefighterDispatchRequestCard = ({
             alignItems: 'center',
             justifyContent: 'space-between',
             borderBottomWidth: 1,
-            borderBottomColor: 'rgba(255,255,255,0.15)'
+            borderBottomColor: reqTheme.divider
           }}
         >
           <View style={{ flex: 1, paddingRight: 8 }}>
-            <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' }}>
+            <Text style={{ color: reqTheme.titleText, fontSize: 13.5, fontWeight: '900' }}>
               UBICACIÓN DE LA EMERGENCIA
             </Text>
-            <Text style={{ color: '#FCD34D', fontSize: 11, fontWeight: '700', marginTop: 1 }}>
+            <Text style={{ color: reqTheme.subtitleIdle, fontSize: 11, fontWeight: '700', marginTop: 1 }}>
               Toque en el mapa el punto exacto o use su GPS actual
             </Text>
           </View>
@@ -756,20 +983,20 @@ export const FirefighterDispatchRequestCard = ({
               paddingHorizontal: 12,
               paddingVertical: 8,
               borderRadius: 11,
-              backgroundColor: '#1E293B',
+              backgroundColor: reqTheme.mapCloseBg,
               borderWidth: 1,
-              borderColor: 'rgba(255,255,255,0.2)',
+              borderColor: reqTheme.mapCloseBorder,
               flexDirection: 'row',
               alignItems: 'center',
               gap: 4
             }}
           >
-            <X size={15} color="#FFFFFF" />
-            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>CERRAR</Text>
+            <X size={15} color={reqTheme.mapCloseText} />
+            <Text style={{ color: reqTheme.mapCloseText, fontSize: 11, fontWeight: '900' }}>CERRAR</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={{ flex: 1, position: 'relative', backgroundColor: '#020617' }}>
+        <View style={{ flex: 1, position: 'relative', backgroundColor: reqTheme.mapShellBg }}>
           <iframe
             key={`req-picker-${mapLayer}-${locationMode}`}
             title="Ubicacion Emergencia Sentinel One"
@@ -802,13 +1029,15 @@ export const FirefighterDispatchRequestCard = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 6,
-                backgroundColor: locationMode === 'GPS' ? '#0284C7' : 'rgba(2, 6, 23, 0.90)',
+                backgroundColor: locationMode === 'GPS' ? '#0284C7' : reqTheme.mapPillIdleBg,
                 borderWidth: 1,
-                borderColor: locationMode === 'GPS' ? '#BAE6FD' : 'rgba(255,255,255,0.25)'
+                borderColor: locationMode === 'GPS' ? '#BAE6FD' : reqTheme.mapPillIdleBorder
               }}
             >
-              <Crosshair size={15} color="#FFFFFF" />
-              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>USAR MI GPS</Text>
+              <Crosshair size={15} color={locationMode === 'GPS' ? '#FFFFFF' : reqTheme.mapPillIdleText} />
+              <Text style={{ color: locationMode === 'GPS' ? '#FFFFFF' : reqTheme.mapPillIdleText, fontSize: 11, fontWeight: '900' }}>
+                USAR MI GPS
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -821,13 +1050,13 @@ export const FirefighterDispatchRequestCard = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 6,
-                backgroundColor: 'rgba(2, 6, 23, 0.90)',
+                backgroundColor: reqTheme.mapPillIdleBg,
                 borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.25)'
+                borderColor: reqTheme.mapPillIdleBorder
               }}
             >
-              <Layers size={15} color="#FBBF24" />
-              <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>
+              <Layers size={15} color={isDarkMode ? '#FBBF24' : '#D97706'} />
+              <Text style={{ color: reqTheme.mapPillIdleText, fontSize: 11, fontWeight: '900' }}>
                 {mapLayer === 'hybrid' ? 'VER CALLES' : 'VER SATÉLITE'}
               </Text>
             </TouchableOpacity>
@@ -839,8 +1068,8 @@ export const FirefighterDispatchRequestCard = ({
             paddingHorizontal: 14,
             paddingTop: 10,
             borderTopWidth: 1,
-            borderTopColor: 'rgba(255,255,255,0.15)',
-            backgroundColor: '#020617'
+            borderTopColor: reqTheme.divider,
+            backgroundColor: reqTheme.mapBarBg
           }}
         >
           <TouchableOpacity
@@ -881,10 +1110,12 @@ export const FirefighterDispatchRequestCard = ({
         style={[
           styles.cardContainer,
           {
-            backgroundColor: isDarkMode ? 'rgba(24, 10, 14, 0.74)' : 'rgba(255, 241, 242, 0.92)',
+            backgroundColor: isDispatched ? reqTheme.activeCardDispatchedBg : reqTheme.activeCardBg,
             borderColor: isDispatched
-              ? 'rgba(52, 211, 153, 0.65)'
-              : 'rgba(239, 68, 68, 0.48)',
+              ? 'rgba(52, 211, 153, 0.72)'
+              : isPinkMode
+                ? 'rgba(244, 114, 182, 0.52)'
+                : 'rgba(239, 68, 68, 0.48)',
             overflow: 'visible'
           }
         ]}
@@ -991,9 +1222,9 @@ export const FirefighterDispatchRequestCard = ({
             paddingHorizontal: 11,
             paddingVertical: 8,
             borderRadius: 11,
-            backgroundColor: isDarkMode ? 'rgba(2, 6, 23, 0.65)' : 'rgba(255, 255, 255, 0.78)',
+            backgroundColor: reqTheme.activeInnerBg,
             borderWidth: 1,
-            borderColor: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.1)',
+            borderColor: reqTheme.activeInnerBorder,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between'
@@ -1001,13 +1232,13 @@ export const FirefighterDispatchRequestCard = ({
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Crosshair size={14} color="#38BDF8" />
-            <Text style={{ color: isDarkMode ? '#CBD5E1' : '#334155', fontSize: 11, fontWeight: '800' }}>
+            <Text style={{ color: isPinkMode ? '#FBCFE8' : isDarkMode ? '#CBD5E1' : '#334155', fontSize: 11, fontWeight: '800' }}>
               Ubicación GPS en vivo
             </Text>
           </View>
           <Text
             style={{
-              color: isTrackingRtdb ? '#10B981' : '#F59E0B',
+              color: isTrackingRtdb ? (isDarkMode ? '#34D399' : '#059669') : '#F59E0B',
               fontSize: 10.5,
               fontWeight: '900'
             }}
@@ -1021,7 +1252,7 @@ export const FirefighterDispatchRequestCard = ({
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text
               style={{
-                color: isDarkMode ? '#CBD5E1' : '#334155',
+                color: isPinkMode ? '#FBCFE8' : isDarkMode ? '#CBD5E1' : '#334155',
                 fontSize: 10.5,
                 fontWeight: '800'
               }}
@@ -1040,16 +1271,16 @@ export const FirefighterDispatchRequestCard = ({
                   paddingHorizontal: 10,
                   paddingVertical: 6,
                   borderRadius: 9,
-                  backgroundColor: isDarkMode ? '#1E293B' : '#E2E8F0',
+                  backgroundColor: reqTheme.activeSecondaryBtnBg,
                   borderWidth: 1,
-                  borderColor: isDarkMode ? 'rgba(255,255,255,0.15)' : '#CBD5E1',
+                  borderColor: reqTheme.activeSecondaryBtnBorder,
                   opacity: isUploadingPhotos ? 0.5 : 1
                 }}
               >
-                <Camera size={13} color={isDarkMode ? '#FFFFFF' : '#0F172A'} />
+                <Camera size={13} color={reqTheme.activeSecondaryBtnText} />
                 <Text
                   style={{
-                    color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                    color: reqTheme.activeSecondaryBtnText,
                     fontSize: 10,
                     fontWeight: '900'
                   }}
@@ -1084,7 +1315,7 @@ export const FirefighterDispatchRequestCard = ({
                     height: 54,
                     borderRadius: 9,
                     borderWidth: 1,
-                    borderColor: 'rgba(255,255,255,0.18)'
+                    borderColor: reqTheme.photoThumbBorder
                   }}
                 />
               ))}
@@ -1097,7 +1328,7 @@ export const FirefighterDispatchRequestCard = ({
             marginTop: 10,
             paddingTop: 10,
             borderTopWidth: 1,
-            borderTopColor: isDarkMode ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.08)'
+            borderTopColor: reqTheme.divider
           }}
         >
           {!confirmFinishOpen ? (
@@ -1106,16 +1337,16 @@ export const FirefighterDispatchRequestCard = ({
               style={{
                 height: 40,
                 borderRadius: 11,
-                backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.85)' : '#E2E8F0',
+                backgroundColor: reqTheme.activeSecondaryBtnBg,
                 borderWidth: 1,
-                borderColor: isDarkMode ? 'rgba(255,255,255,0.14)' : '#CBD5E1',
+                borderColor: reqTheme.activeSecondaryBtnBorder,
                 alignItems: 'center',
                 justifyContent: 'center'
               }}
             >
               <Text
                 style={{
-                  color: isDarkMode ? '#E2E8F0' : '#0F172A',
+                  color: reqTheme.activeSecondaryBtnText,
                   fontSize: 11,
                   fontWeight: '800'
                 }}
@@ -1131,12 +1362,14 @@ export const FirefighterDispatchRequestCard = ({
                   flex: 1,
                   height: 40,
                   borderRadius: 11,
-                  backgroundColor: '#1E293B',
+                  backgroundColor: reqTheme.activeSecondaryBtnBg,
+                  borderWidth: 1,
+                  borderColor: reqTheme.activeSecondaryBtnBorder,
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}
               >
-                <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '800' }}>VOLVER</Text>
+                <Text style={{ color: reqTheme.activeSecondaryBtnText, fontSize: 11, fontWeight: '800' }}>VOLVER</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => {
@@ -1147,7 +1380,7 @@ export const FirefighterDispatchRequestCard = ({
                   flex: 1,
                   height: 40,
                   borderRadius: 11,
-                  backgroundColor: '#DC2626',
+                  backgroundColor: reqTheme.submitActiveBg,
                   alignItems: 'center',
                   justifyContent: 'center'
                 }}

@@ -1,4 +1,4 @@
-export const SENTINEL_ONE_VERSION = '3.3.10';
+export const SENTINEL_ONE_VERSION = '3.3.11';
 export const SENTINEL_ONE_VERSION_DISPLAY = `V.${SENTINEL_ONE_VERSION}`;
 
 export function resolveRuntimeAppVersion() {

@@ -22,7 +22,10 @@ import {
   BlurText,
   ShinyText,
   triggerClickSpark,
-  rbCardProps
+  rbCardProps,
+  AgentGateActions,
+  HoldButton,
+  emitSentinelToast
 } from '../reactbits/ReactBitsKit';
 
 function latLngToTile(lat, lng, zoom = 15) {
@@ -759,59 +762,40 @@ export const TacticalDispatchMap = ({
               ]}
             >
               {hasAssisted ? (
-                <TouchableOpacity
-                  style={styles.btnCancelarAsistencia}
-                  onPress={(e) => {
-                    triggerClickSpark(e, '#F59E0B');
-                    const fn = typeof onCancelarAsistencia === 'function' ? onCancelarAsistencia : onAsistir;
+                <HoldButton
+                  label="✓ ASISTIENDO • MANTENER PARA CANCELAR"
+                  holdingLabel="SOLTAR PARA SEGUIR ASISTIENDO..."
+                  durationMs={680}
+                  height={46}
+                  fontSize={11.5}
+                  color="#D97706"
+                  bgColor="rgba(16, 185, 129, 0.22)"
+                  borderColor="rgba(52, 211, 153, 0.60)"
+                  textColor="#FFFFFF"
+                  onComplete={() => {
+                    const fn =
+                      typeof onCancelarAsistencia === 'function' ? onCancelarAsistencia : onAsistir;
                     fn();
+                    emitSentinelToast('Asistencia cancelada', 'warning');
                   }}
-                  activeOpacity={0.85}
-                >
-                  <Text style={styles.btnCancelarAsistenciaText}>CANCELAR ASISTENCIA</Text>
-                </TouchableOpacity>
+                />
               ) : (
-                <View style={styles.buttonsRow}>
-                  {/* ASISTIR (Crimson / Ruby Red #881A1A Filled Pill Button — TabScreens.kt línea 720) */}
-                  <TouchableOpacity
-                    style={styles.btnAsistirKotlin}
-                    onPress={(e) => {
-                      triggerClickSpark(e, '#34D399');
-                      onAsistir();
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <Check size={16} color="#FFFFFF" strokeWidth={3} style={{ marginRight: 6 }} />
-                    <Text style={styles.btnAsistirText}>ASISTIR</Text>
-                  </TouchableOpacity>
-
-                  {/* NO ASISTIR: Se oculta al presionarlo para feedback visual inmediato */}
-                  {!hasDeclined ? (
-                    <TouchableOpacity
-                      style={styles.btnNoAsistirKotlin}
-                      onPress={(e) => {
-                        triggerClickSpark(e, '#F87171');
-                        onNoAsistir();
-                      }}
-                      activeOpacity={0.85}
-                    >
-                      <X
-                        size={16}
-                        color="#DC2626"
-                        strokeWidth={3}
-                        style={{ marginRight: 6 }}
-                      />
-                      <Text
-                        style={[
-                          styles.btnNoAsistirText,
-                          { color: '#DC2626' }
-                        ]}
-                      >
-                        NO ASISTIR
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
+                <AgentGateActions
+                  respondedState={hasDeclined ? 'NO_ASISTE' : null}
+                  isDarkMode={isDark}
+                  showHeader
+                  gateTitle="COMPUERTA DE RESPUESTA • CONFIRMAR ASISTENCIA"
+                  onApprove={() => {
+                    onAsistir();
+                    emitSentinelToast('Asistencia confirmada — GPS en ruta activo', 'success');
+                  }}
+                  onDeny={() => {
+                    onNoAsistir();
+                    emitSentinelToast('Registrado: No asiste al servicio', 'warning');
+                  }}
+                  approveLabel="ASISTIR"
+                  denyLabel="NO ASISTIR"
+                />
               )}
             </Animated.View>
           ) : null}

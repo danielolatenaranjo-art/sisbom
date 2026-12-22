@@ -764,17 +764,41 @@ export function mergeServiceUnitByHigherTimestamp(localUnit = {}, remoteUnit = {
     return localTs >= remoteTs ? localUnit : remoteUnit;
   }
 
-  // Si una de las unidades es una nueva salida pendiente de 6-0 (pending_departure sin idSalida ni epoch60)
-  // y la otra ya estaba cerrada (6-8) o pertenece a una salida previa con timestamp menor, no arrastrar estados viejos.
-  const isLocalFreshPending = !localSalidaId && !localUnit.epoch60 && !localUnit.departureTime && (!localUnit.status || localUnit.status === 'pending_departure');
-  const isRemoteFreshPending = !remoteSalidaId && !remoteUnit.epoch60 && !remoteUnit.departureTime && (!remoteUnit.status || remoteUnit.status === 'pending_departure');
+  // Si una de las unidades es un placeholder inicial en blanco (pending_departure sin idSalida, sin 6-0 y sin dotación)
+  // y la otra ya estaba cerrada (6-8), prevalece la nueva pendiente sin arrastrar la salida anterior cerrada.
+  // Si ambas están abiertas (!isRemoteClosed && !isLocalClosed), JAMÁS descartar la unidad que ya trae idSalida, 6-0 o dotación
+  // aunque exista desfase de reloj entre el PC (SENTINEL CAD) y el móvil/tablet (SENTINEL LINK / NAV).
+  const localHasCrewOrInfo = Boolean(
+    String(localUnit.driverRad || '').trim() ||
+    String(localUnit.obacRad || '').trim() ||
+    String(localUnit.count || '').trim() ||
+    (Array.isArray(localUnit.tripulacion) && localUnit.tripulacion.length > 0)
+  );
+  const remoteHasCrewOrInfo = Boolean(
+    String(remoteUnit.driverRad || '').trim() ||
+    String(remoteUnit.obacRad || '').trim() ||
+    String(remoteUnit.count || '').trim() ||
+    (Array.isArray(remoteUnit.tripulacion) && remoteUnit.tripulacion.length > 0)
+  );
+  const isLocalFreshPending =
+    !localSalidaId &&
+    !localUnit.epoch60 &&
+    !localUnit.departureTime &&
+    !localHasCrewOrInfo &&
+    (!localUnit.status || localUnit.status === 'pending_departure');
+  const isRemoteFreshPending =
+    !remoteSalidaId &&
+    !remoteUnit.epoch60 &&
+    !remoteUnit.departureTime &&
+    !remoteHasCrewOrInfo &&
+    (!remoteUnit.status || remoteUnit.status === 'pending_departure');
   const isLocalClosed = Boolean(localUnit.epoch68 || localUnit.time68 || localUnit.status === '6-8' || localUnit.status === 'disponible');
   const isRemoteClosed = Boolean(remoteUnit.epoch68 || remoteUnit.time68 || remoteUnit.status === '6-8' || remoteUnit.status === 'disponible');
 
-  if (isLocalFreshPending && (isRemoteClosed || (localTs > 0 && localTs > remoteTs))) {
+  if (isLocalFreshPending && isRemoteClosed) {
     return localUnit;
   }
-  if (isRemoteFreshPending && (isLocalClosed || (remoteTs > 0 && remoteTs >= localTs))) {
+  if (isRemoteFreshPending && isLocalClosed) {
     return remoteUnit;
   }
 
@@ -856,7 +880,9 @@ export function mergeServiceUnitByHigherTimestamp(localUnit = {}, remoteUnit = {
     idSalida: localUnit.idSalida || remoteUnit.idSalida || '',
     status,
     driverRad: pickField('driverRad') || '',
+    driverName: pickField('driverName') || '',
     obacRad: pickField('obacRad') || '',
+    obacName: pickField('obacName') || '',
     count: pickField('count') || '',
     tripulacion: mergedTripulacion,
     tripInfo: pickField('tripInfo') || '',
@@ -885,7 +911,7 @@ export function mergeServiceUnitByHigherTimestamp(localUnit = {}, remoteUnit = {
       Number(remoteUnit.solicitudPersonalTimestamp || 0)
     ) || null,
     dirigirse: pickField('dirigirse') || null,
-    _metaTimestamp: Math.max(localTs, remoteTs, Date.now()),
+    _metaTimestamp: Math.max(localTs, remoteTs),
     _fieldTimestamps: mergedFieldTimestamps
   };
 }
@@ -1203,8 +1229,10 @@ export function bitacoraToServiceUnit(bitacoraNorm, existingUnit = {}, dispatchU
     name: b.carro || ex.name || '',
     idSalida: b.idSalida || meta.idSalida || ex.idSalida || '',
     status,
-    driverRad: b.conductor || '',
-    obacRad: b.obac || '',
+    driverRad: b.conductor || b.conductorObj?.nombre || '',
+    driverName: b.conductorObj?.nombre || ex.driverName || '',
+    obacRad: b.obac || b.obacObj?.nombre || '',
+    obacName: b.obacObj?.nombre || ex.obacName || '',
     count: b.cuantosBomberos !== undefined && b.cuantosBomberos !== '' ? String(b.cuantosBomberos) : '',
     tripulacion: Array.isArray(b.tripulacion) ? b.tripulacion : (Array.isArray(ex.tripulacion) ? ex.tripulacion : []),
     tripInfo: b.preinforme || '',
@@ -1342,7 +1370,9 @@ export function buildCanonicalBitacoraPayload(svc = {}, unit = {}, vehicles = []
     ? (sourceUnit.idServicio || '')
     : (sourceSvc?.isSpecialExit
         ? ''
-        : (sourceSvc?.idServicio !== undefined ? sourceSvc.idServicio : (sourceUnit?.idServicio || sourceSvc?.id || '')));
+        : (String(sourceSvc?.idServicio || '').trim() ||
+            String(sourceUnit?.idServicio || '').trim() ||
+            String(sourceSvc?.id || '').trim()));
   const cleanCandidateSvc = String(rawCandidateSvc || '').trim();
   const idServicio = (
     !cleanCandidateSvc ||
@@ -1914,6 +1944,46 @@ export function normalizeSmsQueueDoc(docId, raw = {}) {
 }
 
 /**
+ * Normaliza el estado operativo de la Sirena Mayor del Cuartel ('0-9' En Servicio | '0-8' Fuera de Servicio).
+ */
+export function normalizeStationSirenStatus(rawVal = '0-9') {
+  if (rawVal === false || rawVal === 0) return '0-8';
+  if (rawVal === true || rawVal === 1) return '0-9';
+  const clean = String(rawVal ?? '0-9').trim().toUpperCase();
+  if (
+    clean === '0-8' ||
+    clean === '08' ||
+    clean === '0' ||
+    clean === 'FALSE' ||
+    clean === 'FUERA' ||
+    clean === 'FUERA DE SERVICIO' ||
+    clean === 'FUERA_DE_SERVICIO' ||
+    clean === 'INACTIVA' ||
+    clean === 'DESHABILITADA'
+  ) {
+    return '0-8';
+  }
+  return '0-9';
+}
+
+/**
+ * Determina si la Sirena Mayor se encuentra en estado 0-8 (Fuera de Servicio)
+ * a partir de un string/booleano o del documento `accesos/central`.
+ */
+export function isStationSirenOut08(centralOrStatus = null) {
+  if (centralOrStatus === null || centralOrStatus === undefined) return false;
+  if (typeof centralOrStatus !== 'object') {
+    return normalizeStationSirenStatus(centralOrStatus) === '0-8';
+  }
+  const rawField =
+    centralOrStatus.sirenaOperativa ??
+    centralOrStatus.sirenaEstado ??
+    centralOrStatus.estadoSirena ??
+    '0-9';
+  return normalizeStationSirenStatus(rawField) === '0-8';
+}
+
+/**
  * 12. Normalizador Dual-Read para `accesos/central` (Sesión Activa de Operador Central CAD ↔ SENTINEL LINK)
  */
 export function normalizeCentralSessionDoc(raw = {}) {
@@ -1931,6 +2001,9 @@ export function normalizeCentralSessionDoc(raw = {}) {
     raw.horaCierre,
     raw.fechaCierre
   );
+  const sirenaOperativa = normalizeStationSirenStatus(
+    raw.sirenaOperativa ?? raw.sirenaEstado ?? raw.estadoSirena ?? '0-9'
+  );
 
   return {
     idInicio: !isNaN(idInicioNum) && idInicioNum > 0 ? idInicioNum : String(idInicioRaw || ''),
@@ -1943,6 +2016,9 @@ export function normalizeCentralSessionDoc(raw = {}) {
     timestampIngreso: tsIngreso,
     timestampCierre: tsCierre,
     puerta: Boolean(raw.puerta),
+    sirenaOperativa,
+    isSirenOut08: sirenaOperativa === '0-8',
+    timestampSirenaOperativa: Number(raw.timestampSirenaOperativa || 0) || null,
     horaIngresoStr: formatEpochToHHMM(tsIngreso) || String(raw.horaIngreso || '').substring(0, 5),
     fechaIngresoStr: formatEpochToDDMMYYYY(tsIngreso) || String(raw.fechaIngreso || '')
   };
@@ -3372,7 +3448,15 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
   const svRaw = (raw.signosVitales && typeof raw.signosVitales === 'object') ? raw.signosVitales : raw;
   const cincRaw = (raw.escalaCincinnati && typeof raw.escalaCincinnati === 'object') ? raw.escalaCincinnati : raw;
   const trRaw = (raw.traslado615 && typeof raw.traslado615 === 'object') ? raw.traslado615 : raw;
-  const atPorRaw = (raw.atendidoPor && typeof raw.atendidoPor === 'object') ? raw.atendidoPor : {};
+  const atPorRaw =
+    raw.atendidoPor && typeof raw.atendidoPor === 'object'
+      ? raw.atendidoPor
+      : typeof raw.atendidoPor === 'string' && raw.atendidoPor.trim()
+        ? {
+            idRadial: extractPersonRadial(raw.atendidoPor),
+            nombre: String(raw.atendidoPor).trim().toUpperCase()
+          }
+        : {};
   const firmasRaw = (raw.firmas && typeof raw.firmas === 'object') ? raw.firmas : {};
 
   const rawGO = raw.glasgowOcular ?? abcRaw.glasgowOcular;
@@ -3634,7 +3718,21 @@ export function buildCanonicalPatientCareDoc(raw = {}) {
     .trim()
     .toUpperCase();
   const responsableRecepcion = recibidoPorNombre;
-  const evaluadorNombre = String(atPorRaw.nombre || firmasRaw.quienRealizoParte || raw.evaluador || raw.atendidoPorNombre || raw.operador || '').trim().toUpperCase();
+  const evaluadorNombre = String(
+    firmasRaw.quienRealizoParte ||
+      firmasRaw.responsable ||
+      atPorRaw.nombre ||
+      raw.responsableParte ||
+      raw.responsable ||
+      raw.evaluador ||
+      raw.creadoPor ||
+      raw.registradoPor ||
+      raw.atendidoPorNombre ||
+      raw.operador ||
+      ''
+  )
+    .trim()
+    .toUpperCase();
 
   const mapaRaw = raw.mapaCorporal && typeof raw.mapaCorporal === 'object' ? raw.mapaCorporal : {};
   const rawHallazgos = Array.isArray(mapaRaw.hallazgos) ? mapaRaw.hallazgos : [];
@@ -3993,9 +4091,10 @@ export function computePatientCareModificationDiff(prevRaw = {}, nextRaw = {}) {
       : ''
   );
 
-  // Evolución Clínica y Persona que Recibe al Paciente
+  // Evolución Clínica, Persona que Recibe al Paciente y Responsable del Parte
   diffField('HISTORIA / EVOLUCIÓN CLÍNICA', prev.historiaEvolucion, next.historiaEvolucion);
   diffField('RECIBIDO POR', prev.recibidoPorNombre, next.recibidoPorNombre);
+  diffField('RESPONSABLE DEL PARTE', prev.firmas?.quienRealizoParte, next.firmas?.quienRealizoParte);
 
   return changes;
 }
@@ -6027,6 +6126,199 @@ export function isFirefighterInActiveIncident(user = null, dispatch = null, bita
   return false;
 }
 
+/**
+ * Resuelve en tiempo real la lista deduplicada y ordenada de bomberos que marcaron ASISTIR
+ * a un servicio específico (`dispatch`), cruzando `personal.enServicio`, `dispatch.asistentes`,
+ * telemetría RTDB `telemetria/bomberos` y subcolección histórica `asistencias`.
+ */
+export function resolveAttendingFirefightersForService(
+  dispatch = null,
+  personnelList = [],
+  bomberosTelemetryMap = {},
+  legacyAsistenciasList = []
+) {
+  if (!dispatch || typeof dispatch !== 'object') return [];
+  const svcId = String(dispatch.idServicio || dispatch.id || '').trim();
+  if (!svcId) return [];
+
+  const estadoDisp = String(dispatch.estado || 'activa').trim().toLowerCase();
+  if (
+    dispatch.finalizadoAt ||
+    ['cerrado', 'cerrada', 'finalizado', 'finalizada', 'cancelada', 'anulada'].includes(estadoDisp)
+  ) {
+    return [];
+  }
+
+  const pList = Array.isArray(personnelList) ? personnelList : [];
+  const byRegId = new Map();
+  const byRadial = new Map();
+
+  pList.forEach((p) => {
+    if (!p || typeof p !== 'object') return;
+    const reg = String(p.idRegistro ?? p.id ?? '').trim();
+    const rad = String(p.idRadial ?? p.codigoRadial ?? '').trim().toUpperCase();
+    if (reg) byRegId.set(reg.toUpperCase(), p);
+    if (rad) byRadial.set(rad, p);
+  });
+
+  const declinedSet = new Set();
+  if (Array.isArray(dispatch.noAsistentes)) {
+    dispatch.noAsistentes.forEach((item) => {
+      if (!item) return;
+      if (typeof item === 'string' || typeof item === 'number') {
+        declinedSet.add(String(item).trim().toUpperCase());
+      } else if (typeof item === 'object') {
+        const r1 = String(item.idRegistro ?? item.id ?? '').trim().toUpperCase();
+        const r2 = String(item.idRadial ?? '').trim().toUpperCase();
+        if (r1) declinedSet.add(r1);
+        if (r2) declinedSet.add(r2);
+      }
+    });
+  }
+
+  const isPersonCanceledOrDeclined = (personDoc) => {
+    if (!personDoc) return false;
+    if (personDoc.activo === false) return true;
+    const rawServ = String(personDoc.enServicio ?? '0').trim();
+    if (!rawServ || rawServ === '0' || rawServ.startsWith('-')) return true;
+    const est = String(personDoc.estado ?? '0-9').trim().toUpperCase();
+    if (est === '0-8' || est === '0') return true;
+    return false;
+  };
+
+  const resultByKey = new Map();
+
+  const upsertAttendee = (personDoc, fallback = {}, hasLiveGps = false) => {
+    const reg = String(personDoc?.idRegistro ?? personDoc?.id ?? fallback.idRegistro ?? '').trim();
+    const rad = String(personDoc?.idRadial ?? fallback.idRadial ?? '').trim().toUpperCase();
+    const rawName = String(
+      personDoc?.nombreBombero ?? personDoc?.nombre ?? fallback.nombre ?? ''
+    ).trim().toUpperCase();
+    if (!reg && !rad && !rawName) return;
+
+    if (reg && declinedSet.has(reg.toUpperCase())) return;
+    if (rad && declinedSet.has(rad)) return;
+
+    const uniqueKey = reg ? `REG:${reg.toUpperCase()}` : rad ? `RAD:${rad}` : `NAME:${rawName}`;
+    const existing = resultByKey.get(uniqueKey);
+    const shortName = formatShortPersonName(rawName || (rad ? `BOMBERO ${rad}` : 'BOMBERO')).toUpperCase();
+    const isConductor = Boolean(
+      personDoc?.conductor === true ||
+      String(personDoc?.conductor ?? '').trim().toLowerCase() === 'true' ||
+      String(personDoc?.conductor ?? '').trim() === '1'
+    );
+    const compania = Number(personDoc?.compania ?? fallback.compania ?? 1) || 1;
+    const cargo = String(personDoc?.cargo ?? fallback.cargo ?? 'BOMBERO').trim().toUpperCase();
+
+    resultByKey.set(uniqueKey, {
+      key: uniqueKey,
+      idRegistro: reg,
+      idRadial: rad,
+      nombre: rawName || shortName,
+      shortName,
+      cargo,
+      compania,
+      isConductor: Boolean(existing?.isConductor || isConductor),
+      hasLiveGps: Boolean(existing?.hasLiveGps || hasLiveGps)
+    });
+  };
+
+  // 1. Fuente primaria canónica V3: `personal/{idRegistro}.enServicio === svcId`
+  pList.forEach((p) => {
+    if (!p || p.activo === false) return;
+    const rawServ = String(p.enServicio ?? '').trim();
+    if (!rawServ || rawServ === '0' || rawServ.startsWith('-')) return;
+    const cleanServ = rawServ.replace(/^\++/, '').trim();
+    if (cleanServ === svcId) {
+      upsertAttendee(p, {}, false);
+    }
+  });
+
+  // 2. Telemetría en vivo RTDB: `telemetria/bomberos/{idRegistro}` con `idServicio === svcId`
+  if (bomberosTelemetryMap && typeof bomberosTelemetryMap === 'object') {
+    const now = Date.now();
+    Object.entries(bomberosTelemetryMap).forEach(([idKey, b]) => {
+      if (!b || typeof b !== 'object') return;
+      const bTs = Number(b.updatedAt || b.timestamp || 0);
+      if (bTs > 0 && now - bTs > 45 * 60 * 1000) return;
+      const bSvc = String(b.idServicio || b.enServicio || '').replace(/^\++/, '').trim();
+      if (bSvc !== svcId) return;
+
+      const regKey = String(b.idRegistro || idKey || '').trim().toUpperCase();
+      const radKey = String(b.idRadial || '').trim().toUpperCase();
+      const matchedPerson = (regKey && byRegId.get(regKey)) || (radKey && byRadial.get(radKey)) || null;
+      if (matchedPerson && isPersonCanceledOrDeclined(matchedPerson)) return;
+
+      const hasCoords = Boolean(Number(b.lat) && Number(b.lng));
+      upsertAttendee(
+        matchedPerson,
+        {
+          idRegistro: String(b.idRegistro || idKey || '').trim(),
+          idRadial: radKey,
+          nombre: String(b.nombre || '').trim().toUpperCase()
+        },
+        hasCoords
+      );
+    });
+  }
+
+  // 3. Arreglo `dispatch.asistentes` (respetando cancelaciones posteriores en `personal.enServicio`)
+  if (Array.isArray(dispatch.asistentes)) {
+    dispatch.asistentes.forEach((item) => {
+      if (!item) return;
+      if (typeof item === 'string' || typeof item === 'number') {
+        const token = String(item).trim().toUpperCase();
+        const matched = byRegId.get(token) || byRadial.get(token) || null;
+        if (matched) {
+          if (!isPersonCanceledOrDeclined(matched)) upsertAttendee(matched);
+        }
+        return;
+      }
+      if (typeof item === 'object') {
+        const reg = String(item.idRegistro ?? item.id ?? '').trim().toUpperCase();
+        const rad = String(item.idRadial ?? '').trim().toUpperCase();
+        const matched = (reg && byRegId.get(reg)) || (rad && byRadial.get(rad)) || null;
+        if (matched && isPersonCanceledOrDeclined(matched)) return;
+        upsertAttendee(matched, {
+          idRegistro: reg,
+          idRadial: rad,
+          nombre: String(item.nombreBombero || item.nombre || '').trim().toUpperCase(),
+          compania: item.compania
+        });
+      }
+    });
+  }
+
+  // 4. Compatibilidad Dual-Read con subcolección histórica `asistencias`
+  if (Array.isArray(legacyAsistenciasList)) {
+    legacyAsistenciasList.forEach((item) => {
+      if (!item || typeof item !== 'object') return;
+      const st = String(item.estado || item.respuesta || 'ASISTO').trim().toUpperCase();
+      if (st.includes('NO') || st === 'DECLINADO') return;
+      const reg = String(item.idRegistro ?? item.bomberoId ?? item.id ?? '').trim().toUpperCase();
+      const rad = String(item.idRadial ?? '').trim().toUpperCase();
+      const matched = (reg && byRegId.get(reg)) || (rad && byRadial.get(rad)) || null;
+      if (matched && isPersonCanceledOrDeclined(matched)) return;
+      upsertAttendee(matched, {
+        idRegistro: reg,
+        idRadial: rad,
+        nombre: String(item.nombreBombero || item.nombre || '').trim().toUpperCase(),
+        compania: item.compania
+      });
+    });
+  }
+
+  return Array.from(resultByKey.values()).sort((a, b) => {
+    const aNum = parseInt(String(a.idRadial || '').replace(/\D/g, ''), 10);
+    const bNum = parseInt(String(b.idRadial || '').replace(/\D/g, ''), 10);
+    const aValid = !isNaN(aNum) && aNum > 0;
+    const bValid = !isNaN(bNum) && bNum > 0;
+    if (aValid && bValid && aNum !== bNum) return aNum - bNum;
+    if (aValid !== bValid) return aValid ? -1 : 1;
+    return String(a.shortName || '').localeCompare(String(b.shortName || ''), 'es');
+  });
+}
+
 // ============================================================================
 // 13. COMUNIDAD Y ALERTAMIENTO TEMPRANO (SENTINEL SOS ↔ SENTINEL CORE ↔ CAD ↔ ONE)
 // ============================================================================
@@ -6388,6 +6680,17 @@ export function buildCanonicalSosReportDoc(raw = {}) {
   const hasGeoRep = !isNaN(geoRepLat) && !isNaN(geoRepLng) && (Math.abs(geoRepLat) > 0.0001 || Math.abs(geoRepLng) > 0.0001);
 
   const repRaw = raw.reportante && typeof raw.reportante === 'object' ? raw.reportante : {};
+  const rawOrigenSistema = String(raw.origenSistema || '').trim().toUpperCase();
+  const geoOrigenUpper = String(geoIncRaw.origen || '').trim().toUpperCase();
+  const repIdUpper = String(repRaw.idUsuarioSos || '').trim().toUpperCase();
+  const repCargoUpper = String(repRaw.cargo || '').trim().toUpperCase();
+  const isFromOne =
+    rawOrigenSistema === 'SENTINEL_ONE' ||
+    geoOrigenUpper.includes('BOMBERO_ONE') ||
+    repIdUpper.startsWith('BOM_') ||
+    repCargoUpper.includes('BOMBERO SENTINEL ONE');
+  const origenSistema = isFromOne ? 'SENTINEL_ONE' : 'SENTINEL_SOS';
+
   const fotos = Array.isArray(raw.fotos)
     ? raw.fotos
         .filter((f) => f && f.url)
@@ -6400,10 +6703,13 @@ export function buildCanonicalSosReportDoc(raw = {}) {
 
   return {
     idReporte,
+    origenSistema,
     estado: String(raw.estado || 'PENDIENTE').trim().toUpperCase(),
     tipoIncidenteId: cat.id,
     tipoIncidenteNombre: String(raw.tipoIncidenteNombre || cat.nombreComunidad).trim().toUpperCase(),
     claveSugeridaCad: String(raw.claveSugeridaCad || cat.claveSugeridaCad).trim().toUpperCase(),
+    direccionIncidente: String(raw.direccionIncidente || '').trim().toUpperCase(),
+    referenciaIncidente: String(raw.referenciaIncidente || '').trim().toUpperCase(),
     detalle: String(raw.detalle || '').trim().toUpperCase(),
     enElLugar: Boolean(raw.enElLugar),
     geoIncidente: hasGeoInc
@@ -6411,7 +6717,18 @@ export function buildCanonicalSosReportDoc(raw = {}) {
           lat: geoIncLat,
           lng: geoIncLng,
           accuracy: Number(geoIncRaw.accuracy ?? 12) || 12,
-          origen: String(geoIncRaw.origen || (raw.enElLugar ? 'GPS_USUARIO' : 'MAPA_USUARIO')).trim().toUpperCase()
+          origen: String(
+            geoIncRaw.origen ||
+              (isFromOne
+                ? raw.enElLugar
+                  ? 'GPS_BOMBERO_ONE'
+                  : 'MAPA_BOMBERO_ONE'
+                : raw.enElLugar
+                  ? 'GPS_USUARIO'
+                  : 'MAPA_USUARIO')
+          )
+            .trim()
+            .toUpperCase()
         }
       : null,
     geoReportanteInicial: hasGeoRep
@@ -6424,6 +6741,8 @@ export function buildCanonicalSosReportDoc(raw = {}) {
     reportante: {
       idUsuarioSos: String(repRaw.idUsuarioSos || '').trim(),
       authUid: String(repRaw.authUid || '').trim(),
+      idRadial: String(repRaw.idRadial || '').trim().toUpperCase(),
+      compania: repRaw.compania ? Number(repRaw.compania) || 0 : 0,
       rut: String(repRaw.rut || '').trim().toUpperCase(),
       nombre: String(repRaw.nombre || repRaw.nombreCompleto || '').trim().toUpperCase(),
       telefono: formatChileanPhoneDisplay(repRaw.telefono || ''),
@@ -6605,11 +6924,17 @@ export function normalizeOutboundCallOrderDoc(raw = {}) {
 const EXTERNAL_NON_FIREFIGHTER_ROLES_SET = new Set([
   'BRIGADIER',
   'BRIGADIERES',
+  'PER. SALUD',
+  'PER SALUD',
   'PERSONAL DE SALUD',
   'PACIENTE',
+  'PACIENTES',
   'ACOMPAÑANTE',
   'ACOMPANANTE',
+  'ACOMPAÑANTES',
+  'ACOMPANANTES',
   'CIVIL',
+  'CIVILES',
   'TENS',
   'MÉDICO',
   'MEDICO',
@@ -6630,7 +6955,15 @@ function isExternalNonFirefighterToken(raw = '') {
   const clean = normalizePersonComparisonText(raw);
   if (!clean) return false;
   if (EXTERNAL_NON_FIREFIGHTER_ROLES_SET.has(clean)) return true;
-  if (clean.startsWith('BRIGADIER') || clean.includes('PERSONAL DE SALUD') || clean.startsWith('CIVIL')) {
+  if (
+    clean.startsWith('BRIGADIER') ||
+    clean.includes('PER. SALUD') ||
+    clean.includes('PER SALUD') ||
+    clean.includes('PERSONAL DE SALUD') ||
+    clean.startsWith('PACIENT') ||
+    clean.startsWith('ACOMPA') ||
+    clean.startsWith('CIVIL')
+  ) {
     return true;
   }
   return false;
@@ -7160,29 +7493,36 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
     .toUpperCase()
     .replace(/^MON_/, '');
 
+  const now = Date.now();
+  const updatedAt = Number(src.updatedAt || src.timestamp || 0) || 0;
+  const lastNibpAt = Number(src.lastNibpAt || 0) || 0;
+  const isNibpStale = lastNibpAt > 0 && now - lastNibpAt > 20 * 60_000;
+
   const fc = sanitizeVitalMetricRange(src.fc ?? src.hr ?? src.pr, 15, 300, 0);
   const fr = sanitizeVitalMetricRange(src.fr ?? src.rr ?? src.resp, 2, 120, 0);
-  const paSist = sanitizeVitalMetricRange(src.paSist ?? src.nibpSys ?? src.sys, 25, 320, 0);
-  const paDiast = sanitizeVitalMetricRange(src.paDiast ?? src.nibpDia ?? src.dia, 10, 240, 0);
-  const explicitPam = sanitizeVitalMetricRange(src.pam ?? src.nibpMap ?? src.map, 15, 260, 0);
+  const paSist = isNibpStale ? '' : sanitizeVitalMetricRange(src.paSist ?? src.nibpSys ?? src.sys, 25, 320, 0);
+  const paDiast = isNibpStale ? '' : sanitizeVitalMetricRange(src.paDiast ?? src.nibpDia ?? src.dia, 10, 240, 0);
+  const explicitPam = isNibpStale ? '' : sanitizeVitalMetricRange(src.pam ?? src.nibpMap ?? src.map, 15, 260, 0);
   const computedPam = !explicitPam && paSist && paDiast ? calculateMeanArterialPressure(paSist, paDiast) : null;
   const pam = explicitPam || (computedPam ? String(computedPam) : '');
   const satO2 = sanitizeVitalMetricRange(src.satO2 ?? src.spo2, 10, 100, 0);
   const temp = sanitizeVitalMetricRange(src.temp ?? src.temperatura ?? src.t1, 24, 45, 1);
   const etco2 = sanitizeVitalMetricRange(src.etco2, 1, 150, 0);
 
-  const updatedAt = Number(src.updatedAt || src.timestamp || 0) || 0;
-  const lastNibpAt = Number(src.lastNibpAt || 0) || 0;
   const solicitudNibpAt = Number(src.solicitudNibpAt || 0) || 0;
   const solicitudNibpPor = String(src.solicitudNibpPor || '').trim();
   const alertaCriticaAt = Number(src.alertaCriticaAt || 0) || 0;
   const alertaCriticaMotivo = String(src.alertaCriticaMotivo || '').trim();
-  const now = Date.now();
   const rawCritActive = Boolean(src.alertaCriticaActiva);
   const alertaCriticaActiva =
-    rawCritActive && (alertaCriticaAt === 0 || now - alertaCriticaAt <= 600_000);
+    rawCritActive && alertaCriticaAt > 0 && now - alertaCriticaAt <= 300_000;
   const isFresh = updatedAt > 0 && now - updatedAt <= 45_000;
   const hasAnyVital = Boolean(fc || fr || paSist || paDiast || pam || satO2 || temp);
+  const isActuallyConnected = Boolean(
+    hasAnyVital &&
+      (src.conectado ?? src.connected ?? isFresh) &&
+      (updatedAt === 0 || now - updatedAt <= 60_000)
+  );
 
   return {
     idCarro: cleanUnit,
@@ -7190,7 +7530,7 @@ export function normalizePatientMonitorTelemetry(idCarroKey = '', raw = {}) {
     monitorIp: String(src.monitorIp || '').trim(),
     navGatewayIp: String(src.navGatewayIp || src.hotspotIp || '').trim(),
     tcpPort: Number(src.tcpPort || 2575) || 2575,
-    conectado: Boolean(src.conectado ?? src.connected ?? isFresh),
+    conectado: isActuallyConnected,
     isFresh,
     hasAnyVital,
     fc,
@@ -7236,7 +7576,7 @@ export function evaluatePatientCriticalSeverity(input = {}) {
   const monVitalsUsable = Boolean(
     mon &&
       mon.hasAnyVital &&
-      (mon.conectado || mon.isFresh || mon.updatedAt === 0 || now - mon.updatedAt <= 180_000)
+      (mon.isFresh || (mon.conectado && mon.updatedAt === 0))
   );
 
   const vital = src.vital && typeof src.vital === 'object' ? src.vital : null;
@@ -7302,14 +7642,14 @@ export function evaluatePatientCriticalSeverity(input = {}) {
     triggers.push({
       id: 'manual_critical',
       metric: 'ALERTA',
-      shortLabel: manualReason || 'PACIENTE GRAVE / PCR / DEA',
+      shortLabel: manualReason || 'PACIENTE GRAVE / PARO CARDÍACO',
       detail: isManualRelayOnly
         ? `Alerta crítica desde MED: ${manualReason}`
-        : manualReason || 'Emergencia vital activada manualmente (PCR / DEA / Paciente Crítico)',
-      protocolId: /PCR|DEA|PARO|RCP/i.test(manualReason) ? 'pcr_dea' : 'abcde',
-      guideTab: /PCR|DEA|PARO|RCP/i.test(manualReason) ? 'rcp_dea' : 'abcde',
+        : manualReason || 'Emergencia vital activada manualmente (Paciente en estado grave)',
+      protocolId: /PCR|DEA|PARO|RCP|DESFIBRILADOR/i.test(manualReason) ? 'pcr_dea' : 'abcde',
+      guideTab: /PCR|DEA|PARO|RCP|DESFIBRILADOR/i.test(manualReason) ? 'rcp_dea' : 'abcde',
       svbAction:
-        'Verificar conciencia y respiración (<10s). Si NO responde y NO respira normal: iniciar RCP 30:2 (100-120/min) y conectar DEA de inmediato.'
+        'Verificar si responde y respira normal (<10s). Si NO responde y NO respira normal: iniciar compresiones RCP 30:2 (100-120/min) y conectar el desfibrilador de inmediato.'
     });
   }
 
@@ -7319,11 +7659,11 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       id: 'spo2_low',
       metric: 'SpO₂',
       shortLabel: `SpO₂ ${Math.round(satO2)}%`,
-      detail: `Hipoxemia crítica (SpO₂ ${Math.round(satO2)}% < 90%)`,
+      detail: `Oxigenación baja crítica (SpO₂ ${Math.round(satO2)}% < 90%)`,
       protocolId: 'hipoxemia',
       guideTab: 'protocolos',
       svbAction:
-        'Permeabilizar vía aérea (Frente-Mentón o Tracción Mandibular si es trauma) y administrar O₂ alto flujo 10-15 L/min con mascarilla de reservorio.'
+        'Abrir vía respiratoria (frente-mentón, o solo tracción de mandíbula si hubo golpe/accidente) y dar oxígeno a 10-15 L/min con mascarilla con reservorio.'
     });
   }
 
@@ -7335,13 +7675,13 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       metric: 'FC',
       shortLabel: `FC ${Math.round(fc)} lpm`,
       detail: isBrady
-        ? `Bradicardia crítica (FC ${Math.round(fc)} lpm < 45)`
-        : `Taquicardia crítica (FC ${Math.round(fc)} lpm > 135)`,
+        ? `Pulso muy lento crítico (FC ${Math.round(fc)} lpm < 45)`
+        : `Pulso muy rápido crítico (FC ${Math.round(fc)} lpm > 135)`,
       protocolId: isBrady ? 'pcr_dea' : 'shock',
       guideTab: isBrady ? 'rcp_dea' : 'protocolos',
       svbAction: isBrady
-        ? 'Evaluar pulso carotídeo y conciencia de inmediato; tener DEA listo al lado del paciente y administrar O₂.'
-        : 'Buscar sangrado oculto/externo (X), controlar hemorragias, administrar O₂ y abrigar para prevenir shock.'
+        ? 'Revisar pulso en el cuello y conciencia de inmediato; tener el desfibrilador listo al lado del paciente y dar oxígeno.'
+        : 'Buscar sangrado externo u oculto, comprimir heridas sangrantes, dar oxígeno y abrigar al paciente.'
     });
   }
 
@@ -7359,12 +7699,12 @@ export function evaluatePatientCriticalSeverity(input = {}) {
     triggers.push({
       id: 'shock_hypotension',
       metric: 'P/A·PAM',
-      shortLabel: joined || 'Hipotensión / Shock',
-      detail: `Hipoperfusión / Shock (${joined})`,
+      shortLabel: joined || 'Presión Baja Crítica',
+      detail: `Presión arterial baja crítica (${joined})`,
       protocolId: 'shock',
       guideTab: 'protocolos',
       svbAction:
-        'Controlar hemorragias externas (compresión directa / torniquete), decúbito supino, O₂ 10-15 L/min y abrigo térmico estricto.'
+        'Controlar sangrados externos (compresión firme o torniquete), mantener acostado boca arriba, dar oxígeno 10-15 L/min y abrigar bien.'
     });
   } else if (highPa || highPam) {
     if (highPa) criticalKeysMap.pa = true;
@@ -7375,12 +7715,12 @@ export function evaluatePatientCriticalSeverity(input = {}) {
     triggers.push({
       id: 'hypertensive_crisis',
       metric: 'P/A·PAM',
-      shortLabel: joined || 'Crisis Hipertensiva',
-      detail: `Crisis hipertensiva (${joined})`,
+      shortLabel: joined || 'Presión Alta Crítica',
+      detail: `Presión arterial muy alta (${joined})`,
       protocolId: 'acv_hta',
       guideTab: 'protocolos',
       svbAction:
-        'Evaluar Escala de Cincinnati (ACV), mantener semisentado 30°, calma absoluta, NO dar medicamentos sublinguales y repetir P/A en 5 min.'
+        'Revisar si desvía la cara, cae un brazo o cuesta hablar (Escala de Cincinnati), mantener semisentado a 30°, en calma, NO dar pastillas bajo la lengua y repetir presión en 5 min.'
     });
   }
 
@@ -7392,13 +7732,13 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       metric: 'FR',
       shortLabel: `FR ${Math.round(fr)} rpm`,
       detail: isBradypnea
-        ? `Depresión respiratoria / Bradipnea (FR ${Math.round(fr)} rpm < 8)`
+        ? `Respiración muy lenta crítica (FR ${Math.round(fr)} rpm < 8)`
         : `Dificultad respiratoria severa (FR ${Math.round(fr)} rpm > 28)`,
       protocolId: 'hipoxemia',
       guideTab: 'protocolos',
       svbAction: isBradypnea
-        ? 'Asistir ventilación con Bolsa-Mascarilla (Ambú) conectado a O₂ 15 L/min: 1 ventilación suave cada 6 segundos.'
-        : 'Administrar O₂ alto flujo (10-15 L/min) y posicionar semisentado (Fowler) si no hay sospecha de trauma.'
+        ? 'Asistir respiración con bolsa de ventilación manual conectada a oxígeno 15 L/min: 1 ventilación suave cada 6 segundos.'
+        : 'Administrar oxígeno a 10-15 L/min y sentar semisentado si no hubo golpe ni accidente.'
     });
   }
 
@@ -7412,7 +7752,7 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       protocolId: 'conciencia',
       guideTab: 'protocolos',
       svbAction:
-        'Proteger vía aérea (cánula orofaríngea si no tiene reflejo nauseoso, aspirar secreciones), medir HGT capilar y evaluar pupilas.'
+        'Proteger la vía respiratoria (poner de costado si no hubo golpe, limpiar secreciones), medir azúcar en sangre y revisar pupilas.'
     });
   }
 
@@ -7422,11 +7762,11 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       id: 'cincinnati_acv',
       metric: 'ACV',
       shortLabel: `Cincinnati ${Math.round(cincinnatiNum)}/3`,
-      detail: `Alta sospecha de ACV agudo (Cincinnati ${Math.round(cincinnatiNum)}/3)`,
+      detail: `Alta sospecha de accidente vascular cerebral (Cincinnati ${Math.round(cincinnatiNum)}/3)`,
       protocolId: 'acv_hta',
       guideTab: 'protocolos',
       svbAction:
-        'Registrar HORA EXACTA de inicio de síntomas, cabeza a 30°, medir HGT para descartar hipoglicemia y notificar Código ACV a SAMU.'
+        'Anotar la HORA EXACTA de inicio de síntomas, mantener cabeza a 30°, medir azúcar en sangre y avisar urgencia neurológica a la ambulancia.'
     });
   }
 
@@ -7438,13 +7778,13 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       metric: 'HGT',
       shortLabel: `HGT ${Math.round(hgt)} mg/dL`,
       detail: isHypo
-        ? `Hipoglicemia crítica (HGT ${Math.round(hgt)} mg/dL < 60)`
-        : `Hiperglicemia severa (HGT ${Math.round(hgt)} mg/dL >= 350)`,
+        ? `Azúcar baja crítica (${Math.round(hgt)} mg/dL < 60)`
+        : `Azúcar muy alta (${Math.round(hgt)} mg/dL >= 350)`,
       protocolId: 'hgt_convulsion',
       guideTab: 'protocolos',
       svbAction: isHypo
-        ? 'Si está consciente y traga: dar azúcar/glucosa oral. Si está inconsciente: NADA por boca, posición lateral de seguridad (si no es trauma) y traslado urgente.'
-        : 'Evaluar nivel de conciencia y respiración acidótica; mantener vía aérea permeable y traslado prioritario.'
+        ? 'Si está despierto y traga bien: dar agua con azúcar. Si está inconsciente: NADA por la boca, poner de costado (si no hubo golpe) y trasladar urgente.'
+        : 'Vigilar nivel de conciencia y respiración; mantener vía respiratoria despejada y traslado prioritario.'
     });
   }
 
@@ -7456,13 +7796,13 @@ export function evaluatePatientCriticalSeverity(input = {}) {
       metric: 'T°',
       shortLabel: `T° ${temp.toFixed(1)}°C`,
       detail: isHypothermia
-        ? `Hipotermia clínica (T° ${temp.toFixed(1)}°C < 35.0°C)`
-        : `Hipertermia severa (T° ${temp.toFixed(1)}°C >= 39.5°C)`,
+        ? `Enfriamiento corporal (${temp.toFixed(1)}°C < 35.0°C)`
+        : `Fiebre muy alta (${temp.toFixed(1)}°C >= 39.5°C)`,
       protocolId: 'shock',
       guideTab: 'protocolos',
       svbAction: isHypothermia
-        ? 'Retirar ropa húmeda, cubrir con manta aluminizada térmica (cabeza incluida) y calefaccionar cabina.'
-        : 'Desabrigar, aplicar paños tibios/frescos en cuello, axilas e ingles (evitar hielo directo) y vigilar convulsiones.'
+        ? 'Retirar ropa húmeda, cubrir con manta térmica aluminizada (incluyendo cabeza) y calefaccionar cabina.'
+        : 'Desabrigar, aplicar paños tibios o frescos en cuello, axilas e ingles (sin hielo directo) y vigilar convulsiones.'
     });
   }
 
@@ -7470,13 +7810,13 @@ export function evaluatePatientCriticalSeverity(input = {}) {
     criticalKeysMap.triage = true;
     triggers.push({
       id: 'triage_rojo',
-      metric: 'TRIAGE',
-      shortLabel: 'Triage START ROJO',
-      detail: 'Paciente categorizado ROJO (Prioridad 1 Inmediata)',
+      metric: 'PRIORIDAD',
+      shortLabel: 'Prioridad Roja',
+      detail: 'Paciente categorizado en Prioridad Roja Inmediata',
       protocolId: 'abcde',
       guideTab: 'abcde',
       svbAction:
-        'Reevaluar X-A-B-C-D-E cada 3 a 5 minutos, conectar monitor multiparámetro y mantener oxigenación continua.'
+        'Reevaluar respiración, pulso y conciencia cada 3 a 5 minutos, conectar el monitor y mantener oxígeno continuo.'
     });
   }
 
@@ -8290,6 +8630,485 @@ export function guessRadioToneSlotFromFilename(filename = '') {
 
   return '';
 }
+
+// ============================================================================
+// 19. TRIPULACIÓN ESTANDARIZADA: CANTIDAD NUMÉRICA DE BOMBEROS + BOTONES EXTRAS
+//     (HOMOLOGADO ENTRE SENTINEL CAD, SENTINEL LINK, SENTINEL NAV Y SENTINEL CORE)
+// ============================================================================
+
+export const CANONICAL_CREW_EXTERNAL_ROLES = [
+  { id: 'BRIGADIER', label: 'Brigadier', token: 'BRIGADIER' },
+  { id: 'PER_SALUD', label: 'Per. Salud', token: 'PER. SALUD' },
+  { id: 'PACIENTE', label: 'Paciente', token: 'PACIENTE' },
+  { id: 'ACOMPANANTE', label: 'Acompañante', token: 'ACOMPAÑANTE' },
+  { id: 'CIVIL', label: 'Civil', token: 'CIVIL' }
+];
+
+function mapRawExternalRoleToCanonicalId(rawRoleStr = '') {
+  const norm = normalizePersonComparisonText(rawRoleStr).replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  if (!norm) return '';
+  if (norm.startsWith('BRIG')) return 'BRIGADIER';
+  if (
+    norm.includes('SALUD') ||
+    norm === 'TENS' ||
+    norm.startsWith('TENS ') ||
+    norm.startsWith('PARAM') ||
+    norm.startsWith('MEDIC') ||
+    norm.startsWith('ENFERM') ||
+    norm.startsWith('SAMU')
+  ) {
+    return 'PER_SALUD';
+  }
+  if (norm.startsWith('PACIENT')) return 'PACIENTE';
+  if (norm.startsWith('ACOMP')) return 'ACOMPANANTE';
+  if (norm.startsWith('CIVIL')) return 'CIVIL';
+  return '';
+}
+
+/**
+ * Dual-Read: Parsea `cuantosBomberos` / `count` / `tripulantes` separando con exactitud
+ * la cantidad numérica de Bomberos de tripulación y el mapa de extras tipificados.
+ */
+export function parseCanonicalCrewCountAndExtras(rawVal) {
+  const emptyExtras = {
+    BRIGADIER: 0,
+    PER_SALUD: 0,
+    PACIENTE: 0,
+    ACOMPANANTE: 0,
+    CIVIL: 0
+  };
+
+  if (rawVal === null || rawVal === undefined) {
+    return { firefighterCount: 0, hasExplicitCount: false, extras: { ...emptyExtras }, totalExtras: 0 };
+  }
+  if (typeof rawVal === 'number' && !isNaN(rawVal)) {
+    const n = Math.max(0, Math.floor(rawVal));
+    return { firefighterCount: n, hasExplicitCount: true, extras: { ...emptyExtras }, totalExtras: 0 };
+  }
+
+  const str = String(rawVal).trim();
+  if (!str) {
+    return { firefighterCount: 0, hasExplicitCount: false, extras: { ...emptyExtras }, totalExtras: 0 };
+  }
+
+  if (/^\d+$/.test(str)) {
+    return {
+      firefighterCount: Math.max(0, parseInt(str, 10) || 0),
+      hasExplicitCount: true,
+      extras: { ...emptyExtras },
+      totalExtras: 0
+    };
+  }
+
+  let firefighterCount = 0;
+  let hasExplicitCount = false;
+  const extras = { ...emptyExtras };
+  const segments = str.split(/\s*\+\s*|\s*,\s*/);
+
+  segments.forEach((seg, idx) => {
+    const cleanSeg = seg.trim();
+    if (!cleanSeg) return;
+
+    const pureBombMatch = cleanSeg.match(/^(\d+)(?:\s*(?:BOMBEROS?|VOLUNTARIOS?))?$/i);
+    if (pureBombMatch) {
+      if (idx === 0 || !hasExplicitCount) {
+        firefighterCount += Math.max(0, parseInt(pureBombMatch[1], 10) || 0);
+        hasExplicitCount = true;
+      }
+      return;
+    }
+
+    const qtyAndRoleMatch = cleanSeg.match(/^(\d+)\s*([A-ZÁÉÍÓÚÑa-záéíóúñ.\s]+)$/);
+    if (qtyAndRoleMatch) {
+      const qty = Math.max(1, parseInt(qtyAndRoleMatch[1], 10) || 1);
+      const roleId = mapRawExternalRoleToCanonicalId(qtyAndRoleMatch[2]);
+      if (roleId) {
+        extras[roleId] = (extras[roleId] || 0) + qty;
+      }
+      return;
+    }
+
+    const roleOnlyId = mapRawExternalRoleToCanonicalId(cleanSeg);
+    if (roleOnlyId) {
+      extras[roleOnlyId] = (extras[roleOnlyId] || 0) + 1;
+    }
+  });
+
+  const totalExtras = Object.values(extras).reduce((acc, n) => acc + (Number(n) || 0), 0);
+  return {
+    firefighterCount,
+    hasExplicitCount,
+    extras,
+    totalExtras
+  };
+}
+
+/**
+ * Canonical-Write: Formatea la cantidad numérica de Bomberos de tripulación + extras estandarizados
+ * (ej. "3", "3 + 2 BRIGADIER + PER. SALUD", "PER. SALUD + PACIENTE").
+ */
+export function formatCanonicalCrewCountAndExtras(firefighterCountInput, extrasMap = {}, options = {}) {
+  const emptyWhenBlank = options.emptyWhenBlank !== false;
+  const rawStr =
+    firefighterCountInput === null || firefighterCountInput === undefined
+      ? ''
+      : String(firefighterCountInput).trim();
+  const hasDigits = rawStr !== '' && !isNaN(Number(rawStr));
+  const baseCount = hasDigits ? Math.max(0, Math.floor(Number(rawStr))) : 0;
+
+  const extraParts = [];
+  CANONICAL_CREW_EXTERNAL_ROLES.forEach((role) => {
+    const qty = Math.max(0, Math.floor(Number(extrasMap?.[role.id] ?? extrasMap?.[role.token] ?? 0) || 0));
+    if (qty > 0) {
+      extraParts.push(qty === 1 ? role.token : `${qty} ${role.token}`);
+    }
+  });
+
+  if (extraParts.length === 0) {
+    if (!hasDigits && emptyWhenBlank) return '';
+    return String(baseCount);
+  }
+
+  if (baseCount > 0) {
+    return `${baseCount} + ${extraParts.join(' + ')}`;
+  }
+  return extraParts.join(' + ');
+}
+
+/**
+ * Detecta si un reporte `sos_reportes/{idReporte}` proviene de un Bombero en SENTINEL ONE
+ * (`SENTINEL_ONE`) o de un Vecino en SENTINEL SOS (`SENTINEL_SOS`).
+ */
+export function isSosReportFromSentinelOne(report = {}) {
+  if (!report || typeof report !== 'object') return false;
+  const origSys = String(report.origenSistema || '').trim().toUpperCase();
+  if (origSys === 'SENTINEL_ONE') return true;
+  if (origSys === 'SENTINEL_SOS') return false;
+  const geoOrigen = String(report.geoIncidente?.origen || '').trim().toUpperCase();
+  const repId = String(report.reportante?.idUsuarioSos || '').trim().toUpperCase();
+  const repCargo = String(report.reportante?.cargo || '').trim().toUpperCase();
+  return (
+    geoOrigen.includes('BOMBERO_ONE') ||
+    repId.startsWith('BOM_') ||
+    repCargo.includes('BOMBERO SENTINEL ONE')
+  );
+}
+
+/**
+ * Resuelve la dirección exacta de la emergencia de un reporte SOS / Solicitud ONE,
+ * evitando confundir el domicilio particular del vecino con el punto GPS real del incidente.
+ */
+export function resolveCanonicalSosIncidentAddress(
+  report = {},
+  { resolvedAddress = '', matchedSectorName = '' } = {}
+) {
+  if (!report || typeof report !== 'object') return 'UBICACIÓN GPS EN MAPA';
+  const isFromOne = isSosReportFromSentinelOne(report);
+  const rep = report.reportante || {};
+  const geoOrigen = String(report.geoIncidente?.origen || '').trim().toUpperCase();
+  const isDomicilioFallback = geoOrigen === 'DOMICILIO_RESPALDO';
+
+  const lat = Number(report.geoIncidente?.lat);
+  const lng = Number(report.geoIncidente?.lng);
+  const hasCoords =
+    !isNaN(lat) && !isNaN(lng) && (Math.abs(lat) > 0.0001 || Math.abs(lng) > 0.0001);
+
+  const cleanSector = String(matchedSectorName || '').trim().toUpperCase();
+  const cleanExternalAddr = String(resolvedAddress || '').trim().toUpperCase();
+  const cleanStoredAddr = String(report.direccionIncidente || '').trim().toUpperCase();
+
+  let baseAddr = cleanExternalAddr || cleanStoredAddr;
+  // Descartar valores antiguos contaminados con "SECTOR 1ª COMPAÑÍA" o "SECTOR CUERPO DE BOMBEROS"
+  if (
+    /^SECTOR\s+(\d+ª?\s*COMPAÑ[IÍ]A|CUERPO\s+DE\s+BOMBEROS)\b/i.test(baseAddr)
+  ) {
+    baseAddr = '';
+  }
+
+  if (baseAddr) {
+    return cleanSector ? applyDelimitedSectorToAddress(baseAddr, cleanSector) : baseAddr;
+  }
+
+  if (!isFromOne && isDomicilioFallback && rep.direccionDomicilio) {
+    const dom = String(rep.direccionDomicilio).trim().toUpperCase();
+    return cleanSector ? applyDelimitedSectorToAddress(dom, cleanSector) : dom;
+  }
+
+  if (cleanSector) {
+    return hasCoords
+      ? `SECTOR ${cleanSector} (${lat.toFixed(5)}, ${lng.toFixed(5)})`
+      : `SECTOR ${cleanSector}`;
+  }
+
+  if (!isFromOne && isDomicilioFallback && rep.sector) {
+    const homeSec = String(rep.sector).trim().toUpperCase();
+    return hasCoords
+      ? `SECTOR ${homeSec} (${lat.toFixed(5)}, ${lng.toFixed(5)})`
+      : `SECTOR ${homeSec}`;
+  }
+
+  if (hasCoords) {
+    return `COORD: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  }
+
+  return 'UBICACIÓN GPS EN MAPA';
+}
+
+/**
+ * Construye de forma 100% homologada entre SENTINEL LINK y SENTINEL CAD
+ * la ficha operativa pre-cargada hacia `despachos/{idServicio}` desde `sos_reportes/{idReporte}`.
+ */
+export function buildCanonicalSosToCadPrefill(
+  report = {},
+  { resolvedAddress = '', matchedSectorName = '', liveRtdb = null } = {}
+) {
+  if (!report || typeof report !== 'object') return null;
+  const idReporte = String(report.idReporte || report.id || '').trim();
+  const isFromOne = isSosReportFromSentinelOne(report);
+  const rep = report.reportante || {};
+  const nowMs = Date.now();
+
+  const incCoords =
+    report.geoIncidente?.lat && report.geoIncidente?.lng
+      ? {
+          lat: Number(report.geoIncidente.lat),
+          lng: Number(report.geoIncidente.lng),
+          accuracy: Number(report.geoIncidente.accuracy || 12)
+        }
+      : liveRtdb?.lat && liveRtdb?.lng
+        ? {
+            lat: Number(liveRtdb.lat),
+            lng: Number(liveRtdb.lng),
+            accuracy: Number(liveRtdb.accuracy || 12)
+          }
+        : null;
+
+  const cleanSector = String(matchedSectorName || '').trim().toUpperCase();
+  const location = resolveCanonicalSosIncidentAddress(report, {
+    resolvedAddress,
+    matchedSectorName: cleanSector
+  });
+
+  // Determinar si la emergencia ocurre efectivamente en el hogar del vecino SOS
+  const geoOrigen = String(report.geoIncidente?.origen || '').trim().toUpperCase();
+  let isAtResidentHome = !isFromOne && geoOrigen === 'DOMICILIO_RESPALDO';
+  if (
+    !isFromOne &&
+    !isAtResidentHome &&
+    report.enElLugar &&
+    incCoords &&
+    rep.geoDomicilio?.lat &&
+    rep.geoDomicilio?.lng
+  ) {
+    const dLat = (incCoords.lat - Number(rep.geoDomicilio.lat)) * 111320;
+    const dLng =
+      (incCoords.lng - Number(rep.geoDomicilio.lng)) *
+      111320 *
+      Math.cos((incCoords.lat * Math.PI) / 180);
+    const distMeters = Math.sqrt(dLat * dLat + dLng * dLng);
+    if (distMeters <= 130) {
+      isAtResidentHome = true;
+    }
+  }
+
+  const vuln = rep.vulnerabilidadHogar || {};
+  const vulnTags = [
+    vuln.electrodependiente ? 'ELECTRODEPENDIENTE' : '',
+    vuln.movilidadReducida ? 'MOVILIDAD REDUCIDA' : '',
+    vuln.adultoMayorSolo ? 'ADULTO MAYOR SOLO' : '',
+    vuln.detalle ? String(vuln.detalle).trim().toUpperCase() : ''
+  ].filter(Boolean);
+  const vulnSummary = vulnTags.join(' • ');
+
+  const refParts = [];
+  const explicitRef = String(report.referenciaIncidente || '').trim().toUpperCase();
+  if (explicitRef) {
+    refParts.push(explicitRef);
+  }
+  if (cleanSector && !location.includes(cleanSector)) {
+    refParts.push(`SECTOR ${cleanSector}`);
+  } else if (!isFromOne && isAtResidentHome && rep.sector) {
+    const homeSec = String(rep.sector).trim().toUpperCase();
+    if (homeSec && !location.includes(homeSec)) {
+      refParts.push(`SECTOR ${homeSec}`);
+    }
+  }
+  if (!isFromOne && isAtResidentHome && vulnSummary) {
+    refParts.push(`HOGAR: ${vulnSummary}`);
+  }
+  const reference = refParts.join(' • ');
+
+  const rawName = String(rep.nombre || rep.nombreCompleto || '').trim().toUpperCase();
+  const callerName = isFromOne
+    ? rawName
+      ? /\(BOMBERO\)/i.test(rawName)
+        ? rawName
+        : `${rawName} (BOMBERO)`
+      : 'BOMBERO SENTINEL ONE'
+    : rawName || 'VECINO SENTINEL SOS';
+
+  const callerPhone = String(rep.telefono || '').trim();
+  const callerLocation = report.enElLugar ? 'SÍ (EN EL LUGAR)' : 'NO (UBICACIÓN EN MAPA)';
+  const suggestedSosKey = String(report.claveSugeridaCad || '10-0').trim().toUpperCase();
+  const sosIncidentType = String(report.tipoIncidenteNombre || suggestedSosKey).trim().toUpperCase();
+  const cleanDetalle = String(report.detalle || '').trim().toUpperCase();
+
+  const originHeader = isFromOne
+    ? `ORIGEN: SOLICITUD BOMBERO SENTINEL ONE • ${sosIncidentType}`
+    : `ORIGEN: ALERTA VECINO SENTINEL SOS • ${sosIncidentType}`;
+
+  const preLines = [originHeader];
+  if (reference) preLines.push(`REF: ${reference}`);
+  if (callerName) preLines.push(`ALERTANTE: ${callerName}`);
+  preLines.push(`EN EL LUGAR: ${callerLocation}`);
+  if (cleanDetalle || (!isFromOne && isAtResidentHome && vulnSummary)) {
+    preLines.push('--- INFORME INICIAL ---');
+    if (cleanDetalle) preLines.push(cleanDetalle);
+    if (!isFromOne && isAtResidentHome && vulnSummary) {
+      preLines.push(`VULNERABILIDAD HOGAR: ${vulnSummary}`);
+    }
+  }
+
+  const alertanteGeo =
+    liveRtdb?.lat && liveRtdb?.lng
+      ? {
+          lat: Number(liveRtdb.lat),
+          lng: Number(liveRtdb.lng),
+          accuracy: Number(liveRtdb.accuracy || 10),
+          address: location,
+          telefono: callerPhone,
+          timestamp: Number(liveRtdb.updatedAt || nowMs)
+        }
+      : report.geoReportanteInicial?.lat && report.geoReportanteInicial?.lng
+        ? {
+            lat: Number(report.geoReportanteInicial.lat),
+            lng: Number(report.geoReportanteInicial.lng),
+            accuracy: Number(report.geoReportanteInicial.accuracy || 10),
+            address: location,
+            telefono: callerPhone,
+            timestamp: Number(report.createdAt || nowMs)
+          }
+        : incCoords
+          ? {
+              lat: incCoords.lat,
+              lng: incCoords.lng,
+              accuracy: incCoords.accuracy || 12,
+              address: location,
+              telefono: callerPhone,
+              timestamp: Number(report.createdAt || nowMs)
+            }
+          : null;
+
+  return {
+    origenSistema: isFromOne ? 'SENTINEL_ONE' : 'SENTINEL_SOS',
+    isFromOne,
+    linkedSosReportId: idReporte,
+    suggestedSosKey,
+    sosIncidentType,
+    originHeader,
+    initialDetail: cleanDetalle,
+    location,
+    coords: incCoords,
+    reference,
+    callerName,
+    callerPhone,
+    callerLocation,
+    alertanteGeo,
+    preReport: preLines.join('\n')
+  };
+}
+
+/**
+ * Extrae y deduplica la lista completa de bomberos que vieron una Alerta, Conversación u Orden del Día
+ * soportando Dual-Read (`vistos` map con timestamp, `conforme` CSV/array y `leidoPor` array).
+ */
+export function extractAlertViewersList(alertOrOrder = {}, personnelList = []) {
+  if (!alertOrOrder || typeof alertOrOrder !== 'object') return [];
+  const people = Array.isArray(personnelList) ? personnelList : [];
+
+  const findPerson = (rawToken) => {
+    const tok = String(rawToken || '').trim();
+    if (!tok) return null;
+    const tokUpper = tok.toUpperCase();
+    const byReg = people.find((p) => String(p?.idRegistro || '').trim().toUpperCase() === tokUpper);
+    if (byReg) return byReg;
+    const byRad = people.find((p) => String(p?.idRadial || '').trim().toUpperCase() === tokUpper);
+    if (byRad) return byRad;
+    return null;
+  };
+
+  const viewersMap = new Map();
+
+  const registerToken = (rawToken, seenAtMs = 0) => {
+    const cleanTok = String(rawToken || '').trim();
+    if (!cleanTok) return;
+    const person = findPerson(cleanTok);
+    const dedupKey = person?.idRegistro
+      ? `REG:${String(person.idRegistro).trim()}`
+      : person?.idRadial
+        ? `RAD:${String(person.idRadial).trim().toUpperCase()}`
+        : `RAW:${cleanTok.toUpperCase()}`;
+
+    const ts = Number(seenAtMs || 0) || 0;
+    const prev = viewersMap.get(dedupKey);
+    if (prev) {
+      if (ts > prev.seenAtMs) prev.seenAtMs = ts;
+      if (!prev.person && person) prev.person = person;
+      return;
+    }
+
+    const nombreRaw = person
+      ? person.nombreBombero || person.nombre || 'VOLUNTARIO'
+      : `ID ${cleanTok}`;
+    viewersMap.set(dedupKey, {
+      key: dedupKey,
+      rawToken: cleanTok,
+      person: person || null,
+      idRegistro: person ? String(person.idRegistro || '').trim() : '',
+      idRadial: person ? String(person.idRadial || '').trim() : cleanTok,
+      nombre: String(nombreRaw).trim().toUpperCase(),
+      shortName: person ? formatShortPersonName(nombreRaw) : `VOLUNTARIO (${cleanTok})`,
+      cargo: person ? String(person.cargo || 'VOLUNTARIO').trim().toUpperCase() : 'VOLUNTARIO',
+      compania: person ? Number(person.compania || 1) || 1 : 1,
+      foto: person ? String(person.foto || '').trim() : '',
+      seenAtMs: ts
+    });
+  };
+
+  // 1. Mapa `vistos` ({ [idRegistro_o_idRadial]: timestampMs })
+  if (alertOrOrder.vistos && typeof alertOrOrder.vistos === 'object' && !Array.isArray(alertOrOrder.vistos)) {
+    Object.entries(alertOrOrder.vistos).forEach(([k, v]) => {
+      registerToken(k, Number(v || 0) || 0);
+    });
+  }
+
+  // 2. Campo `conforme` (CSV o Array)
+  const rawConf = alertOrOrder.conforme;
+  if (Array.isArray(rawConf)) {
+    rawConf.forEach((tok) => registerToken(tok, 0));
+  } else if (typeof rawConf === 'string' && rawConf.trim()) {
+    rawConf
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((tok) => registerToken(tok, 0));
+  }
+
+  // 3. Campo `leidoPor` (Array nativo Android NotificationActionReceiver)
+  if (Array.isArray(alertOrOrder.leidoPor)) {
+    alertOrOrder.leidoPor.forEach((tok) => registerToken(tok, 0));
+  }
+
+  return Array.from(viewersMap.values()).sort((a, b) => {
+    if (a.seenAtMs !== b.seenAtMs && (a.seenAtMs > 0 || b.seenAtMs > 0)) {
+      return b.seenAtMs - a.seenAtMs;
+    }
+    const radA = parseInt(String(a.idRadial || '').replace(/\D/g, ''), 10) || 9999;
+    const radB = parseInt(String(b.idRadial || '').replace(/\D/g, ''), 10) || 9999;
+    return radA - radB;
+  });
+}
+
 
 
 

@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.10"
-TARGET_BUILD_NUMBER = "3057"
+TARGET_VERSION = "3.3.11"
+TARGET_BUILD_NUMBER = "3059"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.10:\n"
-    "- Solicitud deslizante de despacho por claves radiales con mapa interactivo, GPS en vivo y adjunto de fotografías.\n"
-    "- Controles deslizantes de seguridad en Timbre y Apertura de Puerta para prevenir activaciones accidentales.\n"
-    "- Integración de módulos tácticos SENTINEL SCI y SENTINEL MED con logos oficiales y sincronización instantánea de ubicación GPS con Central de Alarmas."
+    "SENTINEL V.3.3.11:\n"
+    "- Protección anti-alarma tardía por mala cobertura o servicio finalizado (vibración y aviso informativo sin activar sirena).\n"
+    "- Caché local persistente de fotografías de personal disponible para carga instantánea sin redescargas.\n"
+    "- Control de visualizaciones ('Quiénes vieron') en Alertas y Órdenes del Día para Comandancia, mejoras en barra inferior y pre-informe homologado con Central."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -484,8 +484,9 @@ def main():
 
         tf_whats_new = (
             f"SENTINEL V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
-            "Solicitud deslizante de despacho por claves con GPS en vivo y fotos, controles deslizantes en Timbre y Apertura de Puerta, "
-            "módulos integrados SENTINEL SCI y MED con logos oficiales, recepción instantánea de ubicación GPS desde Central y audio al 100%."
+            "Protección anti-alarma tardía en despachos finalizados o con mala señal (solo vibración y aviso sin sirena), "
+            "caché local persistente de fotografías en Disponibles, listado de 'Quiénes vieron' en Alertas y Órdenes del Día, "
+            "ajustes visuales en barra inferior/botón +, pre-informe limpio homologado con LINK/CAD y audio al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
         existing_locales = {}

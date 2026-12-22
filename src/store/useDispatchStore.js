@@ -70,7 +70,10 @@ import {
   mergeServiceUnitByHigherTimestamp,
   compareAttendanceIdsDesc,
   parseAttendanceIdParts,
-  normalizeCoreReviewState
+  normalizeCoreReviewState,
+  normalizeStationSirenStatus,
+  isStationSirenOut08,
+  extractSupport1012SubKey
 } from '../shared/sentinelCore';
 import {
   createExponentialReconnectScheduler,
@@ -701,6 +704,13 @@ function normalizeAlertDoc(docId, raw = {}) {
     conforme: Array.isArray(raw.conforme)
       ? raw.conforme.join(',')
       : cleanSheetPrefix(raw.conforme || ''),
+    leidoPor: Array.isArray(raw.leidoPor)
+      ? raw.leidoPor.map((x) => String(x || '').trim()).filter(Boolean)
+      : [],
+    vistos:
+      raw.vistos && typeof raw.vistos === 'object' && !Array.isArray(raw.vistos)
+        ? raw.vistos
+        : {},
     fijar: fijarStr,
     fijada: fijadaBool,
     numeroOrden: cleanSheetPrefix(raw.numeroOrden || raw.numero || ''),
@@ -936,9 +946,52 @@ function readInitialAttendanceFromLocalStorage() {
 
 const initialCachedDispatches = readInitialActiveDispatchesFromLocalStorage();
 
+function resolveActiveTenantBootCacheKey() {
+  try {
+    const projId = String(useLicenseStore.getState()?.firebaseConfig?.projectId || '').trim();
+    if (projId) return `@sentinel_one_v3_boot_cache_${projId}`;
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const rawLic = window.localStorage.getItem('@sentinel_one_v3_license_cache');
+      if (rawLic) {
+        const parsed = JSON.parse(rawLic);
+        const cachedProj = String(parsed?.firebaseConfig?.projectId || '').trim();
+        if (cachedProj) return `@sentinel_one_v3_boot_cache_${cachedProj}`;
+      }
+    }
+  } catch (_) {}
+  return '';
+}
+
+function readTenantBootCache() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const key = resolveActiveTenantBootCacheKey();
+      if (!key) return null;
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+function persistTenantBootCachePart(partKey, value) {
+  try {
+    if (!partKey || typeof window === 'undefined' || !window.localStorage) return;
+    const key = resolveActiveTenantBootCacheKey();
+    if (!key) return;
+    const current = readTenantBootCache() || {};
+    current[partKey] = value;
+    current.updatedAt = Date.now();
+    window.localStorage.setItem(key, JSON.stringify(current));
+  } catch (_) {}
+}
+
 // Barrera de precarga inicial mientras se muestra el Loader de apertura:
 // espera a que estén sincronizados `personal`, `accesos/central` (operador), `vehiculos`, `alertas` y `despachos`
-// antes de desvanecer el Loader, evitando saltos tardíos de 2s al entrar a la app.
+// antes de desvanecer el Loader, evitando saltos tardíos o datos incompletos al entrar a la app.
 const initialBootCollectionsLoaded = {
   central: false,
   dispatches: false,
@@ -975,6 +1028,29 @@ function markBootCollectionReady(colKey, storeSetFn = null) {
   }
 }
 
+function hydrateMissingBootCollectionsFromTenantCache(storeGet, storeSet) {
+  const cached = readTenantBootCache();
+  if (cached && typeof cached === 'object') {
+    try {
+      if (!initialBootCollectionsLoaded.personal && Array.isArray(cached.personalRawDocs) && cached.personalRawDocs.length > 0) {
+        storeGet().applyPersonalRawDocs(cached.personalRawDocs);
+      }
+      if (!initialBootCollectionsLoaded.central && cached.centralRawDoc && typeof cached.centralRawDoc === 'object') {
+        storeGet().applyCentralRawDoc(cached.centralRawDoc);
+      }
+      if (!initialBootCollectionsLoaded.vehicles && Array.isArray(cached.vehiclesRawDocs)) {
+        storeGet().applyVehiclesRawDocs(cached.vehiclesRawDocs);
+      }
+      if (!initialBootCollectionsLoaded.alerts && Array.isArray(cached.alertsRawDocs)) {
+        storeGet().applyAlertsRawDocs(cached.alertsRawDocs);
+      }
+    } catch (_) {}
+  }
+  if (!initialBootCollectionsLoaded.dispatches) {
+    markBootCollectionReady('dispatches', storeSet);
+  }
+}
+
 export const useDispatchStore = create((set, get) => ({
   activeDispatch: initialCachedDispatches[0] || null,
   dispatchesList: initialCachedDispatches,
@@ -999,6 +1075,8 @@ export const useDispatchStore = create((set, get) => ({
   centralOperatorRadial: '',
   centralSessionId: '',
   isCentralActive: false,
+  sirenaOperativa: '0-9',
+  isSirenOut08: false,
   protocols: { ...DEFAULT_PROTOCOLS },
   activeChatAlert: null,
   chatAlert: null,
@@ -1229,6 +1307,10 @@ export const useDispatchStore = create((set, get) => ({
     );
 
     const prevState = get();
+    const nextSirenaOperativa = normalizeStationSirenStatus(
+      data.sirenaOperativa ?? data.sirenaEstado ?? prevState.sirenaOperativa ?? '0-9'
+    );
+    const nextIsSirenOut08 = isStationSirenOut08(nextSirenaOperativa);
     const shouldClearFullscreen = isMeCentral && prevState.fullscreenDispatchId !== null;
     if (
       prevState.centralOperatorName !== opName ||
@@ -1236,6 +1318,8 @@ export const useDispatchStore = create((set, get) => ({
       prevState.centralOperatorRadial !== opRadial ||
       prevState.centralSessionId !== sessionId ||
       prevState.isCentralActive !== isMeCentral ||
+      prevState.sirenaOperativa !== nextSirenaOperativa ||
+      prevState.isSirenOut08 !== nextIsSirenOut08 ||
       shouldClearFullscreen
     ) {
       set({
@@ -1244,6 +1328,8 @@ export const useDispatchStore = create((set, get) => ({
         centralOperatorRadial: opRadial,
         centralSessionId: sessionId,
         isCentralActive: isMeCentral,
+        sirenaOperativa: nextSirenaOperativa,
+        isSirenOut08: nextIsSirenOut08,
         ...(isMeCentral ? { fullscreenDispatchId: null } : {})
       });
     }
@@ -1590,7 +1676,7 @@ export const useDispatchStore = create((set, get) => ({
             ) {
               if (isDispatchTooOld(disp)) {
                 set({
-                  urgentBannerMessage: '⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA'
+                  urgentBannerMessage: '⚠️ ALERTA CON RETARDO POR MALA SEÑAL'
                 });
               } else if (is09) {
                 set({ fullscreenDispatchId: id });
@@ -1923,6 +2009,12 @@ export const useDispatchStore = create((set, get) => ({
     });
 
     set({ firefightersList: list });
+    if (list.length > 0) {
+      persistTenantBootCachePart(
+        'personalRawDocs',
+        list.map((p) => ({ id: p.idRegistro, data: p, hasPendingWrites: false }))
+      );
+    }
     useAuthStore.getState().syncUserFromPersonalList(list);
     get().recomputeCentralState();
     get().recomputeSciState();
@@ -2021,6 +2113,10 @@ export const useDispatchStore = create((set, get) => ({
 
     vList.sort((a, b) => a.idCarro.localeCompare(b.idCarro));
     set({ vehiclesList: vList, vehiculosList: vList });
+    persistTenantBootCachePart(
+      'vehiclesRawDocs',
+      vList.map((v) => ({ id: v.idCarro, data: v, hasPendingWrites: false }))
+    );
     get().evaluateCurrentUserDutyAndGps();
     markBootCollectionReady('vehicles', set);
   },
@@ -2065,6 +2161,10 @@ export const useDispatchStore = create((set, get) => ({
     });
 
     set(splitAlertsAndOrders(aList, get().activeChatAlert));
+    persistTenantBootCachePart(
+      'alertsRawDocs',
+      aList.map((a) => ({ id: a.idAlerta, data: a, hasPendingWrites: false }))
+    );
     markBootCollectionReady('alerts', set);
   },
 
@@ -2072,16 +2172,18 @@ export const useDispatchStore = create((set, get) => ({
     const incomingData = rawData && typeof rawData === 'object' ? rawData : {};
     if (lastCentralRawData && shouldKeepLocalByTimestamp('accesos', 'central', lastCentralRawData, incomingData)) {
       get().recomputeCentralState(lastCentralRawData);
+      persistTenantBootCachePart('centralRawDoc', lastCentralRawData);
       markBootCollectionReady('central', set);
       return;
     }
     lastCentralRawData = incomingData;
     get().recomputeCentralState(incomingData);
+    persistTenantBootCachePart('centralRawDoc', incomingData);
     isFirstCentralSnapshot = false;
     markBootCollectionReady('central', set);
   },
 
-  waitForInitialBootData: (timeoutMs = 4500) => {
+  waitForInitialBootData: (timeoutMs = 20000) => {
     if (isAllInitialBootCollectionsReady()) {
       return Promise.resolve(true);
     }
@@ -2094,7 +2196,15 @@ export const useDispatchStore = create((set, get) => ({
         bootDataWaiters.delete(done);
         resolve(Boolean(ok));
       };
-      const timer = setTimeout(() => done(false), Math.max(800, Number(timeoutMs) || 4500));
+      const timer = setTimeout(() => {
+        if (!isAllInitialBootCollectionsReady()) {
+          hydrateMissingBootCollectionsFromTenantCache(get, set);
+          ['central', 'dispatches', 'vehicles', 'personal', 'alerts'].forEach((k) => {
+            markBootCollectionReady(k, set);
+          });
+        }
+        done(false);
+      }, Math.max(1500, Number(timeoutMs) || 20000));
       bootDataWaiters.add(done);
     });
   },
@@ -2112,7 +2222,8 @@ export const useDispatchStore = create((set, get) => ({
   hydrateFromFirestoreRest: async (force = false) => {
     try {
       const nowTs = Date.now();
-      const hasLoadedInitialData = (get().firefightersList || []).length > 0;
+      const allBootReady = isAllInitialBootCollectionsReady();
+      const hasLoadedInitialData = (get().firefightersList || []).length > 0 && allBootReady;
       const effectiveCooldownMs = force ? 60000 : REST_HYDRATION_COOLDOWN_MS;
       if (hasLoadedInitialData && lastRestHydrationTs > 0 && (nowTs - lastRestHydrationTs) < effectiveCooldownMs) {
         return;
@@ -2309,13 +2420,21 @@ export const useDispatchStore = create((set, get) => ({
         set({ isLoading: true });
       }
 
-      // Respaldo diferido: solo ejecutar hidratación REST si tras 4.5s los canales onSnapshot aún no entregaron primer snapshot
-      const snapshotBaselineTs = lastSnapshotReceivedTs;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        hydrateMissingBootCollectionsFromTenantCache(get, set);
+      }
+
+      // Respaldo diferido: si alguna colección crítica de arranque sigue pendiente tras 2.5s (o 6.5s), completar por Firestore REST
       setTimeout(() => {
-        if (lastSnapshotReceivedTs === snapshotBaselineTs) {
-          get().hydrateFromFirestoreRest(false);
+        if (!isAllInitialBootCollectionsReady()) {
+          get().hydrateFromFirestoreRest(true);
         }
-      }, 4500);
+      }, 2500);
+      setTimeout(() => {
+        if (!isAllInitialBootCollectionsReady()) {
+          get().hydrateFromFirestoreRest(true);
+        }
+      }, 6500);
 
       await reinitFirebaseWithConfig(fbConfig);
 
@@ -3833,7 +3952,7 @@ export const useDispatchStore = create((set, get) => ({
   },
 
   // 4A. Confirmación Inicial de Clave (Idéntico a confirmInitialKey en SENTINEL CAD: crea pre-despacho en vivo)
-  confirmInitialKeyFromCentral: async ({ key = '10-0', activeCompanies = ['1'], sirenEnabled = true } = {}) => {
+  confirmInitialKeyFromCentral: async ({ key = '10-0', claveApoyo = '', activeCompanies = ['1'], sirenEnabled = true } = {}) => {
     const isBypass = useLicenseStore.getState().isBypassMode;
     const isReadOnly = useLicenseStore.getState().isReadOnly;
     if (isBypass || isReadOnly) return { success: true, draftId: `${new Date().getFullYear()}-00001` };
@@ -3841,6 +3960,8 @@ export const useDispatchStore = create((set, get) => ({
     const user = useAuthStore.getState().user;
     const nowTs = Date.now();
     const year = new Date().getFullYear();
+    const effectiveSiren = get().isSirenOut08 ? false : Boolean(sirenEnabled);
+    const resolvedClaveApoyo = extractSupport1012SubKey(key, claveApoyo);
 
     try {
       const db = getDb();
@@ -3887,7 +4008,7 @@ export const useDispatchStore = create((set, get) => ({
         idServicio: draftId,
         clave: String(key || '10-0').trim(),
         subclave: '',
-        claveApoyo: '',
+        claveApoyo: resolvedClaveApoyo,
         direccion: '',
         referencia: '',
         comuna,
@@ -3901,7 +4022,7 @@ export const useDispatchStore = create((set, get) => ({
           nombre: '',
           telefono: ''
         },
-        companias: companiasArr.length > 0 ? companiasArr : [1],
+        companias: Array.isArray(activeCompanies) ? companiasArr : (companiasArr.length > 0 ? companiasArr : [1]),
         unidades: {},
         estado: 'pre-despacho',
         createdAt: nowTs,
@@ -3911,7 +4032,7 @@ export const useDispatchStore = create((set, get) => ({
         operadorFinal: '',
         preinforme: '',
         informeObac: '',
-        sirena: Boolean(sirenEnabled),
+        sirena: effectiveSiren,
         visibleMovil: true,
         _metaTimestamp: nowTs
       };
@@ -3919,9 +4040,9 @@ export const useDispatchStore = create((set, get) => ({
       markLocalWrite('despachos', draftId, nowTs);
       await setDoc(doc(db, 'despachos', draftId), preDispatchData);
 
-      // Si se despacha CON SIRENA, accionar también sirena/control y apertura de portón igual que SENTINEL CAD
-      if (sirenEnabled) {
-        try {
+      // Si se despacha CON SIRENA (y la Sirena Mayor no está en 0-8), accionar sirena/control; el portón se abre en todo despacho igual que SENTINEL CAD
+      try {
+        if (effectiveSiren) {
           markLocalWrite('sirena', 'control', nowTs);
           await setDoc(doc(db, 'sirena', 'control'), {
             estado: 'encendida',
@@ -3930,16 +4051,16 @@ export const useDispatchStore = create((set, get) => ({
             motivo: `DESPACHO ${key}`,
             _metaTimestamp: nowTs
           }, { merge: true });
-          markLocalWrite('accesos', 'central', nowTs);
-          await setDoc(doc(db, 'accesos', 'central'), {
-            puerta: true,
-            timestampPuerta: nowTs,
-            origenPuerta: 'DESPACHO',
-            solicitantePuerta: String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL'),
-            _metaTimestamp: nowTs
-          }, { merge: true });
-        } catch (_) {}
-      }
+        }
+        markLocalWrite('accesos', 'central', nowTs);
+        await setDoc(doc(db, 'accesos', 'central'), {
+          puerta: true,
+          timestampPuerta: nowTs,
+          origenPuerta: 'DESPACHO',
+          solicitantePuerta: String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL'),
+          _metaTimestamp: nowTs
+        }, { merge: true });
+      } catch (_) {}
 
       return { success: true, draftId };
     } catch (e) {
@@ -4048,7 +4169,8 @@ export const useDispatchStore = create((set, get) => ({
     const callerName = params.callerName || '';
     const callerPhone = params.callerPhone || '';
     const preinforme = params.preinforme || params.detalle || '';
-    const sirenEnabled = params.sirenEnabled !== undefined ? Boolean(params.sirenEnabled) : true;
+    const rawSirenEnabled = params.sirenEnabled !== undefined ? Boolean(params.sirenEnabled) : true;
+    const sirenEnabled = get().isSirenOut08 ? false : rawSirenEnabled;
     const coords = params.coords || null;
     const rawAlertanteGeo = params.alertanteGeo || null;
     const activeCompaniesParam = params.activeCompanies || [];
@@ -4191,11 +4313,13 @@ export const useDispatchStore = create((set, get) => ({
     }
   },
 
-  // 5. Marcar Orden o Alerta como VISTO (`conforme`)
+  // 5. Marcar Orden o Alerta como VISTO (`conforme` + `vistos` con timestamp para "Quiénes vieron")
   registerConforme: async (alertOrId, optionalRadial) => {
     const user = useAuthStore.getState().user;
     const myRadial = String(optionalRadial || user?.idRadial || '').trim().toUpperCase();
-    if (!myRadial) return;
+    const myRegId = String(user?.idRegistro || '').trim();
+    const viewerKey = myRegId || myRadial;
+    if (!myRadial && !viewerKey) return;
 
     const targetId = typeof alertOrId === 'object' ? (alertOrId?.idAlerta || alertOrId?.id) : String(alertOrId || '');
     if (!targetId) return;
@@ -4209,15 +4333,28 @@ export const useDispatchStore = create((set, get) => ({
       .map(s => s.trim().toUpperCase())
       .filter(Boolean);
 
-    if (currentList.includes(myRadial)) return;
-    currentList.push(myRadial);
+    const tokenForConforme = myRadial || viewerKey;
+    const alreadyInConforme = currentList.includes(tokenForConforme);
+    const existingVistos =
+      existingObj?.vistos && typeof existingObj.vistos === 'object' && !Array.isArray(existingObj.vistos)
+        ? existingObj.vistos
+        : {};
+    const alreadyInVistos = Boolean(viewerKey && existingVistos[viewerKey]);
+
+    if (alreadyInConforme && alreadyInVistos) return;
+    if (!alreadyInConforme && tokenForConforme) {
+      currentList.push(tokenForConforme);
+    }
     const newConforme = currentList.join(',');
     const nowTs = Date.now();
+    const nextVistos = viewerKey ? { ...existingVistos, [viewerKey]: existingVistos[viewerKey] || nowTs } : existingVistos;
     markLocalWrite('alertas', targetId, nowTs);
 
     // Optimistic update
     const nextAll = get().allAlertsList.map(a =>
-      (a.idAlerta === targetId || a.id === targetId) ? { ...a, conforme: newConforme, _metaTimestamp: nowTs } : a
+      (a.idAlerta === targetId || a.id === targetId)
+        ? { ...a, conforme: newConforme, vistos: nextVistos, _metaTimestamp: nowTs }
+        : a
     );
     set(splitAlertsAndOrders(nextAll, get().activeChatAlert));
 
@@ -4228,10 +4365,14 @@ export const useDispatchStore = create((set, get) => ({
     try {
       const db = getDb();
       await ensureFirebaseAuth();
-      await updateDoc(doc(db, 'alertas', targetId), {
+      const patch = {
         conforme: newConforme,
         _metaTimestamp: nowTs
-      });
+      };
+      if (viewerKey) {
+        patch[`vistos.${viewerKey}`] = existingVistos[viewerKey] || nowTs;
+      }
+      await updateDoc(doc(db, 'alertas', targetId), patch);
     } catch (e) {}
   },
 
@@ -4330,17 +4471,22 @@ export const useDispatchStore = create((set, get) => ({
     }
 
     const nowTs = Date.now();
+    const nextChatVistos = {
+      ...(targetAlert.vistos && typeof targetAlert.vistos === 'object' ? targetAlert.vistos : {}),
+      [senderId]: nowTs
+    };
     markLocalWrite('alertas', targetAlert.idAlerta, nowTs);
 
     const nextAll = get().allAlertsList.map(a =>
       a.idAlerta === targetAlert.idAlerta
-        ? { ...a, mensajeAlerta: finalChatString, conforme: senderRadial, _metaTimestamp: nowTs }
+        ? { ...a, mensajeAlerta: finalChatString, conforme: senderRadial, vistos: nextChatVistos, _metaTimestamp: nowTs }
         : a
     );
     set(splitAlertsAndOrders(nextAll, {
       ...targetAlert,
       mensajeAlerta: finalChatString,
       conforme: senderRadial,
+      vistos: nextChatVistos,
       _metaTimestamp: nowTs
     }));
 
@@ -4354,6 +4500,7 @@ export const useDispatchStore = create((set, get) => ({
       await updateDoc(doc(db, 'alertas', targetAlert.idAlerta), {
         mensajeAlerta: finalChatString,
         conforme: senderRadial,
+        [`vistos.${senderId}`]: nowTs,
         _metaTimestamp: nowTs
       });
     } catch (e) {
@@ -4385,6 +4532,7 @@ export const useDispatchStore = create((set, get) => ({
       horaAlerta: getLocalTimeString(),
       duracion: 'i',
       conforme: myRadial,
+      vistos: { [String(user?.idRegistro || myRadial).trim()]: nowTs },
       fijar: '',
       numeroOrden: numero,
       fechaOrden: fecha,
@@ -4574,7 +4722,8 @@ export const useDispatchStore = create((set, get) => ({
       gradoAlerta,
       duracion: isChat || duracion === 'i' ? duracion : `'${duracion}`,
       aQuienAlerta: finalAQuien,
-      conforme: isChat ? myRadial : '',
+      conforme: myRadial,
+      vistos: { [myReg]: nowTs },
       fijar: '',
       _metaTimestamp: nowTs
     };

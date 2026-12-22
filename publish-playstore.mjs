@@ -123,7 +123,7 @@ export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
   appTitle = 'SENTINEL',
-  releaseNotes = 'SENTINEL V.3.3.10: Solicitud deslizante de despacho por claves radiales con GPS en vivo y fotos, controles deslizantes anti-toque accidental en Timbre y Apertura de Puerta, módulos integrados SENTINEL SCI y SENTINEL MED con logos oficiales, y sincronización instantánea de destino GPS con Central de Alarmas.'
+  releaseNotes = 'SENTINEL V.3.3.11: Protección anti-alarma tardía en despachos finalizados o con retardo de señal (solo vibración y aviso sin sirena), caché persistente local de fotografías de bomberos, registro de visualizaciones en Alertas y Órdenes del Día para Comandancia/Admin, ajustes visuales en barra inferior y botón +, y formato limpio homologado de solicitud de despacho.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -276,7 +276,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.10 (${versionCode})`,
+        name: `3.3.11 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

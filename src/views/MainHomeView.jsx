@@ -26,8 +26,20 @@ import {
   ShinyText,
   DecryptedText,
   BlurText,
+  StarBorder,
   triggerClickSpark,
-  rbCardProps
+  rbCardProps,
+  ContextMeter,
+  RubberSegment,
+  HoldButton,
+  FoldSendButton,
+  BellToggle,
+  SpringCheck,
+  SwipeRow,
+  SwipeToast,
+  AgentGateActions,
+  emitSentinelToast,
+  useSentinelToastBus
 } from '../components/reactbits/ReactBitsKit';
 import { SENTINEL_ONE_VERSION } from '../config/version';
 import {
@@ -53,7 +65,8 @@ import {
   Truck,
   ChevronDown,
   ChevronUp,
-  Navigation
+  Navigation,
+  Eye
 } from 'lucide-react-native';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { ref as rtdbRef, onValue, off } from 'firebase/database';
@@ -83,8 +96,11 @@ import {
   CHILEAN_SUPPORT_1012_SUBKEYS,
   formatSupport1012Key,
   resolvePersonnelAppVersionInfo,
-  compareAttendanceIdsDesc
+  compareAttendanceIdsDesc,
+  extractAlertViewersList
 } from '../shared/sentinelCore';
+import { CachedAvatarImage } from '../components/common/CachedAvatarImage';
+import { warmUpFirefighterAvatars } from '../utils/avatarCache';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
 import { CommanderTacticalNavMap } from '../components/dispatch/CommanderTacticalNavMap';
 import { ProfileDrawer } from '../components/modals/ProfileDrawer';
@@ -106,6 +122,7 @@ import {
   formatChatTimestampDisplay
 } from '../components/modals/ChatModal';
 import { CreateAlertOrderModal } from '../components/modals/CreateAlertOrderModal';
+import { VistosAlertOrderModal } from '../components/modals/VistosAlertOrderModal';
 
 function cleanSheetPrefix(s = '') {
   return String(s).replace(/^['"´`‘’]+|['"´`‘’]+$/g, '').trim();
@@ -446,6 +463,7 @@ export const MainHomeView = ({
   const {
     activeDispatch,
     dispatchesList,
+    isInitialBootDataReady,
     fullscreenDispatchId,
     urgentBannerMessage,
     isAudioPlaying,
@@ -459,6 +477,8 @@ export const MainHomeView = ({
     centralOperatorId,
     centralOperatorRadial,
     isCentralActive,
+    sirenaOperativa,
+    isSirenOut08,
     protocols,
     solicitarAperturaPuerta,
     openDoorIoT,
@@ -493,6 +513,8 @@ export const MainHomeView = ({
   } = useDispatchStore();
 
   const [currentTab, setCurrentTab] = useState('actividad'); // 'actividad' | 'ordenes' | 'alertas' | 'sci' | 'asistencia' | 'disponibles'
+  const [globalSwipeToast, clearGlobalSwipeToast] = useSentinelToastBus();
+  const [bottomNavStretchTick, setBottomNavStretchTick] = useState(0);
   const [sciChatInputText, setSciChatInputText] = useState('');
   const [sendingSciChat, setSendingSciChat] = useState(false);
   const [attendanceHistoryFilter, setAttendanceHistoryFilter] = useState('aprobados'); // 'aprobados' | 'por_aprobar'
@@ -558,11 +580,17 @@ export const MainHomeView = ({
 
   // Flujo Oficial de Despacho Táctico idéntico a SENTINEL CAD (KeySelector -> PreDispatchConfirmModal -> DispatchDetails + CompanyUnitsSelector)
   const [showCentralConsole, setShowCentralConsole] = useState(false);
-  const [pendingCadKey, setPendingCadKey] = useState(null); // { key, desc } en modal ¿DESPACHAR CLAVE?
-  const [cadSirenEnabled, setCadSirenEnabled] = useState(true);
-  const [cadActiveCompanies, setCadActiveCompanies] = useState(['1']);
+  const [pendingCadKey, setPendingCadKey] = useState(null); // { key, baseKey, supportSubKey, desc } en modal ¿DESPACHAR CLAVE?
+  const [cadSirenEnabled, setCadSirenEnabled] = useState(null);
+  const [cadActiveCompanies, setCadActiveCompanies] = useState([]);
   const [cadSelectedKey, setCadSelectedKey] = useState(null);
   const [cadSelectedKeyDesc, setCadSelectedKeyDesc] = useState('');
+
+  useEffect(() => {
+    if (isSirenOut08 && cadSirenEnabled !== false) {
+      setCadSirenEnabled(false);
+    }
+  }, [isSirenOut08, cadSirenEnabled]);
   const [cadDraftId, setCadDraftId] = useState(null);
   const [confirmingInitialKey, setConfirmingInitialKey] = useState(false);
   const [formClave, setFormClave] = useState('10-0');
@@ -609,6 +637,7 @@ export const MainHomeView = ({
   const triggerLeafStageTransition = (direction = 'up') => {
     rbStageParityRef.current = !rbStageParityRef.current;
     setRbStageToken(`${direction}-${rbStageParityRef.current ? 'a' : 'b'}`);
+    setBottomNavStretchTick((n) => n + 1);
   };
 
   const myRadial = String(user?.idRadial || '23').trim();
@@ -962,6 +991,10 @@ export const MainHomeView = ({
         setSelectedAttendanceModal(null);
         return;
       }
+      if (vistosModalItem) {
+        setVistosModalItem(null);
+        return;
+      }
       if (selectedOrdenModal) {
         setSelectedOrdenModal(null);
         return;
@@ -1012,6 +1045,7 @@ export const MainHomeView = ({
     isSentinelLinkModalOpen,
     pendingCadKey,
     selectedAttendanceModal,
+    vistosModalItem,
     selectedOrdenModal,
     selectedBomberoModal,
     chatModalVisible,
@@ -1033,6 +1067,7 @@ export const MainHomeView = ({
   const touchSwipeTriggered = useRef(false);
   const lastSwipeTs = useRef(0);
   const [isDispatchRequestModalOpen, setIsDispatchRequestModalOpen] = useState(false);
+  const [vistosModalItem, setVistosModalItem] = useState(null);
   const swipeStateRef = useRef({});
   swipeStateRef.current = {
     currentTab,
@@ -1045,6 +1080,7 @@ export const MainHomeView = ({
         isSentinelLinkModalOpen ||
         pendingCadKey ||
         selectedAttendanceModal ||
+        vistosModalItem ||
         selectedOrdenModal ||
         selectedBomberoModal ||
         chatModalVisible ||
@@ -1276,6 +1312,7 @@ export const MainHomeView = ({
 
   // Jerarquía de visualización según ID Radial, Rol o `modoAdmin: true` (MainScreen.kt)
   const isComandante = Boolean(isStrictCommander || user?.cargo?.toUpperCase().includes('COMANDANTE'));
+  const canSeeWhoViewed = Boolean(isStrictCommander || isComandante);
   const isAyudante = myRadial === '25' || user?.cargo?.toUpperCase().includes('AYUDANTE');
   const isSecretario = myRadial === '32' || user?.cargo?.toUpperCase().includes('SECRETARIO');
   const isOperadorCad = user?.cargo?.toUpperCase().includes('OPERADOR') || isMeCentralOperator;
@@ -1441,8 +1478,8 @@ export const MainHomeView = ({
   const handleOpenOrden = async (orden) => {
     triggerHaptic('medium');
     setSelectedOrdenModal(orden);
-    if (orden.id && !isConformeByMe(orden.conforme)) {
-      await registerConforme(orden.id, myRadial);
+    if (orden?.id) {
+      await registerConforme(orden, myRadial);
     }
   };
 
@@ -1452,8 +1489,8 @@ export const MainHomeView = ({
       ...alerta,
       isAlertaComunicado: true
     });
-    if (alerta?.id && !isConformeByMe(alerta.conforme)) {
-      await registerConforme(alerta.id, myRadial);
+    if (alerta?.id) {
+      await registerConforme(alerta, myRadial);
     }
   };
 
@@ -1513,8 +1550,13 @@ export const MainHomeView = ({
       : Array.isArray(activeComps)
         ? activeComps.map(String)
         : [];
-    const defaultProto = DEFAULT_PROTOCOLS[key] || { units: [], label: 'Estándar' };
-    const rawProto = (protocols && protocols[key]) || defaultProto;
+    const cleanBaseKey = /^10-12(?:\s|$)/i.test(String(key || '').trim()) ? '10-12' : key;
+    const defaultProto =
+      DEFAULT_PROTOCOLS[key] ||
+      DEFAULT_PROTOCOLS[cleanBaseKey] ||
+      { units: [], label: 'Estándar' };
+    const rawProto =
+      (protocols && (protocols[key] || protocols[cleanBaseKey])) || defaultProto;
     if (effComps.length === 0) {
       return {
         label: rawProto.label || defaultProto.label || 'Estándar',
@@ -1534,14 +1576,7 @@ export const MainHomeView = ({
           .filter(Boolean)
       )
     );
-    const fleet = Array.isArray(vehiculosList) && vehiculosList.length > 0
-      ? vehiculosList
-      : [
-          { id: 'B-1', idCarro: 'B-1', nombre: 'B-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-          { id: 'BX-1', idCarro: 'BX-1', nombre: 'BX-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-          { id: 'R-1', idCarro: 'R-1', nombre: 'R-1', tipo: 'RESCATE', compania: 1, estado: '0-9' },
-          { id: 'Z-1', idCarro: 'Z-1', nombre: 'Z-1', tipo: 'CISTERNA', compania: 1, estado: '0-9' }
-        ];
+    const fleet = Array.isArray(vehiculosList) ? vehiculosList : [];
     const recommended = [];
 
     effComps.forEach((compId) => {
@@ -1631,22 +1666,68 @@ export const MainHomeView = ({
     }
   };
 
-  // Paso 1 CAD: Seleccionar Clave -> Abre Modal ¿DESPACHAR CLAVE? (PreDispatchConfirmModal.jsx)
+  // Paso 1 CAD: Seleccionar Clave -> Abre Modal ¿DESPACHAR CLAVE? (idéntico a PreDispatchConfirmModal.jsx de SENTINEL CAD)
   const handleSelectCadKey = (key, desc) => {
     triggerHaptic('medium');
+    const cleanKey = String(key || '').trim();
+    const isBase1012 = cleanKey.toUpperCase() === '10-12' || /^10-12(?:\s|$)/i.test(cleanKey);
     const initialComps = !hasMultipleCadCompanies
       ? [institutionCompaniesList[0]?.id || '1']
-      : cadActiveCompanies.length > 0
-        ? cadActiveCompanies
-        : [institutionCompaniesList[0]?.id || '1'];
+      : [];
     setCadActiveCompanies(initialComps);
-    setCadSirenEnabled(true);
-    setPendingCadKey({ key, desc });
+    setCadSirenEnabled(isSirenOut08 ? false : null);
+    setPendingCadKey({
+      key: cleanKey,
+      baseKey: isBase1012 ? '10-12' : cleanKey,
+      supportSubKey: '',
+      desc
+    });
+  };
+
+  const handleSelectPendingCadSupportSubKey = (subKey) => {
+    triggerHaptic('light');
+    const cleanSub = String(subKey || '').trim().toUpperCase();
+    const subMeta = CHILEAN_SUPPORT_1012_SUBKEYS.find((s) => s.key === cleanSub);
+    const formattedKey = formatSupport1012Key(cleanSub);
+    const nextDesc = subMeta
+      ? `Apoyo Otros Cuerpos • ${subMeta.desc}`
+      : 'Apoyo Otros Cuerpos';
+    setPendingCadKey((prev) =>
+      prev
+        ? {
+            ...prev,
+            baseKey: '10-12',
+            supportSubKey: cleanSub,
+            key: formattedKey,
+            desc: nextDesc
+          }
+        : prev
+    );
   };
 
   // Paso 2 CAD: Confirmar Clave Inicial (Con o Sin Sirena) -> Crea Pre-Despacho y abre Configuración
   const handleConfirmInitialCadKey = async () => {
     if (!pendingCadKey || confirmingInitialKey) return;
+    const is1012Pending =
+      pendingCadKey?.baseKey === '10-12' ||
+      /^10-12(?:\s|$)/i.test(String(pendingCadKey?.key || '').trim());
+    const supportSubKey = String(pendingCadKey?.supportSubKey || '').trim().toUpperCase();
+    if (is1012Pending && !supportSubKey) {
+      triggerHaptic('heavy');
+      try {
+        window.AndroidApp?.showToast?.('Seleccione por cuál clave se va a apoyo (10-12 x ...).');
+      } catch (_) {}
+      return;
+    }
+    const finalWithSiren = isSirenOut08 ? false : cadSirenEnabled;
+    if (finalWithSiren !== true && finalWithSiren !== false) {
+      triggerHaptic('heavy');
+      try {
+        window.AndroidApp?.showToast?.('Seleccione CON SIRENA o SIN SIRENA antes de confirmar.');
+      } catch (_) {}
+      return;
+    }
+
     triggerHaptic('heavy');
     setConfirmingInitialKey(true);
     try {
@@ -1657,9 +1738,11 @@ export const MainHomeView = ({
       const rec = getRecommendedUnitsForKey(key, effComps);
       const res = await confirmInitialKeyFromCentral({
         key,
+        claveApoyo: supportSubKey,
         activeCompanies: effComps,
-        sirenEnabled: cadSirenEnabled
+        sirenEnabled: Boolean(finalWithSiren)
       });
+      setCadSirenEnabled(Boolean(finalWithSiren));
       setCadSelectedKey(key);
       setCadSelectedKeyDesc(desc);
       setFormClave(key);
@@ -1670,7 +1753,7 @@ export const MainHomeView = ({
       setFormCallerName('');
       setFormCallerPhone('');
       setFormCallerLoc('');
-      setFormSupportKey('');
+      setFormSupportKey(supportSubKey);
       setFormSupportCommune('');
       setFormAnswers({});
       setFormDetalle('');
@@ -2012,7 +2095,7 @@ export const MainHomeView = ({
           ? cadActiveCompanies
           : institutionCompaniesList.map((c) => String(c.id));
       const effectiveDispatchClave =
-        activeKey === '10-12' && formSupportKey.trim()
+        /^10-12(?:\s|$)/i.test(String(activeKey || '').trim()) && formSupportKey.trim()
           ? formatSupport1012Key(formSupportKey.trim())
           : activeKey;
       const res = await dispatchFromCentral({
@@ -2025,7 +2108,7 @@ export const MainHomeView = ({
         callerName: formCallerName.trim(),
         callerPhone: formCallerPhone.trim(),
         preinforme: formDetalle.trim(),
-        sirenEnabled: cadSirenEnabled,
+        sirenEnabled: isSirenOut08 ? false : Boolean(cadSirenEnabled),
         coords: cadCoords,
         alertanteGeo: cadAlertanteGeo,
         activeCompanies: effComps,
@@ -2066,6 +2149,15 @@ export const MainHomeView = ({
 
   // Filtrado de Bomberos en Disponibles (Exclusión estricta de personal no activo, idéntico a PersonalView.jsx de SENTINEL CAD)
   const allFirefighters = Array.isArray(firefightersList) ? firefightersList : [];
+
+  // Precargar y persistir fotografías de bomberos en segundo plano (una sola vez por sesión / Cache Storage + disco Android)
+  useEffect(() => {
+    if (!allFirefighters.length && !logoUrl) return undefined;
+    const t = setTimeout(() => {
+      warmUpFirefighterAvatars(allFirefighters, logoUrl).catch(() => {});
+    }, 350);
+    return () => clearTimeout(t);
+  }, [allFirefighters.length, logoUrl]);
 
   const displayedFirefighters = useMemo(() => {
     return allFirefighters
@@ -2179,9 +2271,41 @@ export const MainHomeView = ({
     );
   };
 
-  // Auto-desplegar el panel de Unidades + Mapa Táctico NAV del Comandante cuando ingresa una emergencia activa
+  // =========================================================================
+  // PANEL DE ESTADO DE MATERIAL MAYOR Y GPS A PANTALLA COMPLETA PARA COMANDANTE (idRadial == "1")
+  // =========================================================================
+  const commanderFleetList = useMemo(
+    () => (Array.isArray(vehiculosList) ? vehiculosList : []),
+    [vehiculosList]
+  );
+
+  // Sincronizar siempre la animación y acordeones de compañías cuando el panel de unidades está expandido
+  // (evita que la tarjeta se abra con opacity: 0 mostrando un espacio vacío sin carros)
   useEffect(() => {
-    if (!isStrictCommander) return;
+    if (!isCommanderFleetExpanded) return;
+    commanderExpandAnim.stopAnimation();
+    Animated.timing(commanderExpandAnim, {
+      toValue: 1,
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true
+    }).start();
+    if (!isSingleCompanyInstitution && institutionCompaniesList.length > 0) {
+      setExpandedCommanderCompanyIds((prev) => {
+        const hasAnyOpen = Object.values(prev || {}).some(Boolean);
+        if (hasAnyOpen) return prev;
+        const nextOpen = {};
+        institutionCompaniesList.forEach((c) => {
+          nextOpen[String(c.id)] = true;
+        });
+        return nextOpen;
+      });
+    }
+  }, [isCommanderFleetExpanded, isSingleCompanyInstitution, institutionCompaniesList, commanderExpandAnim]);
+
+  // Auto-desplegar el panel de Unidades + Mapa Táctico NAV del Comandante cuando ingresa una emergencia activa (solo tras cargar flota real)
+  useEffect(() => {
+    if (!isStrictCommander || !isInitialBootDataReady || commanderFleetList.length === 0) return;
     const activeWithoutDraft = allActiveDispatches.filter(
       (d) => !cadDraftId || String(d.idServicio) !== String(cadDraftId)
     );
@@ -2192,23 +2316,7 @@ export const MainHomeView = ({
     } else if (!primaryId) {
       autoExpandedDispatchIdRef.current = '';
     }
-  }, [isStrictCommander, allActiveDispatches, cadDraftId]);
-
-  // =========================================================================
-  // PANEL DE ESTADO DE MATERIAL MAYOR Y GPS A PANTALLA COMPLETA PARA COMANDANTE (idRadial == "1")
-  // =========================================================================
-  const commanderFleetList = useMemo(
-    () =>
-      Array.isArray(vehiculosList) && vehiculosList.length > 0
-        ? vehiculosList
-        : [
-            { id: 'B-1', idCarro: 'B-1', nombre: 'B-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-            { id: 'BX-1', idCarro: 'BX-1', nombre: 'BX-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-            { id: 'R-1', idCarro: 'R-1', nombre: 'R-1', tipo: 'RESCATE', compania: 1, estado: '0-9' },
-            { id: 'Z-1', idCarro: 'Z-1', nombre: 'Z-1', tipo: 'CISTERNA', compania: 1, estado: '0-9' }
-          ],
-    [vehiculosList]
-  );
+  }, [isStrictCommander, isInitialBootDataReady, commanderFleetList.length, allActiveDispatches, cadDraftId]);
 
   const commanderActiveDispatches = useMemo(
     () =>
@@ -2232,6 +2340,7 @@ export const MainHomeView = ({
     if (!isStrictCommander) return null;
 
     const fleetList = commanderFleetList;
+    if (!isInitialBootDataReady && fleetList.length === 0) return null;
     const activeDispatchesExcludingDraft = commanderActiveDispatches;
 
     const resolveUnitStatus = (v) => {
@@ -2477,6 +2586,24 @@ export const MainHomeView = ({
             </Text>
           </View>
         </View>
+
+        <ContextMeter
+          items={fleetList.map((v, idx) => {
+            const uKey = String(v.idCarro || v.nombre || v.id || `U-${idx}`)
+              .trim()
+              .toUpperCase();
+            const st = resolveUnitStatus(v);
+            return {
+              id: uKey,
+              label: uKey,
+              status: st.isOut08 ? 'out08' : st.isBusy ? 'busy' : 'available'
+            };
+          })}
+          showLabels
+          isDarkMode={isDarkMode}
+          isPinkMode={isPinkMode}
+          style={{ marginBottom: 11 }}
+        />
 
         {/* Botonera gemela uniforme en ambos estados */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -2731,21 +2858,16 @@ export const MainHomeView = ({
     const activeProtocolRec = cadSelectedKey
       ? getRecommendedUnitsForKey(cadSelectedKey, cadActiveCompanies)
       : { label: 'Estándar', units: [] };
-    const activeGuideQuestions = cadSelectedKey ? INTERROGATION_GUIDES[cadSelectedKey] || [] : [];
+    const baseGuideKey = /^10-12(?:\s|$)/i.test(String(cadSelectedKey || '').trim())
+      ? '10-12'
+      : cadSelectedKey;
+    const activeGuideQuestions = baseGuideKey ? INTERROGATION_GUIDES[baseGuideKey] || [] : [];
     const effectiveActiveCompanies = !hasMultipleCadCompanies
       ? [institutionCompaniesList[0]?.id || '1']
       : cadActiveCompanies.length > 0
         ? cadActiveCompanies
         : [];
-    const baseCadFleet =
-      Array.isArray(vehiculosList) && vehiculosList.length > 0
-        ? vehiculosList
-        : [
-            { id: 'B-1', idCarro: 'B-1', nombre: 'B-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-            { id: 'BX-1', idCarro: 'BX-1', nombre: 'BX-1', tipo: 'BOMBA', compania: 1, estado: '0-9' },
-            { id: 'R-1', idCarro: 'R-1', nombre: 'R-1', tipo: 'RESCATE', compania: 1, estado: '0-9' },
-            { id: 'Z-1', idCarro: 'Z-1', nombre: 'Z-1', tipo: 'CISTERNA', compania: 1, estado: '0-9' }
-          ];
+    const baseCadFleet = Array.isArray(vehiculosList) ? vehiculosList : [];
 
     const groupedUnitsByActiveCompany = institutionCompaniesList
       .filter((comp) => effectiveActiveCompanies.includes(String(comp.id)))
@@ -3433,19 +3555,23 @@ export const MainHomeView = ({
                           paddingHorizontal: 6,
                           paddingVertical: 2,
                           borderRadius: 6,
-                          backgroundColor: cadSirenEnabled
+                          backgroundColor: (!isSirenOut08 && Boolean(cadSirenEnabled))
                             ? 'rgba(239, 68, 68, 0.25)'
                             : 'rgba(100, 116, 139, 0.25)'
                         }}
                       >
                         <Text
                           style={{
-                            color: cadSirenEnabled ? '#FCA5A5' : '#CBD5E1',
+                            color: (!isSirenOut08 && Boolean(cadSirenEnabled)) ? '#FCA5A5' : '#CBD5E1',
                             fontSize: 8.5,
                             fontWeight: '900'
                           }}
                         >
-                          {cadSirenEnabled ? '🚨 CON SIRENA' : '🔕 SIN SIRENA'}
+                          {isSirenOut08
+                            ? '🔕 SIRENA 0-8 (SIN SIRENA)'
+                            : cadSirenEnabled
+                              ? '🚨 CON SIRENA'
+                              : '🔕 SIN SIRENA'}
                         </Text>
                       </View>
                     </View>
@@ -3464,26 +3590,22 @@ export const MainHomeView = ({
                     </Text>
                   </View>
 
-                  <TouchableOpacity
-                    onPress={handleCancelCadDraft}
-                    style={{
-                      backgroundColor: 'rgba(239, 68, 68, 0.22)',
-                      borderWidth: 1,
-                      borderColor: 'rgba(239, 68, 68, 0.5)',
-                      borderRadius: 10,
-                      paddingHorizontal: 10,
-                      paddingVertical: 7
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={{ color: '#FCA5A5', fontSize: 10.5, fontWeight: '900' }}>
-                      CANCELAR
-                    </Text>
-                  </TouchableOpacity>
+                  <HoldButton
+                    label="MANTENER: CANCELAR"
+                    holdingLabel="SOLTAR..."
+                    durationMs={650}
+                    onComplete={handleCancelCadDraft}
+                    height={33}
+                    fontSize={9.5}
+                    color="#DC2626"
+                    textColor="#FECACA"
+                    bgColor="rgba(239, 68, 68, 0.22)"
+                    borderColor="rgba(239, 68, 68, 0.5)"
+                  />
                 </View>
 
                 {/* Campos especiales para 10-12 (Apoyo a otros Cuerpos: ej. 10-12 x 10-0) */}
-                {cadSelectedKey === '10-12' ? (
+                {/^10-12(?:\s|$)/i.test(String(cadSelectedKey || '').trim()) ? (
                   <View style={{ marginBottom: 10 }}>
                     <Text style={styles.consoleLabel}>
                       ¿POR CUÁL CLAVE SE VA A APOYO? {formSupportKey ? `(10-12 x ${formSupportKey})` : '(10-12 x ...)'}
@@ -3497,6 +3619,10 @@ export const MainHomeView = ({
                             onPress={() => {
                               triggerHaptic('light');
                               setFormSupportKey(sub.key);
+                              const nextFmtKey = formatSupport1012Key(sub.key);
+                              setCadSelectedKey(nextFmtKey);
+                              setCadSelectedKeyDesc(`Apoyo Otros Cuerpos • ${sub.desc}`);
+                              setFormClave(nextFmtKey);
                             }}
                             style={{
                               width: '23.5%',
@@ -4292,24 +4418,33 @@ export const MainHomeView = ({
                                 v.conductor || v.maquinista || ''
                               ).trim();
                               return (
-                                <TouchableOpacity
-                                  key={unitName}
-                                  style={[
-                                    styles.unitSelectChip,
-                                    {
-                                      height: 74,
-                                      paddingHorizontal: 6,
-                                      alignItems: 'center',
-                                      justifyContent: 'center'
-                                    },
-                                    isSelected && styles.unitSelectChipActive,
-                                    !avail.isAvailable && styles.unitSelectChipDisabled
-                                  ]}
-                                  disabled={!avail.isAvailable}
-                                  onPress={() => toggleVehicleUnit(unitName)}
-                                  activeOpacity={0.8}
-                                >
-                                  <Text
+                                  <TouchableOpacity
+                                    key={unitName}
+                                    style={[
+                                      styles.unitSelectChip,
+                                      {
+                                        position: 'relative',
+                                        height: 74,
+                                        paddingHorizontal: 6,
+                                        alignItems: 'center',
+                                        justifyContent: 'center'
+                                      },
+                                      isSelected && styles.unitSelectChipActive,
+                                      !avail.isAvailable && styles.unitSelectChipDisabled
+                                    ]}
+                                    disabled={!avail.isAvailable}
+                                    onPress={(e) => {
+                                      triggerClickSpark(e, '#34D399');
+                                      toggleVehicleUnit(unitName);
+                                    }}
+                                    activeOpacity={0.8}
+                                  >
+                                    {avail.isAvailable ? (
+                                      <View style={{ position: 'absolute', top: 5, right: 5 }}>
+                                        <SpringCheck checked={isSelected} size={15} />
+                                      </View>
+                                    ) : null}
+                                    <Text
                                     style={[
                                       styles.unitSelectText,
                                       { fontSize: 15, fontWeight: '900' },
@@ -4413,7 +4548,7 @@ export const MainHomeView = ({
         ) : null}
 
         {/* =================================================================== */}
-        {/* MODAL PASO 2 CAD: ¿DESPACHAR CLAVE? (PreDispatchConfirmModal.jsx)   */}
+        {/* MODAL PASO 2 CAD: ¿DESPACHAR CLAVE? (Idéntico a PreDispatchConfirmModal.jsx de SENTINEL CAD) */}
         {/* =================================================================== */}
         <AnimatedBlurModal
           visible={Boolean(pendingCadKey)}
@@ -4421,313 +4556,626 @@ export const MainHomeView = ({
           blurPx={18}
           saturatePct={150}
           tintColor="rgba(2, 6, 23, 0.72)"
-          overlayStyle={{ padding: 18, justifyContent: 'center', alignItems: 'center' }}
+          overlayStyle={{ padding: 16, justifyContent: 'center', alignItems: 'center' }}
         >
-            <View
-              style={{
-                width: '100%',
-                maxWidth: 410,
-                backgroundColor: '#0F172A',
-                borderRadius: 22,
-                borderWidth: 1,
-                borderColor: 'rgba(239, 68, 68, 0.40)',
-                padding: 20
-              }}
-            >
-              <View style={{ alignItems: 'center', marginBottom: 14 }}>
-                <Text
-                  style={{
-                    color: '#F87171',
-                    fontSize: 10,
-                    fontWeight: '900',
-                    letterSpacing: 1.2,
-                    marginBottom: 4
-                  }}
-                >
-                  CONFIRMACIÓN DE SALIDA
-                </Text>
-                <Text
-                  style={{
-                    color: '#FFFFFF',
-                    fontSize: 20,
-                    fontWeight: '900',
-                    letterSpacing: 0.6
-                  }}
-                >
-                  ¿DESPACHAR CLAVE?
-                </Text>
+          {(() => {
+            const isPending1012Flow = Boolean(
+              pendingCadKey?.baseKey === '10-12' ||
+                /^10-12(?:\s|$)/i.test(String(pendingCadKey?.key || '').trim())
+            );
+            const pendingSupportSubKey = String(pendingCadKey?.supportSubKey || '')
+              .trim()
+              .toUpperCase();
+            const effectivePendingSiren = isSirenOut08 ? false : cadSirenEnabled;
+            const hasSirenChoice =
+              effectivePendingSiren === true || effectivePendingSiren === false;
+            const canConfirmModal =
+              !confirmingInitialKey &&
+              hasSirenChoice &&
+              (!isPending1012Flow || Boolean(pendingSupportSubKey));
 
-                <View
-                  style={{
-                    marginTop: 10,
-                    paddingVertical: 12,
-                    paddingHorizontal: 18,
-                    borderRadius: 14,
-                    backgroundColor: 'rgba(239, 68, 68, 0.14)',
-                    borderWidth: 1,
-                    borderColor: 'rgba(239, 68, 68, 0.35)',
-                    alignItems: 'center',
-                    width: '100%'
-                  }}
+            return (
+              <View
+                style={{
+                  width: '100%',
+                  maxWidth: 430,
+                  maxHeight: '88%',
+                  backgroundColor: '#0F172A',
+                  borderRadius: 22,
+                  borderWidth: 1,
+                  borderColor: 'rgba(239, 68, 68, 0.40)',
+                  padding: 18
+                }}
+              >
+                <ScrollView
+                  showsVerticalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
                 >
-                  <Text style={{ color: '#F87171', fontSize: 24, fontWeight: '900' }}>
-                    {pendingCadKey?.key}
-                  </Text>
-                  <Text
-                    style={{
-                      color: '#E2E8F0',
-                      fontSize: 11.5,
-                      fontWeight: '800',
-                      marginTop: 2,
-                      textAlign: 'center'
-                    }}
-                  >
-                    {pendingCadKey?.desc}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Selector de Compañía Inicial: Oculto si la licencia tiene 1 sola Compañía (Ley #3) */}
-              {hasMultipleCadCompanies ? (
-                <View style={{ marginBottom: 14 }}>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: 8
-                    }}
-                  >
+                  <View style={{ alignItems: 'center', marginBottom: 12 }}>
                     <Text
                       style={{
-                        color: '#CBD5E1',
+                        color: '#F87171',
                         fontSize: 10,
+                        fontWeight: '900',
+                        letterSpacing: 1.2,
+                        marginBottom: 3
+                      }}
+                    >
+                      CONFIRMACIÓN DE SALIDA
+                    </Text>
+                    <Text
+                      style={{
+                        color: '#FFFFFF',
+                        fontSize: 20,
                         fontWeight: '900',
                         letterSpacing: 0.6
                       }}
                     >
-                      COMPAÑÍA INICIAL:
+                      ¿DESPACHAR CLAVE?
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <View
+                    <Text
+                      style={{
+                        color: '#94A3B8',
+                        fontSize: 10.5,
+                        fontWeight: '600',
+                        marginTop: 2,
+                        textAlign: 'center'
+                      }}
+                    >
+                      {hasMultipleCadCompanies
+                        ? 'Seleccione la compañía y configure la salida de unidades.'
+                        : 'Configure la salida de unidades.'}
+                    </Text>
+
+                    <View
+                      style={{
+                        marginTop: 10,
+                        paddingVertical: 11,
+                        paddingHorizontal: 16,
+                        borderRadius: 14,
+                        backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(239, 68, 68, 0.35)',
+                        alignItems: 'center',
+                        width: '100%'
+                      }}
+                    >
+                      <Text
                         style={{
-                          paddingHorizontal: 6,
-                          paddingVertical: 2,
-                          borderRadius: 5,
-                          backgroundColor: 'rgba(239, 68, 68, 0.2)'
+                          color: '#F87171',
+                          fontSize: String(pendingCadKey?.key || '').length > 9 ? 20 : 24,
+                          fontWeight: '900',
+                          textAlign: 'center'
                         }}
                       >
-                        <Text style={{ color: '#FCA5A5', fontSize: 8.5, fontWeight: '900' }}>
-                          {cadActiveCompanies.length === institutionCompaniesList.length
-                            ? 'ALERTA GENERAL / TODAS ACTIVAS'
-                            : `${cadActiveCompanies.length} ACTIVA(S)`}
-                        </Text>
-                      </View>
-                      <TouchableOpacity
-                        onPress={() => handleToggleAllCadCompanies(true)}
+                        {pendingCadKey?.key}
+                      </Text>
+                      <Text
                         style={{
-                          paddingHorizontal: 7,
-                          paddingVertical: 3,
-                          borderRadius: 6,
-                          backgroundColor: '#1E293B',
-                          borderWidth: 1,
-                          borderColor: '#334155'
+                          color: '#E2E8F0',
+                          fontSize: 11.5,
+                          fontWeight: '800',
+                          marginTop: 2,
+                          textAlign: 'center'
                         }}
                       >
-                        <Text style={{ color: '#93C5FD', fontSize: 8.5, fontWeight: '900' }}>
-                          {cadActiveCompanies.length === institutionCompaniesList.length
-                            ? 'Desmarcar Todas'
-                            : 'Marcar Todas'}
-                        </Text>
-                      </TouchableOpacity>
+                        {pendingCadKey?.desc}
+                      </Text>
                     </View>
                   </View>
 
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {institutionCompaniesList.map((comp) => {
-                      const isSel = cadActiveCompanies.includes(String(comp.id));
-                      return (
-                        <TouchableOpacity
-                          key={comp.id}
-                          onPress={() => handleToggleCadCompany(comp.id, true)}
+                  {/* Selector de Clave de Apoyo cuando es 10-12 (idéntico a PreDispatchConfirmModal.jsx de SENTINEL CAD) */}
+                  {isPending1012Flow ? (
+                    <View
+                      style={{
+                        marginBottom: 12,
+                        padding: 10,
+                        borderRadius: 14,
+                        backgroundColor: 'rgba(2, 6, 23, 0.72)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(245, 158, 11, 0.40)'
+                      }}
+                    >
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: 8,
+                          gap: 6
+                        }}
+                      >
+                        <Text
                           style={{
-                            flex: 1,
-                            minWidth: '45%',
-                            paddingVertical: 10,
-                            paddingHorizontal: 8,
-                            borderRadius: 10,
-                            borderWidth: 1.5,
-                            alignItems: 'center',
-                            backgroundColor: isSel
-                              ? 'rgba(239, 68, 68, 0.25)'
-                              : 'rgba(30, 41, 59, 0.7)',
-                            borderColor: isSel ? '#EF4444' : '#334155'
+                            color: '#FCD34D',
+                            fontSize: 9.8,
+                            fontWeight: '900',
+                            letterSpacing: 0.4,
+                            flex: 1
+                          }}
+                        >
+                          ¿POR CUÁL CLAVE SE VA A APOYO? (10-12 x ...):
+                        </Text>
+                        <View
+                          style={{
+                            paddingHorizontal: 7,
+                            paddingVertical: 2,
+                            borderRadius: 999,
+                            borderWidth: 1,
+                            backgroundColor: pendingSupportSubKey
+                              ? 'rgba(16, 185, 129, 0.20)'
+                              : 'rgba(245, 158, 11, 0.20)',
+                            borderColor: pendingSupportSubKey
+                              ? 'rgba(52, 211, 153, 0.45)'
+                              : 'rgba(251, 191, 36, 0.45)'
                           }}
                         >
                           <Text
                             style={{
-                              color: isSel ? '#FFFFFF' : '#94A3B8',
-                              fontSize: 12,
+                              color: pendingSupportSubKey ? '#6EE7B7' : '#FCD34D',
+                              fontSize: 8.5,
                               fontWeight: '900'
                             }}
                           >
-                            {comp.alias}
+                            {pendingSupportSubKey
+                              ? `10-12 x ${pendingSupportSubKey}`
+                              : 'ELEGIR CLAVE'}
                           </Text>
-                          <Text
-                            style={{
-                              color: isSel ? '#FCA5A5' : '#64748B',
-                              fontSize: 8.5,
-                              fontWeight: '700',
-                              marginTop: 1
-                            }}
-                            numberOfLines={1}
-                          >
-                            {comp.cuartel || comp.name}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </View>
-              ) : null}
+                        </View>
+                      </View>
 
-              {/* Accionamiento de Sirena (CON SIRENA vs SIN SIRENA idéntico a PreDispatchConfirmModal.jsx) */}
-              <View style={{ marginBottom: 16 }}>
-                <Text
-                  style={{
-                    color: '#CBD5E1',
-                    fontSize: 10,
-                    fontWeight: '900',
-                    letterSpacing: 0.6,
-                    marginBottom: 8
-                  }}
-                >
-                  ACCIONAMIENTO DE SIRENA:
-                </Text>
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          justifyContent: 'space-between',
+                          rowGap: 6
+                        }}
+                      >
+                        {CHILEAN_SUPPORT_1012_SUBKEYS.map((sub) => {
+                          const isSubSelected = pendingSupportSubKey === sub.key;
+                          const isWideSub = sub.key === 'ALARMA FORESTAL';
+                          return (
+                            <TouchableOpacity
+                              key={sub.key}
+                              activeOpacity={0.82}
+                              onPress={() => handleSelectPendingCadSupportSubKey(sub.key)}
+                              style={{
+                                width: isWideSub ? '48.8%' : '23.6%',
+                                paddingVertical: 7,
+                                paddingHorizontal: 4,
+                                borderRadius: 10,
+                                borderWidth: 1,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                backgroundColor: isSubSelected
+                                  ? '#DC2626'
+                                  : 'rgba(15, 23, 42, 0.90)',
+                                borderColor: isSubSelected
+                                  ? '#F87171'
+                                  : 'rgba(255, 255, 255, 0.12)'
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: '#FFFFFF',
+                                  fontSize: 10.5,
+                                  fontWeight: '900'
+                                }}
+                                numberOfLines={1}
+                              >
+                                {sub.short}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: isSubSelected ? '#FFE4E6' : '#94A3B8',
+                                  fontSize: 7.2,
+                                  fontWeight: '700',
+                                  marginTop: 1
+                                }}
+                                numberOfLines={1}
+                              >
+                                {sub.desc}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ) : null}
+
+                  {/* Selector de Compañía Inicial: Oculto si la licencia tiene 1 sola Compañía (Ley #3) */}
+                  {hasMultipleCadCompanies ? (
+                    <View
+                      style={{
+                        marginBottom: 12,
+                        padding: 10,
+                        borderRadius: 14,
+                        backgroundColor: 'rgba(2, 6, 23, 0.55)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(255, 255, 255, 0.10)'
+                      }}
+                    >
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: 8
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: '#CBD5E1',
+                            fontSize: 10,
+                            fontWeight: '900',
+                            letterSpacing: 0.6
+                          }}
+                        >
+                          COMPAÑÍA INICIAL:
+                        </Text>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <TouchableOpacity
+                            onPress={() => handleToggleAllCadCompanies(true)}
+                            style={{
+                              paddingHorizontal: 7,
+                              paddingVertical: 3,
+                              borderRadius: 6,
+                              backgroundColor: '#1E293B',
+                              borderWidth: 1,
+                              borderColor: '#334155'
+                            }}
+                          >
+                            <Text style={{ color: '#93C5FD', fontSize: 8.5, fontWeight: '900' }}>
+                              {cadActiveCompanies.length === institutionCompaniesList.length
+                                ? 'Desmarcar Todas'
+                                : 'Marcar Todas'}
+                            </Text>
+                          </TouchableOpacity>
+                          <View
+                            style={{
+                              paddingHorizontal: 6,
+                              paddingVertical: 2,
+                              borderRadius: 999,
+                              borderWidth: 1,
+                              backgroundColor:
+                                cadActiveCompanies.length === 0
+                                  ? 'rgba(14, 165, 233, 0.20)'
+                                  : 'rgba(239, 68, 68, 0.20)',
+                              borderColor:
+                                cadActiveCompanies.length === 0
+                                  ? 'rgba(56, 189, 248, 0.35)'
+                                  : 'rgba(239, 68, 68, 0.35)'
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color:
+                                  cadActiveCompanies.length === 0 ? '#7DD3FC' : '#FCA5A5',
+                                fontSize: 8.5,
+                                fontWeight: '900'
+                              }}
+                            >
+                              {cadActiveCompanies.length === 0
+                                ? 'ALERTA GENERAL'
+                                : cadActiveCompanies.length === institutionCompaniesList.length
+                                  ? 'TODAS ACTIVAS'
+                                  : `${[...cadActiveCompanies]
+                                      .sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+                                      .map((c) => `${c}ª`)
+                                      .join(', ')} ACTIVA${
+                                      cadActiveCompanies.length > 1 ? 'S' : ''
+                                    }`}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                        {institutionCompaniesList.map((comp) => {
+                          const isSel = cadActiveCompanies.includes(String(comp.id));
+                          return (
+                            <TouchableOpacity
+                              key={comp.id}
+                              onPress={() => handleToggleCadCompany(comp.id, true)}
+                              style={{
+                                flex: 1,
+                                minWidth: '45%',
+                                paddingVertical: 9,
+                                paddingHorizontal: 8,
+                                borderRadius: 10,
+                                borderWidth: 1.5,
+                                alignItems: 'center',
+                                backgroundColor: isSel
+                                  ? 'rgba(239, 68, 68, 0.25)'
+                                  : 'rgba(30, 41, 59, 0.7)',
+                                borderColor: isSel ? '#EF4444' : '#334155'
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: isSel ? '#FFFFFF' : '#94A3B8',
+                                  fontSize: 12,
+                                  fontWeight: '900'
+                                }}
+                              >
+                                {comp.alias}
+                              </Text>
+                              <Text
+                                style={{
+                                  color: isSel ? '#FCA5A5' : '#64748B',
+                                  fontSize: 8.5,
+                                  fontWeight: '700',
+                                  marginTop: 1
+                                }}
+                                numberOfLines={1}
+                              >
+                                {comp.cuartel || comp.name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+
+                      <Text
+                        style={{
+                          color: '#94A3B8',
+                          fontSize: 9.5,
+                          fontStyle: 'italic',
+                          marginTop: 7
+                        }}
+                      >
+                        {cadActiveCompanies.length === 0
+                          ? '📢 Alerta general: sonará en todas las compañías de SENTINEL ONE.'
+                          : `🎯 Alerta dirigida: sonará únicamente en ${[...cadActiveCompanies]
+                              .sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+                              .map((c) => `${c}ª Cía`)
+                              .join(' y ')}.`}
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {/* Accionamiento de Sirena (CON SIRENA vs SIN SIRENA, bloqueado en SIN SIRENA cuando la sirena está en 0-8) */}
+                  <View
+                    style={{
+                      marginBottom: 14,
+                      padding: 10,
+                      borderRadius: 14,
+                      backgroundColor: 'rgba(2, 6, 23, 0.55)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(255, 255, 255, 0.10)'
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: 8
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: '#CBD5E1',
+                          fontSize: 10,
+                          fontWeight: '900',
+                          letterSpacing: 0.6
+                        }}
+                      >
+                        ACCIONAMIENTO DE SIRENA:
+                      </Text>
+                      <View
+                        style={{
+                          paddingHorizontal: 7,
+                          paddingVertical: 2,
+                          borderRadius: 999,
+                          borderWidth: 1,
+                          backgroundColor: isSirenOut08
+                            ? 'rgba(239, 68, 68, 0.20)'
+                            : effectivePendingSiren === true
+                              ? 'rgba(239, 68, 68, 0.20)'
+                              : effectivePendingSiren === false
+                                ? 'rgba(16, 185, 129, 0.20)'
+                                : 'rgba(245, 158, 11, 0.20)',
+                          borderColor: isSirenOut08
+                            ? 'rgba(239, 68, 68, 0.45)'
+                            : effectivePendingSiren === true
+                              ? 'rgba(239, 68, 68, 0.40)'
+                              : effectivePendingSiren === false
+                                ? 'rgba(52, 211, 153, 0.40)'
+                                : 'rgba(251, 191, 36, 0.45)'
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: isSirenOut08
+                              ? '#FCA5A5'
+                              : effectivePendingSiren === true
+                                ? '#F87171'
+                                : effectivePendingSiren === false
+                                  ? '#6EE7B7'
+                                  : '#FCD34D',
+                            fontSize: 8.5,
+                            fontWeight: '900'
+                          }}
+                        >
+                          {isSirenOut08
+                            ? 'SIRENA EN 0-8 • SIN SIRENA'
+                            : effectivePendingSiren === true
+                              ? 'CON SIRENA'
+                              : effectivePendingSiren === false
+                                ? 'SIN SIRENA'
+                                : 'SELECCIONAR'}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ flexDirection: 'row', gap: 10 }}>
+                      <TouchableOpacity
+                        disabled={isSirenOut08}
+                        activeOpacity={isSirenOut08 ? 1 : 0.82}
+                        onPress={() => {
+                          if (isSirenOut08) return;
+                          triggerHaptic('medium');
+                          setCadSirenEnabled(true);
+                        }}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 11,
+                          paddingHorizontal: 8,
+                          borderRadius: 12,
+                          borderWidth: 1.5,
+                          alignItems: 'center',
+                          opacity: isSirenOut08 ? 0.52 : 1,
+                          backgroundColor: isSirenOut08
+                            ? 'rgba(15, 23, 42, 0.65)'
+                            : effectivePendingSiren === true
+                              ? 'rgba(220, 38, 38, 0.25)'
+                              : 'rgba(30, 41, 59, 0.6)',
+                          borderColor: isSirenOut08
+                            ? '#1E293B'
+                            : effectivePendingSiren === true
+                              ? '#EF4444'
+                              : '#334155'
+                        }}
+                      >
+                        <Text style={{ fontSize: 17, marginBottom: 3 }}>
+                          {isSirenOut08 ? '🚫' : '🚨'}
+                        </Text>
+                        <Text
+                          style={{
+                            color: isSirenOut08
+                              ? '#64748B'
+                              : effectivePendingSiren === true
+                                ? '#FFFFFF'
+                                : '#94A3B8',
+                            fontSize: 11,
+                            fontWeight: '900'
+                          }}
+                        >
+                          {isSirenOut08 ? 'SIRENA 0-8' : 'CON SIRENA'}
+                        </Text>
+                        <Text
+                          style={{
+                            color: isSirenOut08
+                              ? '#475569'
+                              : effectivePendingSiren === true
+                                ? '#FCA5A5'
+                                : '#64748B',
+                            fontSize: 8.5,
+                            fontWeight: '700',
+                            textAlign: 'center',
+                            marginTop: 2
+                          }}
+                        >
+                          {isSirenOut08
+                            ? 'Fuera de Servicio (0-8)'
+                            : 'Toque de Sirena + Alerta App'}
+                        </Text>
+                      </TouchableOpacity>
+
+                      <TouchableOpacity
+                        activeOpacity={0.82}
+                        onPress={() => {
+                          triggerHaptic('medium');
+                          setCadSirenEnabled(false);
+                        }}
+                        style={{
+                          flex: 1,
+                          paddingVertical: 11,
+                          paddingHorizontal: 8,
+                          borderRadius: 12,
+                          borderWidth: 1.5,
+                          alignItems: 'center',
+                          backgroundColor:
+                            effectivePendingSiren === false
+                              ? 'rgba(16, 185, 129, 0.22)'
+                              : 'rgba(30, 41, 59, 0.6)',
+                          borderColor:
+                            effectivePendingSiren === false ? '#10B981' : '#334155'
+                        }}
+                      >
+                        <Text style={{ fontSize: 17, marginBottom: 3 }}>🔕</Text>
+                        <Text
+                          style={{
+                            color:
+                              effectivePendingSiren === false ? '#FFFFFF' : '#94A3B8',
+                            fontSize: 11,
+                            fontWeight: '900'
+                          }}
+                        >
+                          SIN SIRENA
+                        </Text>
+                        <Text
+                          style={{
+                            color:
+                              effectivePendingSiren === false ? '#6EE7B7' : '#64748B',
+                            fontSize: 8.5,
+                            fontWeight: '700',
+                            textAlign: 'center',
+                            marginTop: 2
+                          }}
+                        >
+                          Solo Alerta App y Radial
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </ScrollView>
+
+                {/* Botones Cancelar y Confirmar Despacho */}
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <TouchableOpacity
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      setCadSirenEnabled(true);
-                    }}
+                    onPress={() => setPendingCadKey(null)}
                     style={{
                       flex: 1,
-                      paddingVertical: 12,
-                      paddingHorizontal: 8,
+                      height: 46,
                       borderRadius: 12,
-                      borderWidth: 1.5,
+                      backgroundColor: '#1E293B',
                       alignItems: 'center',
-                      backgroundColor: cadSirenEnabled
-                        ? 'rgba(220, 38, 38, 0.25)'
-                        : 'rgba(30, 41, 59, 0.6)',
-                      borderColor: cadSirenEnabled ? '#EF4444' : '#334155'
+                      justifyContent: 'center'
                     }}
                   >
-                    <Text style={{ fontSize: 18, marginBottom: 4 }}>🚨</Text>
-                    <Text
-                      style={{
-                        color: cadSirenEnabled ? '#FFFFFF' : '#94A3B8',
-                        fontSize: 11,
-                        fontWeight: '900'
-                      }}
-                    >
-                      CON SIRENA
-                    </Text>
-                    <Text
-                      style={{
-                        color: cadSirenEnabled ? '#FCA5A5' : '#64748B',
-                        fontSize: 8.5,
-                        fontWeight: '700',
-                        textAlign: 'center',
-                        marginTop: 2
-                      }}
-                    >
-                      Toque de Sirena + Alerta App
+                    <Text style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '800' }}>
+                      CANCELAR
                     </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      setCadSirenEnabled(false);
-                    }}
+                    disabled={!canConfirmModal}
+                    onPress={handleConfirmInitialCadKey}
                     style={{
-                      flex: 1,
-                      paddingVertical: 12,
-                      paddingHorizontal: 8,
+                      position: 'relative',
+                      overflow: 'hidden',
+                      flex: 1.35,
+                      height: 46,
                       borderRadius: 12,
-                      borderWidth: 1.5,
+                      backgroundColor: canConfirmModal ? '#DC2626' : '#334155',
                       alignItems: 'center',
-                      backgroundColor: !cadSirenEnabled
-                        ? 'rgba(59, 130, 246, 0.22)'
-                        : 'rgba(30, 41, 59, 0.6)',
-                      borderColor: !cadSirenEnabled ? '#3B82F6' : '#334155'
+                      justifyContent: 'center'
                     }}
                   >
-                    <Text style={{ fontSize: 18, marginBottom: 4 }}>🔕</Text>
+                    <StarBorder
+                      active={Boolean(canConfirmModal)}
+                      primaryColor="#FDE047"
+                      secondaryColor="#FFFFFF"
+                      speedSec={2.4}
+                      borderRadius={12}
+                    />
                     <Text
                       style={{
-                        color: !cadSirenEnabled ? '#FFFFFF' : '#94A3B8',
-                        fontSize: 11,
+                        color: canConfirmModal ? '#FFFFFF' : '#94A3B8',
+                        fontSize: 11.5,
                         fontWeight: '900'
                       }}
                     >
-                      SIN SIRENA
-                    </Text>
-                    <Text
-                      style={{
-                        color: !cadSirenEnabled ? '#93C5FD' : '#64748B',
-                        fontSize: 8.5,
-                        fontWeight: '700',
-                        textAlign: 'center',
-                        marginTop: 2
-                      }}
-                    >
-                      Solo Alerta App y Radial
+                      {confirmingInitialKey ? 'ACTIVANDO...' : 'CONFIRMAR DESPACHO'}
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
-
-              {/* Botones Cancelar y Confirmar Pre-Despacho (mismo tamaño exacto) */}
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <TouchableOpacity
-                  onPress={() => setPendingCadKey(null)}
-                  style={{
-                    flex: 1,
-                    height: 46,
-                    borderRadius: 12,
-                    backgroundColor: '#1E293B',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}
-                >
-                  <Text style={{ color: '#CBD5E1', fontSize: 11.5, fontWeight: '800' }}>
-                    CANCELAR
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  disabled={confirmingInitialKey || (hasMultipleCadCompanies && cadActiveCompanies.length === 0)}
-                  onPress={handleConfirmInitialCadKey}
-                  style={{
-                    flex: 1,
-                    height: 46,
-                    borderRadius: 12,
-                    backgroundColor:
-                      confirmingInitialKey || (hasMultipleCadCompanies && cadActiveCompanies.length === 0)
-                        ? '#334155'
-                        : '#DC2626',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}
-                >
-                  <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '900' }}>
-                    {confirmingInitialKey ? 'ACTIVANDO...' : 'CONFIRMAR'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
+            );
+          })()}
         </AnimatedBlurModal>
 
         {/* =================================================================== */}
@@ -5402,14 +5850,49 @@ export const MainHomeView = ({
                   ]}
                 />
 
-                <Text
-                  style={[
-                    styles.vistoStatusText,
-                    { color: isSeen ? (isDarkMode ? '#4ADE80' : '#16A34A') : '#F87171' }
-                  ]}
-                >
-                  {isSeen ? '✓ VISTO' : '✕ PENDIENTE'}
-                </Text>
+                <SpringCheck
+                  checked={isSeen}
+                  label="VISTO"
+                  pendingLabel="PENDIENTE"
+                  isDarkMode={isDarkMode}
+                />
+
+                {canSeeWhoViewed ? (
+                  <TouchableOpacity
+                    onPress={(e) => {
+                      e?.stopPropagation?.();
+                      triggerHaptic('light');
+                      setVistosModalItem(c);
+                    }}
+                    activeOpacity={0.78}
+                    style={{
+                      marginTop: 7,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 3.5,
+                      borderRadius: 8,
+                      backgroundColor: isDarkMode
+                        ? 'rgba(14, 165, 233, 0.16)'
+                        : 'rgba(14, 165, 233, 0.12)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(56, 189, 248, 0.42)'
+                    }}
+                  >
+                    <Eye size={11.5} color={isDarkMode ? '#38BDF8' : '#0284C7'} />
+                    <Text
+                      style={{
+                        fontSize: 9.5,
+                        fontWeight: '900',
+                        color: isDarkMode ? '#7DD3FC' : '#0369A1'
+                      }}
+                    >
+                      Vieron ({extractAlertViewersList(c, firefightersList).length})
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </TouchableOpacity>
             );
           })}
@@ -5523,10 +6006,8 @@ export const MainHomeView = ({
             const isWholeCompany =
               !alerta.aQuienAlerta ||
               ['TC', 'SC'].includes(String(alerta.aQuienAlerta).trim().toUpperCase());
-            const conformesCount = String(alerta.conforme || '')
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean).length;
+            const viewersListForCard = extractAlertViewersList(alerta, firefightersList);
+            const conformesCount = viewersListForCard.length;
 
             // ===============================================================
             // TARJETA DE CONVERSACIÓN / CHAT GRUPAL (duracion == 'C')
@@ -5762,13 +6243,50 @@ export const MainHomeView = ({
                       {parsedMsgs.length} msj
                     </Text>
 
-                    <TouchableOpacity
-                      style={styles.chatResponderBtn}
-                      onPress={openThisChat}
-                      activeOpacity={0.85}
-                    >
-                      <Text style={styles.chatResponderBtnText}>ABRIR CHAT</Text>
-                    </TouchableOpacity>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      {canSeeWhoViewed ? (
+                        <TouchableOpacity
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            triggerHaptic('light');
+                            setVistosModalItem(alerta);
+                          }}
+                          activeOpacity={0.78}
+                          style={{
+                            height: 30,
+                            paddingHorizontal: 9,
+                            borderRadius: 8,
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 4,
+                            backgroundColor: isDarkMode
+                              ? 'rgba(14, 165, 233, 0.16)'
+                              : 'rgba(14, 165, 233, 0.12)',
+                            borderWidth: 1,
+                            borderColor: 'rgba(56, 189, 248, 0.42)'
+                          }}
+                        >
+                          <Eye size={12} color={isDarkMode ? '#38BDF8' : '#0284C7'} />
+                          <Text
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: '900',
+                              color: isDarkMode ? '#7DD3FC' : '#0369A1'
+                            }}
+                          >
+                            Vieron ({conformesCount})
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      <TouchableOpacity
+                        style={styles.chatResponderBtn}
+                        onPress={openThisChat}
+                        activeOpacity={0.85}
+                      >
+                        <Text style={styles.chatResponderBtnText}>ABRIR CHAT</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 </TouchableOpacity>
               );
@@ -5993,36 +6511,58 @@ export const MainHomeView = ({
                     </Text>
                   </View>
 
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    {conformesCount > 0 ? (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    {canSeeWhoViewed ? (
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e?.stopPropagation?.();
+                          triggerHaptic('light');
+                          setVistosModalItem(alerta);
+                        }}
+                        activeOpacity={0.78}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          paddingHorizontal: 8,
+                          paddingVertical: 4,
+                          borderRadius: 8,
+                          backgroundColor: isDarkMode
+                            ? 'rgba(14, 165, 233, 0.16)'
+                            : 'rgba(14, 165, 233, 0.12)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(56, 189, 248, 0.42)'
+                        }}
+                      >
+                        <Eye size={11.5} color={isDarkMode ? '#38BDF8' : '#0284C7'} />
+                        <Text
+                          style={{
+                            fontSize: 9.5,
+                            fontWeight: '900',
+                            color: isDarkMode ? '#7DD3FC' : '#0369A1'
+                          }}
+                        >
+                          Vieron ({conformesCount})
+                        </Text>
+                      </TouchableOpacity>
+                    ) : conformesCount > 0 ? (
                       <Text style={{ color: '#64748B', fontSize: 10, fontWeight: '800' }}>
                         ✓ {conformesCount}
                       </Text>
                     ) : null}
-                    <View
-                      style={{
-                        backgroundColor: isSeen
-                          ? 'rgba(74, 222, 128, 0.14)'
-                          : 'rgba(248, 113, 113, 0.16)',
-                        borderColor: isSeen
-                          ? 'rgba(74, 222, 128, 0.4)'
-                          : 'rgba(248, 113, 113, 0.45)',
-                        borderWidth: 1,
-                        borderRadius: 8,
-                        paddingHorizontal: 8,
-                        paddingVertical: 3.5
+                    <SpringCheck
+                      checked={isSeen}
+                      label="CONFORME"
+                      pendingLabel="PENDIENTE"
+                      isDarkMode={isDarkMode}
+                      onPress={() => {
+                        if (!isSeen) {
+                          triggerHaptic('medium');
+                          registerConforme(alerta);
+                          emitSentinelToast('Comunicado marcado como conforme', 'success');
+                        }
                       }}
-                    >
-                      <Text
-                        style={{
-                          color: isSeen ? (isDarkMode ? '#4ADE80' : '#16A34A') : '#F87171',
-                          fontSize: 10,
-                          fontWeight: '900'
-                        }}
-                      >
-                        {isSeen ? '✓ CONFORME' : '✕ PENDIENTE'}
-                      </Text>
-                    </View>
+                    />
                   </View>
                 </View>
               </TouchableOpacity>
@@ -6632,21 +7172,13 @@ export const MainHomeView = ({
               value={sciChatInputText}
               onChangeText={setSciChatInputText}
             />
-            <TouchableOpacity
+            <FoldSendButton
               disabled={!sciChatInputText.trim() || sendingSciChat}
+              sending={sendingSciChat}
               onPress={handleSendInlineSciChat}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 20,
-                backgroundColor: sciChatInputText.trim() ? '#DC2626' : '#334155',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-              activeOpacity={0.85}
-            >
-              <Send size={16} color="#FFFFFF" />
-            </TouchableOpacity>
+              size={40}
+              borderRadius={20}
+            />
           </View>
         </View>
       </View>
@@ -7200,89 +7732,28 @@ export const MainHomeView = ({
             </TouchableOpacity>
           </View>
 
-          <View
-            style={[
-              styles.historyFilterPillGroup,
+          <RubberSegment
+            options={[
+              { id: 'aprobados', label: 'Aprobados' },
               {
-                backgroundColor: isDarkMode
-                  ? 'rgba(15, 23, 42, 0.62)'
-                  : 'rgba(226, 232, 240, 0.85)',
-                borderColor: isDarkMode
-                  ? 'rgba(255, 255, 255, 0.14)'
-                  : 'rgba(15, 23, 42, 0.12)'
+                id: 'por_aprobar',
+                label: 'Por aprobar',
+                badge: pendingApprovalHistory.length > 0 ? pendingApprovalHistory.length : null
               }
             ]}
-          >
-            <TouchableOpacity
-              style={[
-                styles.historyFilterBtn,
-                attendanceHistoryFilter === 'aprobados' &&
-                  (isDarkMode
-                    ? styles.historyFilterBtnActiveApproved
-                    : { backgroundColor: '#15803D' })
-              ]}
-              onPress={(e) => {
-                triggerHaptic('medium');
-                triggerClickSpark(e, '#34D399');
-                if (attendanceHistoryFilter !== 'aprobados') {
-                  setAttendanceRenderLimit(20);
-                  setAttendanceHistoryFilter('aprobados');
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.historyFilterBtnText,
-                  {
-                    color:
-                      attendanceHistoryFilter === 'aprobados'
-                        ? '#FFFFFF'
-                        : isDarkMode
-                          ? '#94A3B8'
-                          : '#475569'
-                  }
-                ]}
-              >
-                Aprobados
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.historyFilterBtn,
-                attendanceHistoryFilter === 'por_aprobar' && styles.historyFilterBtnActivePending
-              ]}
-              onPress={(e) => {
-                triggerHaptic('medium');
-                triggerClickSpark(e, '#FBBF24');
-                if (attendanceHistoryFilter !== 'por_aprobar') {
-                  setAttendanceRenderLimit(20);
-                  setAttendanceHistoryFilter('por_aprobar');
-                }
-              }}
-              activeOpacity={0.8}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.historyFilterBtnText,
-                  {
-                    color:
-                      attendanceHistoryFilter === 'por_aprobar'
-                        ? '#FFFFFF'
-                        : isDarkMode
-                          ? '#94A3B8'
-                          : '#475569'
-                  }
-                ]}
-              >
-                Por aprobar
-                {pendingApprovalHistory.length > 0 ? ` (${pendingApprovalHistory.length})` : ''}
-              </Text>
-            </TouchableOpacity>
-          </View>
+            value={attendanceHistoryFilter}
+            onChange={(nextId) => {
+              triggerHaptic('medium');
+              if (attendanceHistoryFilter !== nextId) {
+                setAttendanceRenderLimit(20);
+                setAttendanceHistoryFilter(nextId);
+              }
+            }}
+            isDarkMode={isDarkMode}
+            isPinkMode={isPinkMode}
+            height={38}
+            style={{ width: '100%' }}
+          />
         </View>
 
         {displayedHistory.length === 0 ? (
@@ -7394,6 +7865,15 @@ export const MainHomeView = ({
     const active09Count = displayedFirefighters.filter(
       (f) => String(f.estado || '').trim().toUpperCase() === '0-9'
     ).length;
+    const specialStatusCount = displayedFirefighters.filter((f) =>
+      ['PERMISO', 'LICENCIA', 'CDS', 'SUSPENDIDO'].includes(
+        String(f.estado || '').trim().toUpperCase()
+      )
+    ).length;
+    const out08Count = Math.max(
+      0,
+      displayedFirefighters.length - active09Count - specialStatusCount
+    );
 
     const getFirefighterStatusStyle = (est) => {
       const s = String(est || '0-8').trim().toUpperCase();
@@ -7482,39 +7962,33 @@ export const MainHomeView = ({
         {/* Panel Desplegable de Estado de Carros para el Comandante (idRadial == "1") */}
         {renderCommanderUnitsStatusPanel()}
 
-        {/* Selector de Compañía Dinámico (Oculto en Cuerpos de 1 sola compañía) */}
+        {/* Selector de Compañía Dinámico con RubberSegment (Oculto en Cuerpos de 1 sola compañía) */}
         {!isSingleCompanyInstitution && canViewAllCompanies ? (
-          <View dataSet={{ rbItem: '1' }} style={styles.companyFilterBar}>
-            {[...institutionCompaniesList.map((c) => c.filterLabel), 'TODAS'].map((comp) => (
-              <TouchableOpacity
-                key={comp}
-                style={[
-                  styles.compFilterBtn,
-                  selectedCompanyFilter === comp && styles.compFilterBtnActive
-                ]}
-                onPress={(e) => {
-                  triggerHaptic('medium');
-                  triggerClickSpark(e);
-                  if (selectedCompanyFilter !== comp) {
-                    setDisponiblesRenderLimit(24);
-                    setSelectedCompanyFilter(comp);
-                  }
-                }}
-              >
-                <Text
-                  style={[
-                    styles.compFilterText,
-                    selectedCompanyFilter === comp && styles.compFilterTextActive
-                  ]}
-                >
-                  {comp}
-                </Text>
-              </TouchableOpacity>
-            ))}
+          <View dataSet={{ rbItem: '1' }} style={{ marginBottom: 12 }}>
+            <RubberSegment
+              options={[
+                ...institutionCompaniesList.map((c) => ({
+                  id: c.filterLabel,
+                  label: c.filterLabel
+                })),
+                { id: 'TODAS', label: 'TODAS' }
+              ]}
+              value={selectedCompanyFilter}
+              onChange={(nextComp) => {
+                triggerHaptic('medium');
+                if (selectedCompanyFilter !== nextComp) {
+                  setDisponiblesRenderLimit(24);
+                  setSelectedCompanyFilter(nextComp);
+                }
+              }}
+              isDarkMode={isDarkMode}
+              isPinkMode={isPinkMode}
+              height={38}
+            />
           </View>
         ) : null}
 
-        {/* Tarjeta Superior En Servicio (0-9) */}
+        {/* Tarjeta Superior En Servicio (0-9) + ContextMeter Proporcional Real */}
         <View
           dataSet={{ rbCard: '1' }}
           style={[
@@ -7523,47 +7997,67 @@ export const MainHomeView = ({
               backgroundColor: glassSurfaceBg,
               borderColor: glassSurfaceBorder,
               padding: 14,
-              minHeight: 68,
+              minHeight: 84,
               marginBottom: 12,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between'
+              gap: 10
             }
           ]}
         >
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Users size={20} color={isDarkMode ? '#4ADE80' : '#15803D'} />
-            <Text
-              style={{
-                color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                fontSize: 15,
-                fontWeight: '900',
-                marginLeft: 8
-              }}
-            >
-              En Servicio (0-9)
-            </Text>
-          </View>
-
           <View
             style={{
-              backgroundColor: isDarkMode ? 'rgba(22, 101, 52, 0.40)' : '#DCFCE7',
-              borderColor: isDarkMode ? 'rgba(74, 222, 128, 0.40)' : 'rgba(22, 163, 74, 0.58)',
-              borderWidth: 1,
-              borderRadius: 12,
-              paddingHorizontal: 12,
-              paddingVertical: 4
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between'
             }}
           >
-            <CountUp
-              to={active09Count}
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              <Users size={20} color={isDarkMode ? '#4ADE80' : '#15803D'} />
+              <Text
+                style={{
+                  color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                  fontSize: 15,
+                  fontWeight: '900',
+                  marginLeft: 8
+                }}
+              >
+                En Servicio (0-9)
+              </Text>
+            </View>
+
+            <View
               style={{
-                color: isDarkMode ? '#4ADE80' : '#14532D',
-                fontSize: 14,
-                fontWeight: '900'
+                backgroundColor: isDarkMode ? 'rgba(22, 101, 52, 0.40)' : '#DCFCE7',
+                borderColor: isDarkMode ? 'rgba(74, 222, 128, 0.40)' : 'rgba(22, 163, 74, 0.58)',
+                borderWidth: 1,
+                borderRadius: 12,
+                paddingHorizontal: 12,
+                paddingVertical: 4
               }}
-            />
+            >
+              <CountUp
+                to={active09Count}
+                suffix={` / ${displayedFirefighters.length}`}
+                style={{
+                  color: isDarkMode ? '#4ADE80' : '#14532D',
+                  fontSize: 13.5,
+                  fontWeight: '900'
+                }}
+              />
+            </View>
           </View>
+
+          <ContextMeter
+            groups={[
+              { id: '09', count: active09Count, status: 'available', label: '0-9 Disp.' },
+              ...(specialStatusCount > 0
+                ? [{ id: 'esp', count: specialStatusCount, status: 'warning', label: 'Permiso/Lic.' }]
+                : []),
+              { id: '08', count: out08Count, status: 'out08', label: '0-8 F/S' }
+            ]}
+            showLabels
+            isDarkMode={isDarkMode}
+            isPinkMode={isPinkMode}
+          />
         </View>
 
         {/* Grilla 3 Columnas idéntica a DisponiblesTab en TabScreens.kt + Versión de App en Teléfono (carga progresiva por scroll) */}
@@ -7603,17 +8097,11 @@ export const MainHomeView = ({
                     { borderColor: st.color }
                   ]}
                 >
-                  {bPhoto ? (
-                    <Image source={{ uri: bPhoto }} style={styles.dispAvatarImg} resizeMode="cover" />
-                  ) : logoUrl ? (
-                    <Image source={{ uri: logoUrl }} style={styles.dispAvatarImg} resizeMode="cover" />
-                  ) : (
-                    <Image
-                      source={require('../../assets/LOGO_SENTINEL.png')}
-                      style={styles.dispAvatarImg}
-                      resizeMode="contain"
-                    />
-                  )}
+                  <CachedAvatarImage
+                    uri={bPhoto}
+                    fallbackUri={logoUrl}
+                    style={styles.dispAvatarImg}
+                  />
                 </View>
 
                 <Text
@@ -7791,16 +8279,10 @@ export const MainHomeView = ({
                   }
                 ]}
               >
-                <Image
-                  source={
-                    userPhotoUri
-                      ? { uri: userPhotoUri }
-                      : logoUrl
-                        ? { uri: logoUrl }
-                        : require('../../assets/LOGO_SENTINEL.png')
-                  }
+                <CachedAvatarImage
+                  uri={userPhotoUri}
+                  fallbackUri={logoUrl}
                   style={styles.shieldAvatar}
-                  resizeMode="cover"
                 />
               </View>
 
@@ -7887,97 +8369,42 @@ export const MainHomeView = ({
                   </View>
                 )
               ) : (
-                <View style={styles.toggle0908Container}>
-                  <TouchableOpacity
-                    style={[
-                      styles.btn0908Base,
-                      is09
-                        ? {
-                            backgroundColor: isDarkMode ? '#00B050' : '#15803D',
-                            borderColor: isDarkMode ? '#00B050' : '#166534'
-                          }
-                        : {
-                            backgroundColor: isDarkMode
-                              ? 'rgba(0, 176, 80, 0.15)'
-                              : 'rgba(21, 128, 61, 0.16)',
-                            borderColor: isDarkMode
-                              ? 'rgba(0, 176, 80, 0.50)'
-                              : 'rgba(21, 128, 61, 0.58)'
-                          }
-                    ]}
-                    onPress={(e) => {
-                      if (inService) return;
-                      triggerHaptic('medium');
-                      triggerClickSpark(e, '#34D399');
-                      if (unlockRestrictedTimerRef.current) {
-                        clearTimeout(unlockRestrictedTimerRef.current);
-                        unlockRestrictedTimerRef.current = null;
-                      }
-                      setUnlockRestrictedToggle(false);
-                      updateStatus('0-9');
-                    }}
-                    disabled={inService}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.btn0908Text,
-                        {
-                          color: is09
-                            ? '#FFFFFF'
-                            : isDarkMode
-                              ? 'rgba(255, 255, 255, 0.60)'
-                              : '#14532D'
-                        }
-                      ]}
-                    >
-                      09
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[
-                      styles.btn0908Base,
-                      is08
-                        ? {
-                            backgroundColor: '#FF3B30',
-                            borderColor: '#FF3B30'
-                          }
-                        : {
-                            backgroundColor: 'rgba(255, 59, 48, 0.15)',
-                            borderColor: 'rgba(255, 59, 48, 0.50)'
-                          }
-                    ]}
-                    onPress={(e) => {
-                      if (inService) return;
-                      triggerHaptic('medium');
-                      triggerClickSpark(e, '#F87171');
-                      if (unlockRestrictedTimerRef.current) {
-                        clearTimeout(unlockRestrictedTimerRef.current);
-                        unlockRestrictedTimerRef.current = null;
-                      }
-                      setUnlockRestrictedToggle(false);
-                      updateStatus('0-8');
-                    }}
-                    disabled={inService}
-                    activeOpacity={0.8}
-                  >
-                    <Text
-                      style={[
-                        styles.btn0908Text,
-                        {
-                          color: is08
-                            ? '#FFFFFF'
-                            : isDarkMode
-                              ? 'rgba(255, 255, 255, 0.60)'
-                              : '#FF3B30'
-                        }
-                      ]}
-                    >
-                      08
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                <RubberSegment
+                  options={[
+                    {
+                      id: '0-9',
+                      label: '09',
+                      activeColor: isDarkMode ? '#00B050' : '#15803D',
+                      idleColor: isDarkMode ? '#4ADE80' : '#14532D',
+                      sparkColor: '#34D399'
+                    },
+                    {
+                      id: '0-8',
+                      label: '08',
+                      activeColor: '#FF3B30',
+                      idleColor: '#F87171',
+                      sparkColor: '#F87171'
+                    }
+                  ]}
+                  value={is09 ? '0-9' : '0-8'}
+                  disabled={inService}
+                  onChange={(nextStatus) => {
+                    if (inService) return;
+                    triggerHaptic('medium');
+                    if (unlockRestrictedTimerRef.current) {
+                      clearTimeout(unlockRestrictedTimerRef.current);
+                      unlockRestrictedTimerRef.current = null;
+                    }
+                    setUnlockRestrictedToggle(false);
+                    updateStatus(nextStatus);
+                  }}
+                  isDarkMode={isDarkMode}
+                  isPinkMode={isPinkMode}
+                  height={34}
+                  borderRadius={11}
+                  fontSize={12}
+                  style={{ width: 98 }}
+                />
               )}
             </View>
           </View>
@@ -8155,7 +8582,25 @@ export const MainHomeView = ({
             handleStartEditOrden(selectedOrdenModal);
           }
         }}
+        canSeeViewers={canSeeWhoViewed}
+        viewersCount={
+          selectedOrdenModal
+            ? extractAlertViewersList(selectedOrdenModal, firefightersList).length
+            : 0
+        }
+        onShowViewers={() => {
+          if (selectedOrdenModal) {
+            setVistosModalItem(selectedOrdenModal);
+          }
+        }}
         onClose={() => setSelectedOrdenModal(null)}
+      />
+
+      {/* MODAL QUIÉNES VIERON (EXCLUSIVO COMANDANCIA Y MODO ADMIN) */}
+      <VistosAlertOrderModal
+        visible={Boolean(vistosModalItem)}
+        item={vistosModalItem}
+        onClose={() => setVistosModalItem(null)}
       />
 
       {/* MODAL DE CHAT OPERACIONAL EN VIVO */}
@@ -8217,6 +8662,67 @@ export const MainHomeView = ({
             }
           ]}
         >
+          {/* Píldora Elástica Deslizante (Rubber / Card Nav) detrás de la pestaña activa */}
+          {Platform.OS === 'web'
+            ? (() => {
+                const visibleTabs = [
+                  'actividad',
+                  'ordenes',
+                  'alertas',
+                  ...(showSciTab ? ['sci'] : []),
+                  'asistencia',
+                  ...(showDisponiblesTab ? ['disponibles'] : [])
+                ];
+                const activeNavIdx = Math.max(0, visibleTabs.indexOf(currentTab));
+                const tabCount = Math.max(1, visibleTabs.length);
+                const navAccent =
+                  currentTab === 'sci'
+                    ? 'linear-gradient(135deg, #0284C7 0%, #0369A1 100%)'
+                    : isPinkMode
+                      ? 'linear-gradient(135deg, #EC4899 0%, #DB2777 100%)'
+                      : 'linear-gradient(135deg, #EF4444 0%, #DC2626 100%)';
+                const navBorder =
+                  currentTab === 'sci'
+                    ? 'rgba(125, 211, 252, 0.55)'
+                    : isPinkMode
+                      ? 'rgba(251, 207, 232, 0.55)'
+                      : 'rgba(254, 202, 202, 0.45)';
+                const navShadow =
+                  currentTab === 'sci'
+                    ? '0 4px 16px rgba(14, 165, 233, 0.42)'
+                    : isPinkMode
+                      ? '0 4px 16px rgba(236, 72, 153, 0.44)'
+                      : '0 4px 16px rgba(239, 68, 68, 0.46)';
+                return (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      bottom: 6,
+                      left: `calc(${(activeNavIdx * 100) / tabCount}% + 5px)`,
+                      width: `calc(${100 / tabCount}% - 10px)`,
+                      transition: 'left 340ms cubic-bezier(0.34, 1.42, 0.64, 1)',
+                      pointerEvents: 'none',
+                      zIndex: 0
+                    }}
+                  >
+                    <div
+                      key={`bnav-pill-${bottomNavStretchTick}`}
+                      className={bottomNavStretchTick > 0 ? 'rb-rubber-stretch' : undefined}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        borderRadius: 18,
+                        background: navAccent,
+                        border: `1px solid ${navBorder}`,
+                        boxShadow: navShadow
+                      }}
+                    />
+                  </div>
+                );
+              })()
+            : null}
+
           {/* 1. Actividad / Despacho */}
           <TouchableOpacity
             style={styles.v2TabTouchArea}
@@ -8234,16 +8740,27 @@ export const MainHomeView = ({
             >
               <Flame
                 size={20}
-                color={currentTab === 'actividad' ? '#F87171' : '#94A3B8'}
-                fill={currentTab === 'actividad' ? '#F87171' : 'transparent'}
+                color={
+                  currentTab === 'actividad'
+                    ? '#FFFFFF'
+                    : isDarkMode
+                      ? '#E2E8F0'
+                      : '#334155'
+                }
+                fill={currentTab === 'actividad' ? '#FFFFFF' : 'transparent'}
               />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.v2TabLabel,
-                  currentTab === 'actividad' && {
-                    color: '#F87171',
-                    fontWeight: '700'
+                  {
+                    color:
+                      currentTab === 'actividad'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#E2E8F0'
+                          : '#334155',
+                    fontWeight: currentTab === 'actividad' ? '900' : '700'
                   }
                 ]}
               >
@@ -8270,11 +8787,24 @@ export const MainHomeView = ({
               <View style={{ position: 'relative' }}>
                 <FileText
                   size={20}
-                  color={currentTab === 'ordenes' ? '#F87171' : '#94A3B8'}
+                  color={
+                    currentTab === 'ordenes'
+                      ? '#FFFFFF'
+                      : isDarkMode
+                        ? '#E2E8F0'
+                        : '#334155'
+                  }
                 />
                 {unreadOrdersCount > 0 ? (
-                  <View style={styles.tabBadgeDot}>
-                    <Text style={styles.tabBadgeText}>{unreadOrdersCount}</Text>
+                  <View
+                    style={[
+                      styles.tabBadgeDot,
+                      { borderColor: isDarkMode ? '#0F172A' : '#FFFFFF' }
+                    ]}
+                  >
+                    <Text style={styles.tabBadgeText}>
+                      {unreadOrdersCount > 99 ? '99+' : unreadOrdersCount}
+                    </Text>
                   </View>
                 ) : null}
               </View>
@@ -8282,9 +8812,14 @@ export const MainHomeView = ({
                 numberOfLines={1}
                 style={[
                   styles.v2TabLabel,
-                  currentTab === 'ordenes' && {
-                    color: '#F87171',
-                    fontWeight: '700'
+                  {
+                    color:
+                      currentTab === 'ordenes'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#E2E8F0'
+                          : '#334155',
+                    fontWeight: currentTab === 'ordenes' ? '900' : '700'
                   }
                 ]}
               >
@@ -8308,25 +8843,25 @@ export const MainHomeView = ({
                 currentTab === 'alertas' && styles.v2TabPillActive
               ]}
             >
-              <View style={{ position: 'relative' }}>
-                <Bell
-                  size={20}
-                  color={currentTab === 'alertas' ? '#F87171' : '#94A3B8'}
-                  fill={currentTab === 'alertas' ? '#F87171' : '#94A3B8'}
-                />
-                {unreadAlertsCount > 0 ? (
-                  <View style={styles.tabBadgeDot}>
-                    <Text style={styles.tabBadgeText}>{unreadAlertsCount}</Text>
-                  </View>
-                ) : null}
-              </View>
+              <BellToggle
+                active={currentTab === 'alertas'}
+                unreadCount={unreadAlertsCount}
+                activeColor="#FFFFFF"
+                idleColor={isDarkMode ? '#E2E8F0' : '#334155'}
+                badgeBorderColor={isDarkMode ? '#0F172A' : '#FFFFFF'}
+              />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.v2TabLabel,
-                  currentTab === 'alertas' && {
-                    color: '#F87171',
-                    fontWeight: '700'
+                  {
+                    color:
+                      currentTab === 'alertas'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#E2E8F0'
+                          : '#334155',
+                    fontWeight: currentTab === 'alertas' ? '900' : '700'
                   }
                 ]}
               >
@@ -8355,11 +8890,18 @@ export const MainHomeView = ({
                 <View style={{ position: 'relative' }}>
                   <Satellite
                     size={20}
-                    color={currentTab === 'sci' ? '#38BDF8' : '#F87171'}
+                    color={currentTab === 'sci' ? '#FFFFFF' : '#38BDF8'}
                   />
                   {sciUnreadCount > 0 ? (
-                    <View style={styles.tabBadgeDot}>
-                      <Text style={styles.tabBadgeText}>{sciUnreadCount}</Text>
+                    <View
+                      style={[
+                        styles.tabBadgeDot,
+                        { borderColor: isDarkMode ? '#0F172A' : '#FFFFFF' }
+                      ]}
+                    >
+                      <Text style={styles.tabBadgeText}>
+                        {sciUnreadCount > 99 ? '99+' : sciUnreadCount}
+                      </Text>
                     </View>
                   ) : null}
                 </View>
@@ -8368,8 +8910,8 @@ export const MainHomeView = ({
                   style={[
                     styles.v2TabLabel,
                     currentTab === 'sci'
-                      ? { color: '#38BDF8', fontWeight: '800' }
-                      : { color: '#F87171', fontWeight: '700' }
+                      ? { color: '#FFFFFF', fontWeight: '900' }
+                      : { color: '#38BDF8', fontWeight: '800' }
                   ]}
                 >
                   Apoyo SCI
@@ -8395,15 +8937,26 @@ export const MainHomeView = ({
             >
               <Calendar
                 size={20}
-                color={currentTab === 'asistencia' ? '#F87171' : '#94A3B8'}
+                color={
+                  currentTab === 'asistencia'
+                    ? '#FFFFFF'
+                    : isDarkMode
+                      ? '#E2E8F0'
+                      : '#334155'
+                }
               />
               <Text
                 numberOfLines={1}
                 style={[
                   styles.v2TabLabel,
-                  currentTab === 'asistencia' && {
-                    color: '#F87171',
-                    fontWeight: '700'
+                  {
+                    color:
+                      currentTab === 'asistencia'
+                        ? '#FFFFFF'
+                        : isDarkMode
+                          ? '#E2E8F0'
+                          : '#334155',
+                    fontWeight: currentTab === 'asistencia' ? '900' : '700'
                   }
                 ]}
               >
@@ -8430,15 +8983,26 @@ export const MainHomeView = ({
               >
                 <Users
                   size={20}
-                  color={currentTab === 'disponibles' ? '#F87171' : '#94A3B8'}
+                  color={
+                    currentTab === 'disponibles'
+                      ? '#FFFFFF'
+                      : isDarkMode
+                        ? '#E2E8F0'
+                        : '#334155'
+                  }
                 />
                 <Text
                   numberOfLines={1}
                   style={[
                     styles.v2TabLabel,
-                    currentTab === 'disponibles' && {
-                      color: '#F87171',
-                      fontWeight: '700'
+                    {
+                      color:
+                        currentTab === 'disponibles'
+                          ? '#FFFFFF'
+                          : isDarkMode
+                            ? '#E2E8F0'
+                            : '#334155',
+                      fontWeight: currentTab === 'disponibles' ? '900' : '700'
                     }
                   ]}
                 >
@@ -8555,7 +9119,7 @@ export const MainHomeView = ({
       {/* ===================================================================== */}
       {/* BANNER URGENTE DE SOLICITUDES 12-10 / 6-6 / ESCALAMIENTO              */}
       {/* ===================================================================== */}
-      {urgentBannerMessage ? (
+      {urgentBannerMessage || globalSwipeToast ? (
         <View
           style={{
             position: 'absolute',
@@ -8563,47 +9127,27 @@ export const MainHomeView = ({
             left: 14,
             right: 14,
             zIndex: 9500,
-            backgroundColor: '#991B1B',
-            borderRadius: 14,
-            borderWidth: 1.5,
-            borderColor: '#FCA5A5',
-            paddingVertical: 12,
-            paddingHorizontal: 14,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            shadowColor: '#000',
-            shadowOffset: { width: 0, height: 8 },
-            shadowOpacity: 0.5,
-            shadowRadius: 12,
-            elevation: 14
+            gap: 8
           }}
         >
-          <Text
-            style={{
-              flex: 1,
-              color: '#FFFFFF',
-              fontSize: 13,
-              fontWeight: '800',
-              marginRight: 10
-            }}
-          >
-            {urgentBannerMessage}
-          </Text>
-          <TouchableOpacity
-            onPress={() => {
-              stopDispatchSound();
-              clearUrgentBanner();
-            }}
-            style={{
-              paddingHorizontal: 10,
-              paddingVertical: 6,
-              borderRadius: 8,
-              backgroundColor: 'rgba(0,0,0,0.35)'
-            }}
-          >
-            <Text style={{ color: '#FCA5A5', fontSize: 11, fontWeight: '800' }}>OK</Text>
-          </TouchableOpacity>
+          {urgentBannerMessage ? (
+            <SwipeToast
+              message={urgentBannerMessage}
+              tone="error"
+              onDismiss={() => {
+                stopDispatchSound();
+                clearUrgentBanner();
+              }}
+            />
+          ) : null}
+          {globalSwipeToast && !urgentBannerMessage ? (
+            <SwipeToast
+              key={globalSwipeToast.id}
+              message={globalSwipeToast.message}
+              tone={globalSwipeToast.tone || 'info'}
+              onDismiss={clearGlobalSwipeToast}
+            />
+          ) : null}
         </View>
       ) : null}
 
@@ -8797,83 +9341,33 @@ export const MainHomeView = ({
 
               {/* LAYER 3: FLOATING BOTTOM ACTION BUTTONS + LOGO SENTINEL ONE (Clean, accessible, raised above navigation bar — ASISTIR #10B981 / NO ASISTIR #180404 con borde rojo) */}
               <View style={{ width: '100%', alignItems: 'center' }}>
-                <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', width: '100%' }}>
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={(e) => {
-                      triggerHaptic('heavy');
-                      triggerClickSpark(e, '#34D399');
-                      stopDispatchSound();
-                      const targetId = fsDispatch.idServicio;
-                      dismissFullscreenDispatch(targetId);
-                      setEmergencyResponse(targetId, 'ASISTO');
-                      if (currentTab !== 'actividad') {
-                        switchTabAnimated('actividad');
-                      }
-                    }}
-                    style={{
-                      flex: 1,
-                      height: 56,
-                      borderRadius: 16,
-                      backgroundColor: '#10B981',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 6 },
-                      shadowOpacity: 0.45,
-                      shadowRadius: 8,
-                      elevation: 8
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: '#FFFFFF',
-                        fontSize: 18,
-                        fontWeight: '900',
-                        letterSpacing: 0.5
-                      }}
-                    >
-                      ASISTIR
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.85}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      stopDispatchSound();
-                      const targetId = fsDispatch.idServicio;
-                      dismissFullscreenDispatch(targetId);
-                      setEmergencyResponse(targetId, 'NO_ASISTO');
-                    }}
-                    style={{
-                      flex: 1,
-                      height: 56,
-                      borderRadius: 16,
-                      backgroundColor: isDarkMode ? 'rgba(24, 4, 4, 0.85)' : '#FEF2F2',
-                      borderWidth: 2,
-                      borderColor: 'rgba(239, 68, 68, 0.90)',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      shadowColor: '#000000',
-                      shadowOffset: { width: 0, height: 6 },
-                      shadowOpacity: 0.35,
-                      shadowRadius: 8,
-                      elevation: 8
-                    }}
-                  >
-                    <Text
-                      style={{
-                        color: isDarkMode ? '#FFFFFF' : '#B91C1C',
-                        fontSize: 17,
-                        fontWeight: '700',
-                        letterSpacing: 0.5
-                      }}
-                    >
-                      NO ASISTIR
-                    </Text>
-                  </TouchableOpacity>
-                </View>
+                <AgentGateActions
+                  size="lg"
+                  showHeader
+                  isDarkMode={isDarkMode}
+                  gateTitle="EMERGENCIA EN CURSO • CONFIRMAR CONCURRENCIA"
+                  approveLabel="ASISTIR"
+                  denyLabel="NO ASISTIR"
+                  onApprove={() => {
+                    triggerHaptic('heavy');
+                    stopDispatchSound();
+                    const targetId = fsDispatch.idServicio;
+                    dismissFullscreenDispatch(targetId);
+                    setEmergencyResponse(targetId, 'ASISTO');
+                    emitSentinelToast(`Asistencia confirmada a ${fsClave}`, 'success');
+                    if (currentTab !== 'actividad') {
+                      switchTabAnimated('actividad');
+                    }
+                  }}
+                  onDeny={() => {
+                    triggerHaptic('medium');
+                    stopDispatchSound();
+                    const targetId = fsDispatch.idServicio;
+                    dismissFullscreenDispatch(targetId);
+                    setEmergencyResponse(targetId, 'NO_ASISTO');
+                    emitSentinelToast(`Registrado: No asiste a ${fsClave}`, 'warning');
+                  }}
+                />
 
                 <Image
                   source={
@@ -8970,7 +9464,7 @@ const styles = StyleSheet.create({
   scrollBodyContent: {
     paddingHorizontal: 14,
     paddingTop: Platform.OS === 'ios' ? 284 : 278,
-    paddingBottom: 136
+    paddingBottom: 184
   },
   v2BrandHeader: {
     alignItems: 'center',
@@ -9567,23 +10061,30 @@ const styles = StyleSheet.create({
     fontWeight: '900'
   },
 
-  // Botón Flotante Circular (+) (TabScreens.kt líneas 543-554)
+  // Botón Flotante Circular (+) — Siempre sobre la barra inferior de navegación y safe-area
   fabRedCircle: {
     position: 'absolute',
     right: 20,
-    bottom: 104,
-    zIndex: 45,
+    bottom:
+      Platform.OS === 'web'
+        ? 'calc(98px + max(12px, var(--sentinel-safe-bottom, env(safe-area-inset-bottom, 12px))))'
+        : Platform.OS === 'ios'
+          ? 118
+          : 114,
+    zIndex: 58,
     width: 56,
     height: 56,
     borderRadius: 28,
     backgroundColor: '#DC2626',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 8,
-    elevation: 14
+    shadowOpacity: 0.45,
+    shadowRadius: 10,
+    elevation: 24
   },
 
   // Barra Inferior de Navegación (BottomNavigationBarView MainScreen.kt líneas 767-948)
@@ -9604,13 +10105,14 @@ const styles = StyleSheet.create({
           : 12
   },
   v2BottomBar: {
+    position: 'relative',
     height: 68,
     borderRadius: 26,
     borderWidth: 1.2,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 4,
+    paddingHorizontal: 0,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.5,
@@ -9627,7 +10129,8 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     alignItems: 'center',
-    justifyContent: 'center'
+    justifyContent: 'center',
+    zIndex: 2
   },
   v2TabPill: {
     minWidth: 0,
@@ -9638,11 +10141,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center'
   },
-  v2TabPillActive: {
-    backgroundColor: 'rgba(239, 68, 68, 0.16)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.35)'
-  },
+  v2TabPillActive:
+    Platform.OS === 'web'
+      ? {}
+      : {
+          backgroundColor: 'rgba(239, 68, 68, 0.16)',
+          borderWidth: 1,
+          borderColor: 'rgba(239, 68, 68, 0.35)'
+        },
   v2TabLabel: {
     fontSize: 9.5,
     color: '#94A3B8',
@@ -9651,18 +10157,21 @@ const styles = StyleSheet.create({
   },
   tabBadgeDot: {
     position: 'absolute',
-    top: -4,
-    right: -8,
+    top: -7,
+    left: 13,
     backgroundColor: '#EF4444',
-    borderRadius: 8,
-    minWidth: 15,
-    height: 15,
-    paddingHorizontal: 3,
+    borderRadius: 99,
+    borderWidth: 1.5,
+    borderColor: '#0F172A',
+    minWidth: 14,
+    height: 14,
+    paddingHorizontal: 3.5,
     alignItems: 'center',
     justifyContent: 'center'
   },
   tabBadgeText: {
-    fontSize: 9,
+    fontSize: 8.5,
+    lineHeight: 10,
     fontWeight: '900',
     color: '#FFFFFF'
   }

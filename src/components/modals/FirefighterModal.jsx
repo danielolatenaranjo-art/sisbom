@@ -18,6 +18,7 @@ import {
 } from "../../shared/sentinelCore";
 import { SENTINEL_ONE_VERSION } from "../../config/version";
 import { AnimatedBlurModal } from "../common/AnimatedBlurModal";
+import { CachedAvatarImage } from "../common/CachedAvatarImage";
 
 // Formato de Teléfono Chileno: +56 9 XXXX XXXX
 function formatChileanPhone(rawPhone) {
@@ -244,16 +245,10 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
             {/* Header del Modal con Foto / Fallback Logo Sentinel */}
             <View style={styles.header}>
               <View style={styles.photoWrapper}>
-                <Image
-                  source={
-                    photoUri
-                      ? { uri: photoUri }
-                      : logoUrl
-                        ? { uri: logoUrl }
-                        : require("../../../assets/LOGO_SENTINEL.png")
-                  }
+                <CachedAvatarImage
+                  uri={photoUri}
+                  fallbackUri={logoUrl}
                   style={styles.photoImage}
-                  resizeMode="cover"
                 />
               </View>
 

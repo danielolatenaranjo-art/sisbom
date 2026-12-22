@@ -147,8 +147,8 @@ export const LoginView = ({ onLoginSuccess }) => {
     if (res.success) {
       try {
         useDispatchStore.getState().init();
-        await useDispatchStore.getState().waitForInitialBootData(2800);
-        await new Promise((r) => setTimeout(r, 50));
+        await useDispatchStore.getState().waitForInitialBootData(15000);
+        await new Promise((r) => setTimeout(r, 60));
       } catch (_) {}
       triggerHaptic('success');
       if (onLoginSuccess) {

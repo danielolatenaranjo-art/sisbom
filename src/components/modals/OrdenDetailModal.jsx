@@ -1,11 +1,20 @@
 import React, { useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Image, Platform } from 'react-native';
-import { FileText, X, Edit3 } from 'lucide-react-native';
+import { FileText, X, Edit3, Eye } from 'lucide-react-native';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { ProgressiveBlurEdge } from '../common/ProgressiveBlurEdge';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
 
-export const OrdenDetailModal = ({ visible, orden: rawOrden, canEdit = false, onEdit = null, onClose }) => {
+export const OrdenDetailModal = ({
+  visible,
+  orden: rawOrden,
+  canEdit = false,
+  onEdit = null,
+  canSeeViewers = false,
+  viewersCount = 0,
+  onShowViewers = null,
+  onClose
+}) => {
   const { clientName, nombreMostrar, comuna, logoUrl } = useLicenseStore();
   const lastOrdenRef = useRef(rawOrden);
   if (rawOrden) {
@@ -57,6 +66,18 @@ export const OrdenDetailModal = ({ visible, orden: rawOrden, canEdit = false, on
           </View>
 
           <View style={styles.topBarActions}>
+            {canSeeViewers && typeof onShowViewers === 'function' ? (
+              <TouchableOpacity
+                onPress={onShowViewers}
+                style={styles.roundViewersBtn}
+                activeOpacity={0.75}
+                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              >
+                <Eye size={15} color="#38BDF8" />
+                <Text style={styles.roundViewersText}>{viewersCount}</Text>
+              </TouchableOpacity>
+            ) : null}
+
             {canEdit && typeof onEdit === 'function' ? (
               <TouchableOpacity
                 onPress={onEdit}
@@ -272,6 +293,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flexShrink: 0
+  },
+  roundViewersBtn: {
+    height: 38,
+    paddingHorizontal: 11,
+    borderRadius: 19,
+    backgroundColor: 'rgba(14, 165, 233, 0.20)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.48)',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    flexShrink: 0
+  },
+  roundViewersText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    color: '#7DD3FC'
   },
   roundEditBtn: {
     width: 38,

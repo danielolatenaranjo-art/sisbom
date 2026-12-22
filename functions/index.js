@@ -1487,22 +1487,46 @@ exports.enviarDespacho = onDocumentWritten({document: "despachos/{dispatchId}", 
   const isClosedAfter = isDispatchClosedState(after);
 
   if (isClosedAfter) {
-    // Si el despacho o pre-despacho acaba de cerrarse o cancelarse, enviar señal background 100% silenciosa
-    // a los iPhones para que cancelen cualquier temporizador local de 60s o banner pendiente sin emitir sonido.
+    // Si el despacho o pre-despacho acaba de cerrarse o cancelarse, enviar señal background silenciosa
+    // tanto a iOS como a Android (con el mismo tag/collapseKey `disp_${dispatchId}` para reemplazar cualquier
+    // push retenido en cola por mala señal y que Android solo vibre con aviso de retardo sin sonar alarma).
     if (wasOpenBefore) {
-      await sendDirectApnsToIosUsers({
-        title: "",
-        body: "",
-        collapseId: `disp_close_${dispatchId}`,
-        ttlSeconds: 180,
-        silentBackgroundOnly: true,
-        respectStatus09ForSound: false,
-        data: {
-          type: "DISPATCH_CLOSED",
-          payloadId: String(dispatchId),
-          dispatchId: String(dispatchId)
-        }
-      });
+      const closedClave = String(after.clave || after.key || (before && (before.clave || before.key)) || "10-0").trim();
+      const closedDir = String(after.direccion || after.lugar || (before && (before.direccion || before.lugar)) || "").trim();
+      const closedUnits = extractUnitsString(after) || (before ? extractUnitsString(before) : "");
+      await Promise.all([
+        sendDirectFcmToAndroidUsers({
+          data: {
+            type: "DISPATCH_CLOSED",
+            payloadId: String(dispatchId),
+            dispatchId: String(dispatchId),
+            idServicio: String(dispatchId),
+            clave: closedClave,
+            key: closedClave,
+            direccion: closedDir,
+            lugar: closedDir,
+            body: closedUnits ? `${closedDir} (${closedUnits})` : (closedDir || "Servicio finalizado"),
+            estado: String(after.estado || "finalizado"),
+            finalizadoAt: String(after.finalizadoAt || Date.now())
+          },
+          priority: "high",
+          ttl: 180000,
+          tag: `disp_${dispatchId}`
+        }).catch(() => {}),
+        sendDirectApnsToIosUsers({
+          title: "",
+          body: "",
+          collapseId: `disp_close_${dispatchId}`,
+          ttlSeconds: 180,
+          silentBackgroundOnly: true,
+          respectStatus09ForSound: false,
+          data: {
+            type: "DISPATCH_CLOSED",
+            payloadId: String(dispatchId),
+            dispatchId: String(dispatchId)
+          }
+        }).catch(() => {})
+      ]);
     }
     return;
   }

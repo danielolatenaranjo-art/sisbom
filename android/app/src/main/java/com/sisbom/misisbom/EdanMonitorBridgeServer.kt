@@ -37,6 +37,7 @@ object EdanMonitorBridgeServer {
     const val EDAN_IM20_HL7_PORT = 9500
     const val EDAN_IM20_CMS_PORT = 9600
     const val LAN_HTTP_PORT = 18740
+    private const val NIBP_MAX_AGE_MS = 20 * 60_000L
 
     val EDAN_LISTEN_PORTS = intArrayOf(2575, 5000, 5510, 5525, 8000, 9000, 9100, 9500, 9600)
 
@@ -60,6 +61,9 @@ object EdanMonitorBridgeServer {
     @Volatile private var latestCriticalAlertReason: String = ""
     @Volatile private var latestCriticalAlertAt: Long = 0L
     @Volatile private var rapidNibpPollUntilMs: Long = 0L
+    @Volatile private var dismissedStalePaSig: String = ""
+    @Volatile private var hasSeenBaselineMonitorFrame: Boolean = false
+    @Volatile private var lastMonitorFrameAt: Long = 0L
     @Volatile private var activeClientsCount: Int = 0
     @Volatile private var lastRtdbPublishAt: Long = 0L
     @Volatile private var lastRtdbSignature: String = ""
@@ -423,8 +427,12 @@ object EdanMonitorBridgeServer {
         var sendingApp = "EDAN"
         var sendingFacility = "IM20"
         var parsedAny = false
+        var sawObxSegment = false
         var nibpUpdatedInFrame = false
         var explicitPamInFrame = false
+        var framePaSist = ""
+        var framePaDiast = ""
+        var framePam = ""
 
         for (seg in segments) {
             if (seg.startsWith("MSH|")) {
@@ -433,38 +441,69 @@ object EdanMonitorBridgeServer {
                 sendingFacility = fields.getOrElse(3) { "IM20" }.ifBlank { "IM20" }
                 msgControlId = fields.getOrElse(9) { "1" }.ifBlank { "1" }
                 hl7Version = fields.getOrElse(11) { "2.6" }.ifBlank { "2.6" }
-                parsedAny = true
             } else if (seg.startsWith("OBX|")) {
+                sawObxSegment = true
                 val fields = seg.split("|")
                 val idComposite = fields.getOrElse(3) { "" }
                 val rawValue = fields.getOrElse(5) { "" }.trim()
                 val rawUnits = fields.getOrElse(6) { "" }.trim().uppercase(Locale.ROOT)
-                if (rawValue.isEmpty() || rawValue.startsWith("-") || rawValue == "---" || rawValue == "--") continue
 
                 val idParts = idComposite.split("^").map { it.trim().uppercase(Locale.ROOT) }
                 val code = idParts.getOrElse(0) { "" }
                 val label = idParts.getOrElse(1) { "" }
                 val combinedKey = "$code|$label"
 
+                val isDisconnectedValue =
+                    rawValue.isEmpty() || rawValue.startsWith("-") || rawValue == "---" || rawValue == "--" || rawValue == "?"
+
+                if (isDisconnectedValue) {
+                    when {
+                        code in setOf("147842", "149530", "149546", "148066", "8867-4", "HR", "PR", "ECG_HR", "SPO2_PR", "PULSE") ||
+                            label in setOf("HR", "PR", "PULSE", "MDC_ECG_HEART_RATE", "MDC_PULS_OXIM_PULS_RATE") ||
+                            combinedKey.contains("HEART_RATE") || combinedKey.contains("PULS_RATE") -> {
+                            latestFc = ""
+                        }
+                        code in setOf("150456", "59408-5", "2708-6", "SPO2", "SP02", "%SPO2") ||
+                            label in setOf("SPO2", "SP02", "%SPO2", "MDC_PULS_OXIM_SAT_O2") ||
+                            combinedKey.contains("SAT_O2") || combinedKey.contains("SPO2") -> {
+                            latestSatO2 = ""
+                        }
+                        code in setOf("151562", "151578", "151594", "9279-1", "RR", "RESP", "AW_RR") ||
+                            label in setOf("RR", "RESP", "AW_RR", "MDC_RESP_RATE", "MDC_TTHOR_RESP_RATE", "MDC_CO2_RESP_RATE") ||
+                            combinedKey.contains("RESP_RATE") -> {
+                            latestFr = ""
+                        }
+                        combinedKey.contains("NIBP") || combinedKey.contains("NONINV") || combinedKey.contains("CUFF") ||
+                            ((combinedKey.contains("PRESS") || combinedKey.contains("NBP")) &&
+                                (combinedKey.contains("SYS") || combinedKey.contains("DIA") || combinedKey.contains("MEAN") || combinedKey.contains("MAP"))) -> {
+                            latestPaSist = ""
+                            latestPaDiast = ""
+                            latestPam = ""
+                            latestNibpAt = 0L
+                        }
+                        (code in setOf("150344", "188420", "8310-5", "TEMP", "TEMP1", "TEMP2", "TEMP_1", "TEMP_2", "T1", "T2", "TRECT", "TSKIN", "TCORE", "TBODY") ||
+                            ((combinedKey.contains("TEMP") || combinedKey.contains("TRECT") || combinedKey.contains("TSKIN")) && !combinedKey.contains("DIFF"))) && code != "TD" -> {
+                            latestTemp = ""
+                        }
+                        code in setOf("151728", "151708", "ETCO2") || combinedKey.contains("ETCO2") || combinedKey.contains("CO2_ET") -> {
+                            latestEtco2 = ""
+                        }
+                    }
+                    continue
+                }
+
                 // Presión compuesta ej. "120/80" o "120/80(93)"
                 if (combinedKey.contains("NIBP") || combinedKey.contains("NONINV") || combinedKey.contains("CUFF")) {
                     val slashMatch = Regex("(\\d{2,3})\\s*/\\s*(\\d{2,3})(?:\\s*\\((\\d{2,3})\\))?").find(rawValue)
                     if (slashMatch != null) {
-                        sanitizeRange(slashMatch.groupValues[1], 25.0, 320.0, 0)?.let {
-                            if (it != latestPaSist) nibpUpdatedInFrame = true
-                            latestPaSist = it
-                        }
-                        sanitizeRange(slashMatch.groupValues[2], 10.0, 240.0, 0)?.let {
-                            if (it != latestPaDiast) nibpUpdatedInFrame = true
-                            latestPaDiast = it
-                        }
+                        sanitizeRange(slashMatch.groupValues[1], 25.0, 320.0, 0)?.let { framePaSist = it }
+                        sanitizeRange(slashMatch.groupValues[2], 10.0, 240.0, 0)?.let { framePaDiast = it }
                         if (slashMatch.groupValues.size > 3 && slashMatch.groupValues[3].isNotEmpty()) {
                             sanitizeRange(slashMatch.groupValues[3], 15.0, 260.0, 0)?.let {
-                                latestPam = it
+                                framePam = it
                                 explicitPamInFrame = true
                             }
                         }
-                        parsedAny = true
                         continue
                     }
                 }
@@ -505,9 +544,7 @@ object EdanMonitorBridgeServer {
                         label in setOf("NIBP_SYS", "NIBP-S", "NSYS", "SYS", "MDC_PRESS_CUFF_SYS", "MDC_PRESS_BLD_NONINV_SYS") ||
                         ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && combinedKey.contains("SYS")) -> {
                         sanitizeRange(rawValue, 25.0, 320.0, 0)?.let {
-                            if (it != latestPaSist) nibpUpdatedInFrame = true
-                            latestPaSist = it
-                            parsedAny = true
+                            framePaSist = it
                         }
                     }
 
@@ -516,9 +553,7 @@ object EdanMonitorBridgeServer {
                         label in setOf("NIBP_DIA", "NIBP-D", "NDIA", "DIA", "MDC_PRESS_CUFF_DIA", "MDC_PRESS_BLD_NONINV_DIA") ||
                         ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && combinedKey.contains("DIA")) -> {
                         sanitizeRange(rawValue, 10.0, 240.0, 0)?.let {
-                            if (it != latestPaDiast) nibpUpdatedInFrame = true
-                            latestPaDiast = it
-                            parsedAny = true
+                            framePaDiast = it
                         }
                     }
 
@@ -527,9 +562,8 @@ object EdanMonitorBridgeServer {
                         label in setOf("NIBP_MAP", "NIBP-M", "MAP", "PAM", "MEAN", "MDC_PRESS_CUFF_MEAN", "MDC_PRESS_BLD_NONINV_MEAN") ||
                         ((combinedKey.contains("PRESS") || combinedKey.contains("NIBP") || combinedKey.contains("NBP")) && (combinedKey.contains("MEAN") || combinedKey.contains("MAP") || combinedKey.contains("PAM"))) -> {
                         sanitizeRange(rawValue, 15.0, 260.0, 0)?.let {
-                            latestPam = it
+                            framePam = it
                             explicitPamInFrame = true
-                            parsedAny = true
                         }
                     }
 
@@ -560,14 +594,94 @@ object EdanMonitorBridgeServer {
             }
         }
 
-        if (parsedAny) {
-            if (!explicitPamInFrame && latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty() && (nibpUpdatedInFrame || latestPam.isEmpty())) {
-                computeMeanArterialPressure(latestPaSist, latestPaDiast)?.let { latestPam = it }
+        val isFirstOrReconnectedMonitorSession =
+            !hasSeenBaselineMonitorFrame || (lastMonitorFrameAt > 0L && (now - lastMonitorFrameAt) > 90_000L)
+        if (sawObxSegment) {
+            hasSeenBaselineMonitorFrame = true
+            lastMonitorFrameAt = now
+        }
+
+        // Evaluar NIBP de la trama evitando arrastrar la presión memorizada en pantalla del EDAN iM20 de pacientes anteriores
+        val hasLiveContinuousSensor =
+            latestFc.isNotEmpty() || latestSatO2.isNotEmpty() || latestFr.isNotEmpty() || latestTemp.isNotEmpty() || latestEtco2.isNotEmpty()
+
+        if (framePaSist.isNotEmpty() && framePaDiast.isNotEmpty()) {
+            val framePaSig = "$framePaSist/$framePaDiast"
+            val isActiveNibpPoll = now < rapidNibpPollUntilMs
+
+            // Si recién conectamos al monitor y ya traía una P/A vieja congelada en pantalla sin haberse pedido "Tomar P/A",
+            // descartarla como memoria previa del monitor hasta que realmente cambie o se dispare una toma nueva.
+            if (isFirstOrReconnectedMonitorSession && !isActiveNibpPoll && latestPaSist.isEmpty()) {
+                dismissedStalePaSig = framePaSig
             }
+
+            // Durante los primeros 22s tras presionar "Tomar P/A" el manguito sigue inflando y el monitor aún muestra la P/A vieja:
+            // mantener ignorada la P/A congelada previa salvo que el valor cambie o hayan pasado >= 22s de medición real.
+            val inflationSettled = isActiveNibpPoll && (rapidNibpPollUntilMs - now) <= 43_000L
+            val isIgnoredStaleCuff =
+                dismissedStalePaSig.isNotEmpty() && framePaSig == dismissedStalePaSig && !inflationSettled
+            if (!isIgnoredStaleCuff) {
+                if (framePaSist != latestPaSist || framePaDiast != latestPaDiast || inflationSettled) {
+                    nibpUpdatedInFrame = true
+                    dismissedStalePaSig = ""
+                    latestNibpAt = now
+                } else if (latestNibpAt <= 0L) {
+                    latestNibpAt = now
+                }
+                if (latestNibpAt > 0L && (now - latestNibpAt) > NIBP_MAX_AGE_MS && !isActiveNibpPoll) {
+                    dismissedStalePaSig = framePaSig
+                    latestPaSist = ""
+                    latestPaDiast = ""
+                    latestPam = ""
+                } else if (!hasLiveContinuousSensor && latestNibpAt > 0L && (now - latestNibpAt) > 5 * 60_000L && !isActiveNibpPoll) {
+                    dismissedStalePaSig = framePaSig
+                    latestPaSist = ""
+                    latestPaDiast = ""
+                    latestPam = ""
+                } else {
+                    latestPaSist = framePaSist
+                    latestPaDiast = framePaDiast
+                    if (explicitPamInFrame && framePam.isNotEmpty()) {
+                        latestPam = framePam
+                    } else {
+                        computeMeanArterialPressure(latestPaSist, latestPaDiast)?.let { latestPam = it }
+                    }
+                    parsedAny = true
+                }
+            }
+        } else if (latestNibpAt > 0L && (now - latestNibpAt) > NIBP_MAX_AGE_MS) {
+            if (latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+                dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+            }
+            latestPaSist = ""
+            latestPaDiast = ""
+            latestPam = ""
+        }
+
+        if (parsedAny) {
             if (remoteIp.isNotEmpty()) latestMonitorIp = remoteIp
-            if (nibpUpdatedInFrame) latestNibpAt = now
             latestUpdatedAt = now
             publishUpdateIfNeeded(context, force = nibpUpdatedInFrame)
+        } else if (sawObxSegment) {
+            // El monitor está encendido en espera pero sin paciente conectado (todos los OBX vacíos o "---"/"-100")
+            if (latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+                dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+            }
+            val hadAnyBefore =
+                latestFc.isNotEmpty() || latestFr.isNotEmpty() || latestSatO2.isNotEmpty() ||
+                    latestPaSist.isNotEmpty() || latestPaDiast.isNotEmpty() || latestTemp.isNotEmpty() || latestUpdatedAt > 0L
+            latestFc = ""
+            latestFr = ""
+            latestSatO2 = ""
+            latestTemp = ""
+            latestEtco2 = ""
+            latestPaSist = ""
+            latestPaDiast = ""
+            latestPam = ""
+            latestUpdatedAt = 0L
+            if (hadAnyBefore) {
+                publishUpdateIfNeeded(context, force = true)
+            }
         }
 
         val tsHl7 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(Date(now))
@@ -927,6 +1041,9 @@ object EdanMonitorBridgeServer {
     fun triggerNibpMeasurementJson(context: Context, explicitHost: String? = null): String {
         val appCtx = context.applicationContext
         val now = System.currentTimeMillis()
+        if (latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+            dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+        }
         rapidNibpPollUntilMs = now + 65_000L
         val ownIp = resolveLocalHotspotOrLanIp()
         val gwIp = resolveConnectedWifiGatewayIp(appCtx)
@@ -1022,6 +1139,46 @@ object EdanMonitorBridgeServer {
         return JSONObject(buildStatusJson(appCtx))
             .put("gatewayNotified", true)
             .toString()
+    }
+
+    fun clearCriticalAndStaleSession(context: Context): String {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val hadCrit = latestCriticalAlertActive
+        val nibpExpired = latestNibpAt > 0L && (now - latestNibpAt) > NIBP_MAX_AGE_MS
+        latestCriticalAlertActive = false
+        latestCriticalAlertReason = ""
+        latestCriticalAlertAt = now
+        if (nibpExpired && latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+            dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+            latestPaSist = ""
+            latestPaDiast = ""
+            latestPam = ""
+        }
+        if (hadCrit || nibpExpired) {
+            publishUpdateIfNeeded(appCtx, force = true)
+        }
+        return buildStatusJson(appCtx)
+    }
+
+    fun dismissCurrentNibpForNewPatient(context: Context): String {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        if (latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+            dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+        }
+        val hadPaOrCrit = latestPaSist.isNotEmpty() || latestPaDiast.isNotEmpty() || latestCriticalAlertActive
+        latestPaSist = ""
+        latestPaDiast = ""
+        latestPam = ""
+        latestNibpAt = 0L
+        latestCriticalAlertActive = false
+        latestCriticalAlertReason = ""
+        latestCriticalAlertAt = now
+        if (hadPaOrCrit) {
+            publishUpdateIfNeeded(appCtx, force = true)
+        }
+        return buildStatusJson(appCtx)
     }
 
     private fun sanitizeRange(raw: String?, min: Double, max: Double, decimals: Int): String? {
@@ -1206,9 +1363,20 @@ object EdanMonitorBridgeServer {
         val prefs = context.getSharedPreferences("SisBomCarPrefs", Context.MODE_PRIVATE)
         val unitId = (prefs.getString("selected_unit_id", "") ?: "").trim().uppercase(Locale.ROOT)
         val now = System.currentTimeMillis()
-        val hasFreshVitals = latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L
+        if (latestNibpAt > 0L && (now - latestNibpAt) > NIBP_MAX_AGE_MS && now >= rapidNibpPollUntilMs) {
+            if (latestPaSist.isNotEmpty() && latestPaDiast.isNotEmpty()) {
+                dismissedStalePaSig = "$latestPaSist/$latestPaDiast"
+            }
+            latestPaSist = ""
+            latestPaDiast = ""
+            latestPam = ""
+        }
+        val hasAnyVitalNow =
+            latestFc.isNotEmpty() || latestFr.isNotEmpty() || latestSatO2.isNotEmpty() ||
+                latestPaSist.isNotEmpty() || latestPaDiast.isNotEmpty() || latestTemp.isNotEmpty() || latestEtco2.isNotEmpty()
+        val hasFreshVitals = hasAnyVitalNow && latestUpdatedAt > 0L && (now - latestUpdatedAt) <= 45_000L
         val tcpLinkAlive = activeClientsCount > 0 || (lastTcpConnectAt > 0L && (now - lastTcpConnectAt) <= 35_000L)
-        val critValid = latestCriticalAlertActive && (latestCriticalAlertAt == 0L || (now - latestCriticalAlertAt) <= 600_000L)
+        val critValid = latestCriticalAlertActive && latestCriticalAlertAt > 0L && (now - latestCriticalAlertAt) <= 300_000L
         val ownIp = resolveLocalHotspotOrLanIp()
         val gwIp = resolveConnectedWifiGatewayIp(context)
         return hashMapOf(

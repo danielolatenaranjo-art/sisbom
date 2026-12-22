@@ -462,6 +462,8 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
 // ============================================================================
 enum IOSDispatchTimeValidator {
     static let maxDispatchAgeMs: Int64 = 5 * 60 * 1000 // 5 minutos máximo (paridad 100% con Android TimeValidation)
+    static let maxSoundAgeMs: Int64 = 2 * 60 * 1000 // 2 minutos máximo para reproducir sirena sin retardo de señal
+    static let maxPushTransitDelayMs: Int64 = 45 * 1000 // > 45s de retardo en tránsito APNs/FCM = mala cobertura
     static let maxLateBannerAgeMs: Int64 = 15 * 60 * 1000 // > 15 min: descartar en silencio absoluto (sin vibrar ni banner)
 
     static func parseEpochMs(_ raw: Any?) -> Int64 {
@@ -541,6 +543,17 @@ enum IOSDispatchTimeValidator {
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         return (nowMs - createdMs) > maxAgeMs
+    }
+
+    static func hasSignalTransitDelay(data: [AnyHashable: Any]) -> Bool {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        for key in ["sentAt", "sentTimestamp", "pushSentAt"] {
+            let sentMs = parseEpochMs(data[key])
+            if sentMs > 1_000_000_000_000 && (nowMs - sentMs) > maxPushTransitDelayMs {
+                return true
+            }
+        }
+        return isTooOld(data: data, maxAgeMs: maxSoundAgeMs)
     }
 
     static func isDispatchClosed(_ data: [AnyHashable: Any]) -> Bool {
@@ -716,6 +729,10 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
 
     var isPlayingAlarm: Bool {
         return audioPlayer?.isPlaying == true
+    }
+
+    var isPlayingEvacuationLoop: Bool {
+        return audioPlayer?.isPlaying == true && lastPlayedSoundKey == "evacuacion"
     }
 
     func isAlarmProtectedFromAutoStop(windowMs: Int64 = 25_000) -> Bool {
@@ -1525,6 +1542,7 @@ final class IOSRealtimeService {
                 let direccion = !rawDir.isEmpty ? rawDir : (estado == "pre-despacho" ? "Pre-despacho en preparación..." : "Ubicación en curso")
 
                 let isLateFiveMin = IOSDispatchTimeValidator.isTooOld(data: cleanData, maxAgeMs: IOSDispatchTimeValidator.maxDispatchAgeMs)
+                let isLateTwoMinSound = IOSDispatchTimeValidator.isTooOld(data: cleanData, maxAgeMs: IOSDispatchTimeValidator.maxSoundAgeMs)
                 let isVeryOld15Min = IOSDispatchTimeValidator.isTooOld(data: cleanData, maxAgeMs: IOSDispatchTimeValidator.maxLateBannerAgeMs)
                 let isSciCommanderSilent = !AppDelegate.stringFromAny(cleanData["idIncidenteSci"]).isEmpty && isCommanderDevice
                 let respondedInDoc = IOSDispatchTimeValidator.hasUserRespondedInDoc(cleanData, userId: myUserId)
@@ -1552,13 +1570,13 @@ final class IOSRealtimeService {
                         if isVeryOld15Min {
                             // Despacho antiguo (> 15 min o sin timestamp): registrar como visto en silencio total
                             IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: docId)
-                        } else if isLateFiveMin {
+                        } else if isLateTwoMinSound {
                             IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: docId)
                             IOSSoundPlayer.shared.vibrateEmergency()
                             if !AppDelegate.isAppInForeground {
                                 self.postLocalBanner(
                                     id: "disp_\(docId)",
-                                    title: "⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA",
+                                    title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
                                     body: "DESPACHO \(clave): \(direccion)",
                                     soundName: nil,
                                     playDefaultIfNil: false,
@@ -1621,12 +1639,12 @@ final class IOSRealtimeService {
                     if !alreadySeenOrPlayed && !isAttending && !hasDeclined {
                         if isVeryOld15Min {
                             IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: docId)
-                        } else if isLateFiveMin {
+                        } else if isLateTwoMinSound {
                             IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: docId)
                             IOSSoundPlayer.shared.vibrateEmergency()
                             self.postLocalBanner(
                                 id: "disp_\(docId)",
-                                title: "⚠️ NOTIFICACIÓN TARDÍA POR MALA COBERTURA TELEFÓNICA",
+                                title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
                                 body: "DESPACHO \(clave): \(direccion)",
                                 soundName: nil,
                                 playDefaultIfNil: false,
@@ -1794,6 +1812,9 @@ final class IOSRealtimeService {
 
             if currentOpenIds.isEmpty {
                 IOSSoundPlayer.shared.cancelAllRepeats()
+                if IOSSoundPlayer.shared.isPlayingAlarm && !IOSSoundPlayer.shared.isPlayingEvacuationLoop {
+                    IOSSoundPlayer.shared.stop()
+                }
                 let curSvc = (defaults.string(forKey: "USER_EN_SERVICIO") ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !curSvc.isEmpty && curSvc != "0" {
                     defaults.set("0", forKey: "USER_EN_SERVICIO")
@@ -2534,6 +2555,48 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         return Firestore.firestore()
     }
 
+    static func verifyLiveDispatchBeforeSound(
+        dispatchId: String,
+        timeoutSec: Double = 2.2,
+        completion: @escaping (_ isClosedOnServer: Bool, _ freshClave: String?) -> Void
+    ) {
+        let cleanId = dispatchId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty, (currentTenantProjectId != nil || FirebaseApp.app() != nil) else {
+            completion(false, nil)
+            return
+        }
+        let lock = NSLock()
+        var didFinish = false
+        let finishOnce: (Bool, String?) -> Void = { closed, clave in
+            lock.lock()
+            let already = didFinish
+            didFinish = true
+            lock.unlock()
+            if !already {
+                DispatchQueue.main.async {
+                    completion(closed, clave)
+                }
+            }
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeoutSec) {
+            finishOnce(false, nil)
+        }
+        activeFirestore().collection("despachos").document(cleanId).getDocument(source: .server) { snap, err in
+            guard err == nil, let snap = snap else {
+                finishOnce(false, nil)
+                return
+            }
+            if !snap.exists {
+                finishOnce(true, nil)
+                return
+            }
+            let raw = snap.data() ?? [:]
+            let isClosed = IOSDispatchTimeValidator.isDispatchClosed(raw)
+            let liveClave = stringFromAny(raw["clave"])
+            finishOnce(isClosed, liveClave.isEmpty ? nil : liveClave)
+        }
+    }
+
     static func centralFirestore() -> Firestore? {
         let appName = "sentinel_central_saas"
         if let existing = FirebaseApp.app(name: appName) {
@@ -2579,6 +2642,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     ) -> Bool {
         Self.shared = self
         Self.isAppInForeground = (application.applicationState != .background)
+        URLCache.shared = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "sentinel_one_url_cache"
+        )
         UIApplication.shared.isIdleTimerDisabled = true
         Self.restoreUserDefaultsFromCachedWebSessionIfNeeded()
         UNUserNotificationCenter.current().delegate = self
@@ -3541,14 +3609,28 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 completionHandler(.noData)
                 return
             }
-            if isLateDispatch {
-                // Si llega tardío (entre 5 y 15 min) y no es repetición: NO sonar sirena, solo vibrar una vez
+            let hasSignalDelay = !isRepeat60s && !isEscalation && IOSDispatchTimeValidator.hasSignalTransitDelay(data: userInfo)
+            if isLateDispatch || hasSignalDelay {
+                // Si llega tardío o con retardo de señal: JAMÁS sonar sirena, solo vibrar y mostrar aviso de retardo
                 if !isRepeat60s {
                     if !payloadId.isEmpty {
                         IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
+                        IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
                     }
                     IOSSoundPlayer.shared.vibrateEmergency()
+                    if !Self.isAppInForeground {
+                        IOSRealtimeService.shared.postLocalBanner(
+                            id: payloadId.isEmpty ? "late_disp_\(Int(Date().timeIntervalSince1970))" : "disp_\(payloadId)",
+                            title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
+                            body: body.isEmpty ? "El despacho \(clave) llegó con retraso por mala cobertura." : body,
+                            soundName: nil,
+                            playDefaultIfNil: false,
+                            userInfo: ["type": "DISPATCH_LATE", "payloadId": payloadId, "clave": clave]
+                        )
+                    }
                 }
+                completionHandler(.newData)
+                return
             } else if Self.isAppInForeground && !isRepeat60s {
                 if !payloadId.isEmpty {
                     IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
@@ -3559,26 +3641,54 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                     Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
                 }
             } else {
-                let shouldPlayNow: Bool
-                if isEscalation {
-                    shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: "esc_\(payloadId)_\(clave)")
-                } else if isRepeat60s {
+                Self.verifyLiveDispatchBeforeSound(dispatchId: payloadId) { isClosedOnServer, freshClave in
+                    if isClosedOnServer {
+                        if !payloadId.isEmpty {
+                            IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
+                            IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [
+                                "disp_\(payloadId)",
+                                "repeat_60s_\(payloadId)",
+                                "disp_rep60_\(payloadId)"
+                            ])
+                        }
+                        IOSSoundPlayer.shared.stop()
+                        IOSSoundPlayer.shared.vibrateEmergency()
+                        IOSRealtimeService.shared.postLocalBanner(
+                            id: payloadId.isEmpty ? "closed_late_\(Int(Date().timeIntervalSince1970))" : "disp_late_\(payloadId)",
+                            title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
+                            body: "El despacho \(clave.isEmpty ? payloadId : clave) llegó cuando el servicio ya había finalizado.",
+                            soundName: nil,
+                            playDefaultIfNil: false,
+                            userInfo: ["type": "DISPATCH_LATE", "payloadId": payloadId, "clave": clave]
+                        )
+                        completionHandler(.newData)
+                        return
+                    }
+                    let shouldPlayNow: Bool
+                    if isEscalation {
+                        shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: "esc_\(payloadId)_\(clave)")
+                    } else if isRepeat60s {
+                        if !payloadId.isEmpty {
+                            IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                        }
+                        shouldPlayNow = IOSSoundPlayer.shared.claimRepeat60sIfNeeded(dispatchId: payloadId)
+                    } else {
+                        shouldPlayNow = IOSSoundPlayer.shared.claimFirstToneIfNeeded(dispatchId: payloadId)
+                    }
+                    let effectiveClave = freshClave ?? (clave.isEmpty ? "despacho" : clave)
+                    if shouldPlayNow {
+                        IOSSoundPlayer.shared.play(nameOrClave: effectiveClave, forceMaxVolume: true)
+                    }
                     if !payloadId.isEmpty {
-                        IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                        if !isRepeat60s && !isEscalation {
+                            IOSSoundPlayer.shared.scheduleRepeat(dispatchId: payloadId, clave: effectiveClave)
+                        }
+                        Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
                     }
-                    shouldPlayNow = IOSSoundPlayer.shared.claimRepeat60sIfNeeded(dispatchId: payloadId)
-                } else {
-                    shouldPlayNow = IOSSoundPlayer.shared.claimFirstToneIfNeeded(dispatchId: payloadId)
+                    completionHandler(.newData)
                 }
-                if shouldPlayNow {
-                    IOSSoundPlayer.shared.play(nameOrClave: clave.isEmpty ? "despacho" : clave, forceMaxVolume: true)
-                }
-                if !payloadId.isEmpty {
-                    if !isRepeat60s && !isEscalation {
-                        IOSSoundPlayer.shared.scheduleRepeat(dispatchId: payloadId, clave: clave)
-                    }
-                    Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
-                }
+                return
             }
         }
         completionHandler(.newData)
@@ -3748,22 +3858,32 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 completionHandler([])
                 return
             }
-            if isLateDispatch {
+            let hasSignalDelay = !isRepeat60s && !isEscalation && !is1210or66 && IOSDispatchTimeValidator.hasSignalTransitDelay(data: userInfo)
+            if isLateDispatch || hasSignalDelay {
                 if isRepeat60s || is1210or66 {
                     completionHandler([])
                     return
                 }
                 if !payloadId.isEmpty {
                     IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
+                    IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
                 }
                 IOSSoundPlayer.shared.vibrateEmergency()
-                completionHandler([.banner, .list])
+                IOSRealtimeService.shared.postLocalBanner(
+                    id: payloadId.isEmpty ? "late_disp_\(Int(Date().timeIntervalSince1970))" : "disp_late_\(payloadId)",
+                    title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
+                    body: body.isEmpty ? "El despacho \(clave) llegó con retraso por mala cobertura." : body,
+                    soundName: nil,
+                    playDefaultIfNil: false,
+                    userInfo: ["type": "DISPATCH_LATE", "payloadId": payloadId, "clave": clave]
+                )
+                completionHandler([])
                 return
             }
-            if !payloadId.isEmpty && (is09 || isEscalation) {
-                Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
-            }
             if Self.isAppInForeground && !isRepeat60s {
+                if !payloadId.isEmpty && (is09 || isEscalation) {
+                    Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
+                }
                 if !payloadId.isEmpty {
                     IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
                 }
@@ -3775,27 +3895,56 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 return
             }
             if is09 || isEscalation {
-                let shouldPlayNow: Bool
-                if is1210or66 {
-                    let reqDedupKey = "push_121066_\(payloadId)_\(IOSDispatchTimeValidator.resolveEpochMs(from: userInfo))"
-                    shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: reqDedupKey)
-                } else if isEscalation {
-                    shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: "esc_\(payloadId)_\(clave)")
-                } else if isRepeat60s {
-                    if !payloadId.isEmpty {
-                        IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                Self.verifyLiveDispatchBeforeSound(dispatchId: payloadId) { isClosedOnServer, freshClave in
+                    if isClosedOnServer {
+                        if !payloadId.isEmpty {
+                            IOSSoundPlayer.shared.markDispatchSeenSilently(dispatchId: payloadId)
+                            IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [
+                                "disp_\(payloadId)",
+                                "repeat_60s_\(payloadId)",
+                                "disp_rep60_\(payloadId)"
+                            ])
+                        }
+                        IOSSoundPlayer.shared.stop()
+                        IOSSoundPlayer.shared.vibrateEmergency()
+                        IOSRealtimeService.shared.postLocalBanner(
+                            id: payloadId.isEmpty ? "closed_late_\(Int(Date().timeIntervalSince1970))" : "disp_late_\(payloadId)",
+                            title: "⚠️ ALERTA CON RETARDO POR MALA SEÑAL",
+                            body: "El despacho \(clave.isEmpty ? payloadId : clave) llegó cuando el servicio ya había finalizado.",
+                            soundName: nil,
+                            playDefaultIfNil: false,
+                            userInfo: ["type": "DISPATCH_LATE", "payloadId": payloadId, "clave": clave]
+                        )
+                        completionHandler([])
+                        return
                     }
-                    shouldPlayNow = IOSSoundPlayer.shared.claimRepeat60sIfNeeded(dispatchId: payloadId)
-                } else {
-                    shouldPlayNow = IOSSoundPlayer.shared.claimFirstToneIfNeeded(dispatchId: payloadId)
+                    if !payloadId.isEmpty {
+                        Self.dispatchNativeIntentToWebView(dispatchId: payloadId, showFullscreen: true)
+                    }
+                    let shouldPlayNow: Bool
+                    if is1210or66 {
+                        let reqDedupKey = "push_121066_\(payloadId)_\(IOSDispatchTimeValidator.resolveEpochMs(from: userInfo))"
+                        shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: reqDedupKey)
+                    } else if isEscalation {
+                        shouldPlayNow = IOSSoundPlayer.shared.claimUnitRequestIfNeeded(reqKey: "esc_\(payloadId)_\(clave)")
+                    } else if isRepeat60s {
+                        if !payloadId.isEmpty {
+                            IOSSoundPlayer.shared.cancelRepeat(for: payloadId)
+                        }
+                        shouldPlayNow = IOSSoundPlayer.shared.claimRepeat60sIfNeeded(dispatchId: payloadId)
+                    } else {
+                        shouldPlayNow = IOSSoundPlayer.shared.claimFirstToneIfNeeded(dispatchId: payloadId)
+                    }
+                    let effectiveClave = freshClave ?? (clave.isEmpty ? "despacho" : clave)
+                    if shouldPlayNow {
+                        IOSSoundPlayer.shared.play(nameOrClave: effectiveClave, forceMaxVolume: true)
+                    }
+                    if !payloadId.isEmpty && !isRepeat60s && !isEscalation && !is1210or66 {
+                        IOSSoundPlayer.shared.scheduleRepeat(dispatchId: payloadId, clave: effectiveClave)
+                    }
+                    completionHandler([.banner, .list])
                 }
-                if shouldPlayNow {
-                    IOSSoundPlayer.shared.play(nameOrClave: clave.isEmpty ? "despacho" : clave, forceMaxVolume: true)
-                }
-                if !payloadId.isEmpty && !isRepeat60s && !isEscalation && !is1210or66 {
-                    IOSSoundPlayer.shared.scheduleRepeat(dispatchId: payloadId, clave: clave)
-                }
-                completionHandler([.banner, .list])
                 return
             }
             // En estado 0-8: solo mostrar banner silencioso, jamás reproducir sonido de notificación
@@ -4119,7 +4268,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = currentSafeInsets()
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.10"
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.11"
 
         let bootJs = """
         (function() {
@@ -4977,7 +5126,7 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         let lastKeychainUid = SentinelKeychain.get("last_user_id") ?? ""
         let lastSessionStr = (!lastKeychainPid.isEmpty && !lastKeychainUid.isEmpty) ? "\(lastKeychainPid):\(lastKeychainUid)" : ""
         let safeInsets = SentinelWebBridge.currentSafeInsets()
-        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.10"
+        let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3.11"
 
         let bootJs = """
         (function() {

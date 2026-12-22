@@ -56,7 +56,7 @@ function persistDisclosureAccepted() {
 export default function App() {
   const { authorized, logoUrl, init: initLicense } = useLicenseStore();
   const { isAuthenticated, isDarkMode, isPinkMode, init: initAuth, logout } = useAuthStore();
-  const { init: initDispatch } = useDispatchStore();
+  const { init: initDispatch, isInitialBootDataReady } = useDispatchStore();
 
   useEffect(() => {
     ensureReactBitsRuntime();
@@ -109,10 +109,10 @@ export default function App() {
         const minWaitPromise = new Promise((r) => setTimeout(r, 850));
         await Promise.all([
           minWaitPromise,
-          useDispatchStore.getState().waitForInitialBootData(4500)
+          useDispatchStore.getState().waitForInitialBootData(20000)
         ]);
         // Permitir que React renderice el Operador Central, emergencias activas, carros y personal en MainHomeView debajo del Loader antes de desvanecerlo
-        await new Promise((r) => setTimeout(r, 65));
+        await new Promise((r) => setTimeout(r, 80));
       } else if (!shouldPlayFirstVideo) {
         const elapsed = Date.now() - startTime;
         const remaining = Math.max(0, 650 - elapsed);
@@ -151,7 +151,7 @@ export default function App() {
 
     initDispatch(false);
 
-    if (isBooting) return;
+    if (isBooting || !isInitialBootDataReady) return;
 
     // Mientras corre la presentación guiada de primera vez, esperar a que finalice para no superponer modales
     if (isGuidedTourActive || !readOnboardingFlagSync(GUIDED_TOUR_SEEN_KEY)) {
@@ -234,7 +234,14 @@ export default function App() {
         window.removeEventListener('sentinelPermissionsChanged', onPermsChanged);
       }
     };
-  }, [authorized, isAuthenticated, isBooting, isGuidedTourActive, tourFinishTick]);
+  }, [authorized, isAuthenticated, isBooting, isInitialBootDataReady, isGuidedTourActive, tourFinishTick]);
+
+  // Si el usuario inicia sesión tras el arranque inicial y aún se están sincronizando carros / operador CAD,
+  // mantener el Loader institucional activo hasta que todas las colecciones estén listas (evita pantallas vacías o sin operador)
+  const isAwaitingPostLoginData = Boolean(
+    !isBooting && authorized && isAuthenticated && !isInitialBootDataReady
+  );
+  const showInstitutionalLoader = Boolean(isBooting || isAwaitingPostLoginData);
 
   const handleIntroVideoComplete = () => {
     setIntroCardReveal(1);
@@ -274,7 +281,7 @@ export default function App() {
   };
 
   const isLightStatusBarActive = Boolean(
-    !isBooting && authorized && isAuthenticated && !isDarkMode && !isPinkMode
+    !showInstitutionalLoader && authorized && isAuthenticated && !isDarkMode && !isPinkMode
   );
 
   useEffect(() => {
@@ -303,7 +310,7 @@ export default function App() {
       <SentinelBackground
         stage={bgStage}
         theme={
-          !isBooting && authorized && isAuthenticated
+          !showInstitutionalLoader && authorized && isAuthenticated
             ? isPinkMode
               ? 'pink'
               : isDarkMode
@@ -338,7 +345,7 @@ export default function App() {
           )
         ) : (
           <MainHomeView
-            isBooting={isBooting}
+            isBooting={showInstitutionalLoader}
             onTourActiveChange={setIsGuidedTourActive}
             onTourFinished={() => setTourFinishTick((n) => n + 1)}
             onLogout={handleFullLogout}
@@ -347,9 +354,9 @@ export default function App() {
       </SentinelBackground>
 
       {/* Loader de inicio con fondo de cenizas, logo del Cuerpo de Bomberos arriba, el circulito centrado y abajo el logo de SENTINEL ONE */}
-      {isBooting ? (
+      {showInstitutionalLoader ? (
         <Animated.View
-          style={[styles.bootLoaderOverlay, { opacity: bootFadeAnim }]}
+          style={[styles.bootLoaderOverlay, { opacity: isAwaitingPostLoginData ? 1 : bootFadeAnim }]}
           pointerEvents="auto"
         >
           {suppressBootSpinner ? null : (
@@ -391,7 +398,7 @@ export default function App() {
 
       {/* Modal Requisito de Google Play: Aviso Destacado de Ubicación y Permisos (Solo post-login) */}
       <LocationDisclosureModal
-        visible={Boolean(!isBooting && authorized && isAuthenticated && locationModalVisible)}
+        visible={Boolean(!showInstitutionalLoader && authorized && isAuthenticated && locationModalVisible)}
         onAccept={handleAcceptLocation}
         onDecline={handleDeclineLocation}
       />
