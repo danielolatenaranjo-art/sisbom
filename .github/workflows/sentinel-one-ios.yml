@@ -51,6 +51,9 @@ jobs:
           if ! command -v xcodegen >/dev/null 2>&1; then
             curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip" && \
             unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen_pkg" && \
+            sudo mkdir -p /usr/local/bin /usr/local/share && \
+            sudo rm -rf /usr/local/share/xcodegen && \
+            sudo cp -R "$RUNNER_TEMP/xcodegen_pkg/xcodegen/share/xcodegen" /usr/local/share/xcodegen && \
             sudo install -m 755 "$RUNNER_TEMP/xcodegen_pkg/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen || \
             brew install xcodegen
           fi

@@ -43,6 +43,9 @@ targets:
       - path: LaunchScreen.storyboard
     settings:
       base:
+        PRODUCT_NAME: SisBom
+        SWIFT_VERSION: "5.0"
+        ALWAYS_SEARCH_USER_PATHS: "NO"
         PRODUCT_BUNDLE_IDENTIFIER: com.misisbom.sisbom.NFR3L3CC3L
         DEVELOPMENT_TEAM: NFR3L3CC3L
         CODE_SIGN_STYLE: Manual
