@@ -3,6 +3,8 @@ import { StatusBar } from 'expo-status-bar';
 import {
   StyleSheet,
   View,
+  Text,
+  TouchableOpacity,
   BackHandler,
   Image,
   Animated,
@@ -53,7 +55,84 @@ function persistDisclosureAccepted() {
   AsyncStorage.setItem(DISCLOSURE_KEY, 'true').catch(() => {});
 }
 
-export default function App() {
+class SentinelRootErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: String(error?.message || error || 'Error inesperado de renderizado')
+    };
+  }
+
+  componentDidCatch(error, info) {
+    console.error('[SENTINEL ONE] Root ErrorBoundary:', error, info?.componentStack || '');
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View
+          style={{
+            flex: 1,
+            backgroundColor: '#060911',
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 24
+          }}
+        >
+          <Text
+            style={{
+              color: '#F8FAFC',
+              fontSize: 16,
+              fontWeight: '800',
+              marginBottom: 8,
+              textAlign: 'center'
+            }}
+          >
+            REINICIANDO INTERFAZ OPERATIVA
+          </Text>
+          <Text
+            style={{
+              color: '#94A3B8',
+              fontSize: 12,
+              marginBottom: 18,
+              textAlign: 'center'
+            }}
+          >
+            {this.state.errorMessage}
+          </Text>
+          <TouchableOpacity
+            onPress={() => {
+              this.setState({ hasError: false, errorMessage: '' });
+              try {
+                if (typeof window !== 'undefined' && window.location?.reload) {
+                  window.location.reload();
+                }
+              } catch (_) {}
+            }}
+            style={{
+              backgroundColor: '#DC2626',
+              paddingHorizontal: 20,
+              paddingVertical: 11,
+              borderRadius: 12
+            }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '800' }}>
+              RECARGAR APLICACIÓN
+            </Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function SentinelOneAppContent() {
   const { authorized, logoUrl, init: initLicense } = useLicenseStore();
   const { isAuthenticated, isDarkMode, isPinkMode, init: initAuth, logout } = useAuthStore();
   const { init: initDispatch, isInitialBootDataReady } = useDispatchStore();
@@ -359,7 +438,7 @@ export default function App() {
           style={[styles.bootLoaderOverlay, { opacity: isAwaitingPostLoginData ? 1 : bootFadeAnim }]}
           pointerEvents="auto"
         >
-          {suppressBootSpinner ? null : (
+          {suppressBootSpinner && isBooting && !authorized ? null : (
           <SentinelBackground stage="login" theme="dark">
             <View style={styles.bootLoaderContainer}>
               {/* Zona Superior: Logo del Cuerpo de Bomberos más arriba */}
@@ -403,6 +482,14 @@ export default function App() {
         onDecline={handleDeclineLocation}
       />
     </View>
+  );
+}
+
+export default function App() {
+  return (
+    <SentinelRootErrorBoundary>
+      <SentinelOneAppContent />
+    </SentinelRootErrorBoundary>
   );
 }
 

@@ -523,6 +523,8 @@ export const MainHomeView = ({
   const [selectedBomberoModal, setSelectedBomberoModal] = useState(null);
   const [selectedAttendanceModal, setSelectedAttendanceModal] = useState(null);
   const [selectedOrdenModal, setSelectedOrdenModal] = useState(null);
+  const [isDispatchRequestModalOpen, setIsDispatchRequestModalOpen] = useState(false);
+  const [vistosModalItem, setVistosModalItem] = useState(null);
   const [chatModalVisible, setChatModalVisible] = useState(false);
   const [createModalMode, setCreateModalMode] = useState(null); // null | 'orden' | 'alerta'
   const [editingAlertOrderItem, setEditingAlertOrderItem] = useState(null);
@@ -1066,8 +1068,6 @@ export const MainHomeView = ({
   const touchMaxAbsDy = useRef(0);
   const touchSwipeTriggered = useRef(false);
   const lastSwipeTs = useRef(0);
-  const [isDispatchRequestModalOpen, setIsDispatchRequestModalOpen] = useState(false);
-  const [vistosModalItem, setVistosModalItem] = useState(null);
   const swipeStateRef = useRef({});
   swipeStateRef.current = {
     currentTab,
