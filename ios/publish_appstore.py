@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.11"
-TARGET_BUILD_NUMBER = "3061"
+TARGET_VERSION = "3.3.13"
+TARGET_BUILD_NUMBER = "3064"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.11:\n"
-    "- Protección anti-alarma tardía por mala cobertura o servicio finalizado (vibración y aviso informativo sin activar sirena).\n"
-    "- Caché local persistente de fotografías de personal disponible para carga instantánea sin redescargas.\n"
-    "- Control de visualizaciones ('Quiénes vieron') en Alertas y Órdenes del Día para Comandancia, mejoras en barra inferior y pre-informe homologado con Central."
+    "SENTINEL V.3.3.13:\n"
+    "- Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en el módulo Médico.\n"
+    "- Mejoras en controles rápidos de disponibilidad operativa (0-9 / 0-8) y apertura segura de portón para personal autorizado.\n"
+    "- Optimización de rendimiento, sincronización en tiempo real y estabilidad general."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -484,9 +484,8 @@ def main():
 
         tf_whats_new = (
             f"SENTINEL V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
-            "Protección anti-alarma tardía en despachos finalizados o con mala señal (solo vibración y aviso sin sirena), "
-            "caché local persistente de fotografías en Disponibles, listado de 'Quiénes vieron' en Alertas y Órdenes del Día, "
-            "ajustes visuales en barra inferior/botón +, pre-informe limpio homologado con LINK/CAD y audio al 100%."
+            "Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en SENTINEL MED, "
+            "mejoras en controles rápidos de estado 0-9 / 0-8 y apertura segura de portón, sincronización en tiempo real y audio operativo al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
         existing_locales = {}
@@ -1101,10 +1100,10 @@ def main():
             print(f"✅ Build {TARGET_BUILD_NUMBER} habilitado en TestFlight (usesNonExemptEncryption=False).")
         return
 
-    # 4A. Retirar únicamente envíos WAITING_FOR_REVIEW si se necesita adjuntar el nuevo build
+    # 4A. Retirar únicamente envíos WAITING_FOR_REVIEW / IN_REVIEW si se necesita adjuntar el nuevo build
     _, waiting_res = api_request(
         "GET",
-        f"/v1/reviewSubmissions?filter[app]={app_id}&filter[state]=WAITING_FOR_REVIEW",
+        f"/v1/reviewSubmissions?filter[app]={app_id}&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW",
         token=token,
     )
     for w_sub in waiting_res.get("data", []):

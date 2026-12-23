@@ -27,7 +27,8 @@ import {
   HeartPulse,
   Crosshair,
   Compass,
-  Sparkles
+  Sparkles,
+  Smartphone
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
@@ -376,6 +377,10 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
     String(liveUser?.puerta ?? '').trim().toUpperCase() === 'SI';
 
   const canOpenDoor = isComandante || isMyCentralTurn || isCentralActive || hasPuertaPermission;
+  const hasAndroidQuickTilesBridge = Boolean(
+    typeof window !== 'undefined' &&
+      typeof window.AndroidApp?.requestAddStatusQuickTile === 'function'
+  );
   const canOpenMed = Boolean(hasMedSystemAccess(liveUser) || hasMedSystemAccess(user));
   const canOpenSci = Boolean(hasSciSystemAccess(liveUser) || hasSciSystemAccess(user));
   const canCloseOp = Boolean(centralOperatorName) && (isComandante || isMyCentralTurn || displayCargo.toUpperCase().includes('OPERADOR'));
@@ -829,6 +834,55 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
                         onSlideComplete={handleOpenDoor}
                       />
                     </View>
+                  ) : null}
+                </>
+              ) : null}
+
+              {/* SECCIÓN 6: BOTONES RÁPIDOS EN CENTRO DE CONTROL DE ANDROID */}
+              {hasAndroidQuickTilesBridge ? (
+                <>
+                  <Text style={styles.sectionTitle}>CENTRO DE CONTROL ANDROID</Text>
+                  <TouchableOpacity
+                    style={[styles.unifiedBtn, unifiedBtnSurface]}
+                    onPress={() => {
+                      triggerHaptic('medium');
+                      try {
+                        window.AndroidApp?.requestAddStatusQuickTile?.();
+                      } catch (_) {}
+                    }}
+                    activeOpacity={0.82}
+                  >
+                    <Smartphone
+                      size={16}
+                      color={isDarkMode ? '#34D399' : '#059669'}
+                      style={styles.btnIconLeft}
+                    />
+                    <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                      AGREGAR BOTÓN 0-9 / 0-8
+                    </Text>
+                  </TouchableOpacity>
+
+                  {canOpenDoor ? (
+                    <TouchableOpacity
+                      style={[styles.unifiedBtn, unifiedBtnSurface, { marginTop: 8 }]}
+                      onPress={() => {
+                        triggerHaptic('medium');
+                        try {
+                          window.AndroidApp?.setGateQuickTileAuthorized?.(true);
+                          window.AndroidApp?.requestAddGateQuickTile?.();
+                        } catch (_) {}
+                      }}
+                      activeOpacity={0.82}
+                    >
+                      <LockOpen
+                        size={16}
+                        color={isDarkMode ? '#38BDF8' : '#0284C7'}
+                        style={styles.btnIconLeft}
+                      />
+                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                        AGREGAR BOTÓN ABRIR PORTÓN
+                      </Text>
+                    </TouchableOpacity>
                   ) : null}
                 </>
               ) : null}

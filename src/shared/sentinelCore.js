@@ -4343,6 +4343,7 @@ export const CORE_ALL_TAB_IDS = [
   'accesos',
   'bitacora',
   'despachos',
+  'informes',
   'victimas',
   'alertas',
   'radio',
@@ -4444,6 +4445,7 @@ export function resolveCoreUserPermissions(personDoc = {}) {
   if (alcanceCore === 'COMANDANCIA' && legacy9.every((m) => allowedTabs.includes(m))) {
     if (!allowedTabs.includes('sos')) allowedTabs = [...allowedTabs, 'sos'];
     if (!allowedTabs.includes('radio')) allowedTabs = [...allowedTabs, 'radio'];
+    if (!allowedTabs.includes('informes')) allowedTabs = [...allowedTabs, 'informes'];
   }
   if (!hasExplicitPestanas) {
     if (allowedTabs.length === 0 && rawAccessFlag) {
@@ -4451,9 +4453,9 @@ export function resolveCoreUserPermissions(personDoc = {}) {
     }
   }
 
-  // En Capitanía nunca corresponden las pestañas Despachos ni Radio CAD (exclusivas de Comandancia)
+  // En Capitanía nunca corresponden las pestañas Despachos, Informe Institucional ni Radio CAD (exclusivas de Comandancia)
   if (alcanceCore === 'CAPITANIA') {
-    allowedTabs = allowedTabs.filter((t) => t !== 'despachos' && t !== 'radio');
+    allowedTabs = allowedTabs.filter((t) => t !== 'despachos' && t !== 'radio' && t !== 'informes');
   }
 
   const hasCoreAccess = Boolean(rawAccessFlag && allowedTabs.length > 0);
@@ -9108,6 +9110,1364 @@ export function extractAlertViewersList(alertOrOrder = {}, personnelList = []) {
     return radA - radB;
   });
 }
+
+// ============================================================================
+// INFORME INSTITUCIONAL DIARIO (20:00 HRS — SENTINEL CAD -> SENTINEL CORE)
+// ============================================================================
+
+export const INSTITUTIONAL_REPORT_SERVICE_KEYS = [
+  '10-0',
+  '10-1',
+  '10-2',
+  '10-3',
+  '10-4',
+  '10-5',
+  '10-6',
+  '10-7',
+  '10-8',
+  '10-9',
+  '10-10',
+  '10-12',
+  '10-30'
+];
+
+function stripAccentsUpper(str = '') {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+}
+
+function compareRadialTokensNatural(aRad = '', bRad = '') {
+  const aClean = String(aRad || '').trim().toUpperCase();
+  const bClean = String(bRad || '').trim().toUpperCase();
+  const aNum = parseInt(aClean.replace(/\D/g, ''), 10);
+  const bNum = parseInt(bClean.replace(/\D/g, ''), 10);
+  const aHas = !isNaN(aNum);
+  const bHas = !isNaN(bNum);
+  if (aHas && bHas && aNum !== bNum) return aNum - bNum;
+  return aClean.localeCompare(bClean, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/**
+ * Clasifica universalmente un registro activo de `personal` en una de las 3 categorías
+ * reglamentarias del Informe Institucional de Cuerpos de Bomberos de Chile:
+ * - `'OFICIAL_GENERAL'` (Comandantes, Superintendente, Vicesuperintendente, Secretario/Tesorero/Intendente General)
+ * - `'OFICIAL_COMPANIA'` (Directores, Capitanes, Tenientes, Ayudantes/Secretarios/Tesoreros/Intendentes de Compañía)
+ * - `'INSPECTOR_AYUDANTE'` (Inspectores de Comandancia, Ayudantes Generales, Ayudantes de Comandancia/Superintendencia)
+ * - `null` (Voluntarios, Maquinistas, Conductores, Honorarios sin cargo de oficialidad, Inactivos)
+ */
+export function classifyInstitutionalOfficerCategory(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') return null;
+
+  const rawAct = personDoc.activo ?? personDoc.ACTIVO ?? personDoc.Activo;
+  if (
+    rawAct === false ||
+    rawAct === 0 ||
+    ['0', 'NO', 'FALSE', 'FALSO', 'INACTIVO', 'BAJA'].includes(String(rawAct ?? '').trim().toUpperCase())
+  ) {
+    return null;
+  }
+
+  const radial = String(personDoc.idRadial ?? personDoc.codigoRadial ?? '').trim().toUpperCase();
+  if (!radial || radial === '0' || radial === 'S/R' || /^C\d+$/.test(radial)) {
+    return null;
+  }
+
+  const cargoNorm = stripAccentsUpper(personDoc.cargo || personDoc.rango || '');
+  const inspNorm = stripAccentsUpper(personDoc.inspector || '');
+
+  // 1. Inspectores o Ayudantes del Cuerpo (Comandancia / Superintendencia / Generales)
+  if (
+    inspNorm ||
+    cargoNorm.includes('INSPECTOR') ||
+    (cargoNorm.includes('AYUDANTE') &&
+      (cargoNorm.includes('GENERAL') ||
+        cargoNorm.includes('COMANDAN') ||
+        cargoNorm.includes('SUPERINTEND') ||
+        cargoNorm.includes('CUERPO')))
+  ) {
+    return 'INSPECTOR_AYUDANTE';
+  }
+
+  // 2. Oficiales Generales
+  if (
+    cargoNorm.includes('COMANDANTE') ||
+    cargoNorm.includes('VICESUPERINTENDENTE') ||
+    cargoNorm.includes('VICE SUPERINTENDENTE') ||
+    cargoNorm.includes('SUPERINTENDENTE') ||
+    cargoNorm.includes('SECRETARIO GENERAL') ||
+    cargoNorm.includes('PROSECRETARIO GENERAL') ||
+    cargoNorm.includes('TESORERO GENERAL') ||
+    cargoNorm.includes('PROTESORERO GENERAL') ||
+    cargoNorm.includes('INTENDENTE GENERAL')
+  ) {
+    return 'OFICIAL_GENERAL';
+  }
+
+  // 3. Oficiales de Compañía
+  if (
+    cargoNorm.includes('DIRECTOR') ||
+    cargoNorm.includes('CAPITAN') ||
+    cargoNorm.includes('TENIENTE') ||
+    cargoNorm.includes('AYUDANTE') ||
+    cargoNorm.includes('SECRETARIO') ||
+    cargoNorm.includes('TESORERO') ||
+    cargoNorm.includes('INTENDENTE')
+  ) {
+    return 'OFICIAL_COMPANIA';
+  }
+
+  return null;
+}
+
+/**
+ * Clasifica el motivo de una salida de material mayor a NO servicio (`10-9` administrativa, `6-14`, `6-15`).
+ */
+export function classifyNonServiceSalidaMotivo(bitacoraItem = {}) {
+  const clave = String(bitacoraItem?.clave || bitacoraItem?.key || '').trim().toUpperCase();
+  const rawMotivo = String(
+    bitacoraItem?.preinforme ||
+      bitacoraItem?.preinformeUnidad ||
+      bitacoraItem?.observacion ||
+      bitacoraItem?.observaciones ||
+      bitacoraItem?.informe63 ||
+      ''
+  ).trim();
+  const rawDir = String(bitacoraItem?.direccion || bitacoraItem?.lugar || '').trim();
+  const combined = stripAccentsUpper(`${clave} ${rawMotivo} ${rawDir}`);
+
+  if (clave === '6-14' || /\b6-?14\b|COMBUSTIBLE|PETROLEO|BENCINA|COPEC|SHELL|ARAMCO|PETROBRAS/.test(combined)) {
+    return { categoria: '6-14', motivoLimpio: rawMotivo.toUpperCase() || '6-14 CARGA DE COMBUSTIBLE' };
+  }
+  if (clave === '6-15' || /\b6-?15\b|TALLER|MANTENCI|MECANIC|REVISION\s*TECNICA|HOSPITAL|CESFAM|POSTA/.test(combined)) {
+    return { categoria: '6-15', motivoLimpio: rawMotivo.toUpperCase() || '6-15 TRASLADO / TALLER' };
+  }
+  if (/COMANDAN/.test(combined)) {
+    return {
+      categoria: 'TRAMITES_COMANDANCIA',
+      motivoLimpio: rawMotivo.toUpperCase() || 'TRÁMITES DE COMANDANCIA'
+    };
+  }
+  if (/SUPERINTEND|SUOERINTEND|INTENDENC/.test(combined)) {
+    return {
+      categoria: 'TRAMITES_SUPERINTENDENCIA',
+      motivoLimpio: rawMotivo.toUpperCase() || 'TRÁMITES DE SUPERINTENDENCIA'
+    };
+  }
+  if (/COMPANIA|\bCIA\b|CUARTEL/.test(combined)) {
+    return {
+      categoria: 'TRAMITES_COMPANIA',
+      motivoLimpio: rawMotivo.toUpperCase() || 'TRÁMITES DE COMPAÑÍA'
+    };
+  }
+  return {
+    categoria: 'OTRO',
+    motivoLimpio: (rawMotivo || rawDir || 'SALIDA ADMINISTRATIVA 10-9').toUpperCase()
+  };
+}
+
+export function formatInstitutionalReportLongDateEs(dateIso = '') {
+  const m = String(dateIso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const dt = m
+    ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0)
+    : new Date();
+  const dayNames = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
+  const monthNames = [
+    'ENERO',
+    'FEBRERO',
+    'MARZO',
+    'ABRIL',
+    'MAYO',
+    'JUNIO',
+    'JULIO',
+    'AGOSTO',
+    'SEPTIEMBRE',
+    'OCTUBRE',
+    'NOVIEMBRE',
+    'DICIEMBRE'
+  ];
+  return `${dayNames[dt.getDay()]} ${String(dt.getDate()).padStart(2, '0')} DE ${monthNames[dt.getMonth()]} DE ${dt.getFullYear()}`;
+}
+
+function extractBaseEmergencyKey(rawClave = '') {
+  const clean = String(rawClave || '').trim().toUpperCase();
+  if (!clean) return '';
+  if (clean.startsWith('10-12')) return '10-12';
+  const m = clean.match(/^(10-\d+|9-0)/);
+  if (m) return m[1];
+  const basePart = clean.split(/[\s./xX-]+/).filter(Boolean);
+  if (basePart.length >= 2 && (basePart[0] === '10' || basePart[0] === '9')) {
+    return `${basePart[0]}-${basePart[1]}`;
+  }
+  return clean;
+}
+
+/**
+ * Calcula automáticamente todas las secciones del Informe Institucional Diario (20:00 hrs)
+ * a partir de los vehículos, personal, despachos y bitácoras de la institución activa.
+ */
+export function computeInstitutionalDailyReport({
+  dateIso = '',
+  referenceTimestamp = Date.now(),
+  vehicles = [],
+  personnel = [],
+  activeServices = [],
+  historicalServices = [],
+  bitacoraList = [],
+  previousReports = [],
+  institutionName = '',
+  operador = null,
+  equiposFueraServicio = [],
+  observacionCentral = ''
+} = {}) {
+  const resolvedIso =
+    /^\d{4}-\d{2}-\d{2}$/.test(String(dateIso || '').trim())
+      ? String(dateIso).trim()
+      : getLocalISODateString(new Date(referenceTimestamp || Date.now()));
+  const [yr, mo, dy] = resolvedIso.split('-').map((n) => parseInt(n, 10));
+
+  const dayStartMs = new Date(yr, mo - 1, dy, 0, 0, 0, 0).getTime();
+  const dayEndMs = new Date(yr, mo - 1, dy, 23, 59, 59, 999).getTime();
+  // Ventana nocturna desde las 20:00 hrs del día anterior para no perder emergencias ocurridas tras el cierre 0-0 anterior
+  const prevNight20Ms = new Date(yr, mo - 1, dy - 1, 20, 0, 0, 0).getTime();
+
+  const alreadyReportedServices = new Set();
+  const alreadyReportedSalidas = new Set();
+  (Array.isArray(previousReports) ? previousReports : []).forEach((rep) => {
+    const repIso = String(rep?.fechaIso || rep?.idInforme || '').trim();
+    if (!repIso || repIso === resolvedIso) return;
+    (Array.isArray(rep?.idsServiciosIncluidos) ? rep.idsServiciosIncluidos : []).forEach((id) => {
+      if (id) alreadyReportedServices.add(String(id).trim());
+    });
+    (Array.isArray(rep?.idsSalidasIncluidas) ? rep.idsSalidasIncluidas : []).forEach((id) => {
+      if (id) alreadyReportedSalidas.add(String(id).trim());
+    });
+  });
+
+  const isTimestampInReportWindow = (ts, targetDateStr = '', alreadyIncluded = false) => {
+    if (alreadyIncluded) return false;
+    const numTs = Number(ts || 0);
+    if (numTs > 100000000000) {
+      return numTs >= prevNight20Ms && numTs <= dayEndMs;
+    }
+    if (targetDateStr) {
+      const targetDdmmyyyy = `${String(dy).padStart(2, '0')}-${String(mo).padStart(2, '0')}-${yr}`;
+      const normD = formatEpochToDDMMYYYY(targetDateStr) || String(targetDateStr).trim();
+      return normD === targetDdmmyyyy || normD === resolvedIso;
+    }
+    return false;
+  };
+
+  // 1. Catálogo ordenado de unidades de la institución
+  const sortedVehicles = [...(Array.isArray(vehicles) ? vehicles : [])]
+    .filter((v) => v && String(v.idCarro || v.id || '').trim())
+    .sort((a, b) => compareVehicleIdsCanonical(a.idCarro || a.id, b.idCarro || b.id));
+
+  const unitIdsCatalog = [];
+  const unitCompanyById = new Map();
+  const seenUnitNorm = new Set();
+  sortedVehicles.forEach((v) => {
+    const rawId = String(v.idCarro || v.id || '').trim().toUpperCase();
+    const normKey = rawId.replace(/-/g, '');
+    if (!rawId || seenUnitNorm.has(normKey)) return;
+    seenUnitNorm.add(normKey);
+    unitIdsCatalog.push(rawId);
+    unitCompanyById.set(rawId, resolveCompanyFromVehicleId(rawId, v.compania));
+  });
+
+  const resolveCanonicalCarroId = (carroRaw = '') => {
+    const clean = String(carroRaw || '').trim().toUpperCase();
+    if (!clean) return '';
+    const norm = clean.replace(/-/g, '');
+    const match = unitIdsCatalog.find((u) => u.replace(/-/g, '') === norm);
+    return match || clean;
+  };
+
+  // 2. Despachos (Servicios de Emergencia) dentro de la jornada
+  const allServicesMap = new Map();
+  [...(Array.isArray(historicalServices) ? historicalServices : []), ...(Array.isArray(activeServices) ? activeServices : [])].forEach(
+    (svc) => {
+      if (!svc || typeof svc !== 'object') return;
+      const idServicio = String(svc.idServicio || svc.id || '').trim();
+      if (!idServicio || idServicio === 'draft-session') return;
+      const est = String(svc.estado || '').trim().toLowerCase();
+      const hasUnits =
+        (Array.isArray(svc.units) && svc.units.length > 0) ||
+        (svc.unidades && typeof svc.unidades === 'object' && Object.keys(svc.unidades).length > 0);
+      // Ignorar borradores de pre-despacho cancelados sin unidades
+      if ((est === 'pre-despacho' && !hasUnits) || ((est === 'finalizado' || est === 'finalizada') && !hasUnits && !svc.h67)) {
+        return;
+      }
+      const ts =
+        parseToEpochMs(svc.createdAt) ||
+        parseToEpochMs(svc.timestamp) ||
+        parseToEpochMs(svc.h67) ||
+        0;
+      if (!isTimestampInReportWindow(ts, svc.fechaDespacho || svc.fecha, alreadyReportedServices.has(idServicio))) {
+        return;
+      }
+      allServicesMap.set(idServicio, {
+        idServicio,
+        timestamp: ts || dayStartMs,
+        clave: String(svc.clave || svc.key || '').trim().toUpperCase(),
+        claveApoyo: String(svc.claveApoyo || '').trim().toUpperCase(),
+        direccion: String(svc.direccion || svc.location || '').trim().toUpperCase(),
+        unidadesSet: new Set(
+          [
+            ...(Array.isArray(svc.units) ? svc.units.map((u) => resolveCanonicalCarroId(u?.name || u?.idCarro)) : []),
+            ...(svc.unidades && typeof svc.unidades === 'object'
+              ? Object.keys(svc.unidades).map((k) => resolveCanonicalCarroId(k))
+              : [])
+          ].filter(Boolean)
+        )
+      });
+    }
+  );
+
+  // 3. Bitácoras (Salidas a Servicio vs. Salidas a No Servicio) dentro de la jornada
+  const serviceExitsByCarro = new Map();
+  const nonServiceExitsByCarro = new Map();
+  unitIdsCatalog.forEach((uId) => {
+    serviceExitsByCarro.set(uId, 0);
+    nonServiceExitsByCarro.set(uId, 0);
+  });
+
+  const nonServiceMotivos = {
+    c614: 0,
+    c615: 0,
+    tramitesComandancia: 0,
+    tramitesSuperintendencia: 0,
+    tramitesCompania: 0,
+    otrosCount: 0,
+    otrosMap: new Map()
+  };
+  const detalleSalidasNoServicio = [];
+  const idsSalidasIncluidas = [];
+  const seenBitacoraIds = new Set();
+  const countedServiceUnitPairs = new Set();
+
+  (Array.isArray(bitacoraList) ? bitacoraList : []).forEach((rawBit) => {
+    if (!rawBit || typeof rawBit !== 'object') return;
+    const idSalida = String(rawBit.idSalida || rawBit.id || '').trim();
+    if (idSalida && seenBitacoraIds.has(idSalida)) return;
+    if (idSalida) seenBitacoraIds.add(idSalida);
+
+    const carro = resolveCanonicalCarroId(rawBit.carro || rawBit.idCarro);
+    if (!carro) return;
+
+    const ts60 =
+      parseToEpochMs(rawBit.tiempos?.h60) ||
+      parseToEpochMs(rawBit.h60) ||
+      parseToEpochMs(rawBit.epoch60) ||
+      parseToEpochMs(rawBit.timestamp) ||
+      parseToEpochMs(rawBit._metaTimestamp) ||
+      0;
+    const dateHint = rawBit.fechaBase || rawBit.fecha60 || rawBit.fecha || '';
+
+    if (!isTimestampInReportWindow(ts60, dateHint, idSalida && alreadyReportedSalidas.has(idSalida))) {
+      return;
+    }
+
+    if (idSalida) idsSalidasIncluidas.push(idSalida);
+
+    const idServicio = String(rawBit.idServicio || '').trim();
+    const clave = String(rawBit.clave || rawBit.key || '').trim().toUpperCase();
+    const isNonServiceSpecial =
+      !idServicio || clave === '6-14' || clave === '6-15';
+
+    if (!isNonServiceSpecial) {
+      serviceExitsByCarro.set(carro, (serviceExitsByCarro.get(carro) || 0) + 1);
+      countedServiceUnitPairs.add(`${idServicio}|${carro}`);
+      if (!allServicesMap.has(idServicio)) {
+        allServicesMap.set(idServicio, {
+          idServicio,
+          timestamp: ts60 || dayStartMs,
+          clave: clave || '10-0',
+          claveApoyo: String(rawBit.claveApoyo || '').trim().toUpperCase(),
+          direccion: String(rawBit.direccion || rawBit.lugar || '').trim().toUpperCase(),
+          unidadesSet: new Set([carro])
+        });
+      } else {
+        allServicesMap.get(idServicio).unidadesSet.add(carro);
+      }
+    } else {
+      nonServiceExitsByCarro.set(carro, (nonServiceExitsByCarro.get(carro) || 0) + 1);
+      const { categoria, motivoLimpio } = classifyNonServiceSalidaMotivo(rawBit);
+      if (categoria === '6-14') nonServiceMotivos.c614 += 1;
+      else if (categoria === '6-15') nonServiceMotivos.c615 += 1;
+      else if (categoria === 'TRAMITES_COMANDANCIA') nonServiceMotivos.tramitesComandancia += 1;
+      else if (categoria === 'TRAMITES_SUPERINTENDENCIA') nonServiceMotivos.tramitesSuperintendencia += 1;
+      else if (categoria === 'TRAMITES_COMPANIA') nonServiceMotivos.tramitesCompania += 1;
+      else {
+        nonServiceMotivos.otrosCount += 1;
+        nonServiceMotivos.otrosMap.set(
+          motivoLimpio,
+          (nonServiceMotivos.otrosMap.get(motivoLimpio) || 0) + 1
+        );
+      }
+
+      detalleSalidasNoServicio.push({
+        idSalida: idSalida || `SAL-${detalleSalidasNoServicio.length + 1}`,
+        timestamp: ts60 || dayStartMs,
+        hora: ts60 ? formatEpochToHHMM(ts60) : '--:--',
+        carro,
+        compania: unitCompanyById.get(carro) || resolveCompanyFromVehicleId(carro),
+        clave: clave || '10-9',
+        direccion: String(rawBit.direccion || rawBit.lugar || '').trim().toUpperCase(),
+        motivo: motivoLimpio,
+        categoriaMotivo: categoria
+      });
+    }
+  });
+
+  // Si algún despacho activo/histórico tiene unidades asignadas cuya bitácora aún no estaba en bitacoraList local, contabilizarlas sin duplicar
+  allServicesMap.forEach((svc) => {
+    svc.unidadesSet.forEach((carro) => {
+      const pairKey = `${svc.idServicio}|${carro}`;
+      if (!countedServiceUnitPairs.has(pairKey)) {
+        countedServiceUnitPairs.add(pairKey);
+        serviceExitsByCarro.set(carro, (serviceExitsByCarro.get(carro) || 0) + 1);
+      }
+    });
+  });
+
+  // Contabilizar tipos de servicio (10-0 .. 10-30)
+  const tiposServicio = {};
+  INSTITUTIONAL_REPORT_SERVICE_KEYS.forEach((k) => {
+    tiposServicio[k] = 0;
+  });
+  const otrosTiposMap = new Map();
+  const detalleServicios = Array.from(allServicesMap.values())
+    .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0))
+    .map((svc) => {
+      const baseKey = extractBaseEmergencyKey(svc.clave);
+      if (baseKey in tiposServicio) {
+        tiposServicio[baseKey] += 1;
+      } else if (baseKey) {
+        otrosTiposMap.set(baseKey, (otrosTiposMap.get(baseKey) || 0) + 1);
+      }
+      const displayClave =
+        baseKey === '10-12' && svc.claveApoyo
+          ? formatSupport1012Key(svc.claveApoyo)
+          : svc.clave || baseKey || 'SERVICIO';
+      return {
+        idServicio: svc.idServicio,
+        timestamp: svc.timestamp,
+        hora: svc.timestamp ? formatEpochToHHMM(svc.timestamp) : '--:--',
+        clave: displayClave,
+        claveBase: baseKey,
+        direccion: svc.direccion || 'SIN DIRECCIÓN',
+        unidades: Array.from(svc.unidadesSet).sort(compareVehicleIdsCanonical)
+      };
+    });
+
+  detalleSalidasNoServicio.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+
+  const buildUnitCountArray = (countsMap) => {
+    const allIds = Array.from(new Set([...unitIdsCatalog, ...Array.from(countsMap.keys())])).sort(
+      compareVehicleIdsCanonical
+    );
+    return allIds.map((idCarro) => ({
+      idCarro,
+      compania: unitCompanyById.get(idCarro) || resolveCompanyFromVehicleId(idCarro),
+      salidas: Number(countsMap.get(idCarro) || 0)
+    }));
+  };
+
+  const unidadesServicioConteo = buildUnitCountArray(serviceExitsByCarro);
+  const totalSalidasServicioUnidades = unidadesServicioConteo.reduce((acc, u) => acc + u.salidas, 0);
+  const totalServicios = detalleServicios.length;
+
+  const unidadesNoServicioConteo = buildUnitCountArray(nonServiceExitsByCarro);
+  const totalSalidasNoServicio = unidadesNoServicioConteo.reduce((acc, u) => acc + u.salidas, 0);
+
+  // 4. Unidades y Equipos Fuera de Servicio (0-8) al momento del informe
+  const unidades08 = sortedVehicles
+    .filter((v) => {
+      const est = String(v.estado ?? '').trim().toUpperCase();
+      return est === '0-8' || est === '0' || est === 'FUERA DE SERVICIO';
+    })
+    .map((v) => {
+      const idCarro = String(v.idCarro || v.id || '').trim().toUpperCase();
+      return {
+        idCarro,
+        compania: resolveCompanyFromVehicleId(idCarro, v.compania),
+        motivo: String(v.motivo08 || v.observacion || v.notas || 'MANTENCIÓN / FUERA DE SERVICIO')
+          .trim()
+          .toUpperCase()
+      };
+    });
+
+  const cleanEquipos08 = (Array.isArray(equiposFueraServicio) ? equiposFueraServicio : [])
+    .map((eq) =>
+      typeof eq === 'string'
+        ? { nombre: eq.trim().toUpperCase(), motivo: '0-8 FUERA DE SERVICIO' }
+        : {
+            nombre: String(eq?.nombre || '').trim().toUpperCase(),
+            motivo: String(eq?.motivo || '0-8 FUERA DE SERVICIO').trim().toUpperCase()
+          }
+    )
+    .filter((eq) => Boolean(eq.nombre));
+
+  // 5. Oficiales e Inspectores / Ayudantes Fuera de Servicio (Estado != 0-9)
+  const oficialesGenerales = [];
+  const oficialesCompania = [];
+  const inspectoresAyudantes = [];
+  const catalogoOficiales = {
+    oficialesGenerales: [],
+    oficialesCompania: [],
+    inspectoresAyudantes: []
+  };
+
+  (Array.isArray(personnel) ? personnel : []).forEach((p) => {
+    const cat = classifyInstitutionalOfficerCategory(p);
+    if (!cat) return;
+
+    const idRadial = String(p.idRadial ?? p.codigoRadial ?? '').trim().toUpperCase();
+    const rawNombre = String(p.nombreBombero || p.nombre || `${p.nombres || ''} ${p.apellidos || ''}`).trim();
+    const cargo = String(p.cargo || p.inspector || 'OFICIAL').trim().toUpperCase();
+    const compania = parseInt(String(p.compania ?? '1').replace(/\D/g, ''), 10) || 1;
+    const rawEst = String(p.estadoBase || p.estado || '0-9').trim().toUpperCase();
+    const isAvailable09 =
+      rawEst === '0-9' || rawEst === '1' || rawEst === 'DISPONIBLE' || rawEst === 'EN CUARTEL';
+
+    const entry = {
+      idRegistro: String(p.idRegistro || p.id || '').trim(),
+      idRadial,
+      nombre: rawNombre.toUpperCase(),
+      shortName: formatShortPersonName(rawNombre).toUpperCase(),
+      cargo,
+      inspector: String(p.inspector || '').trim().toUpperCase(),
+      compania,
+      estado: isAvailable09 ? '0-9' : rawEst || '0-8',
+      motivo: String(p.motivoLicencia || '').trim().toUpperCase()
+    };
+
+    if (cat === 'OFICIAL_GENERAL') {
+      catalogoOficiales.oficialesGenerales.push(entry);
+      if (!isAvailable09) oficialesGenerales.push(entry);
+    } else if (cat === 'OFICIAL_COMPANIA') {
+      catalogoOficiales.oficialesCompania.push(entry);
+      if (!isAvailable09) oficialesCompania.push(entry);
+    } else if (cat === 'INSPECTOR_AYUDANTE') {
+      catalogoOficiales.inspectoresAyudantes.push(entry);
+      if (!isAvailable09) inspectoresAyudantes.push(entry);
+    }
+  });
+
+  const sortOfficers = (arr) => arr.sort((a, b) => compareRadialTokensNatural(a.idRadial, b.idRadial));
+  sortOfficers(oficialesGenerales);
+  sortOfficers(oficialesCompania);
+  sortOfficers(inspectoresAyudantes);
+  sortOfficers(catalogoOficiales.oficialesGenerales);
+  sortOfficers(catalogoOficiales.oficialesCompania);
+  sortOfficers(catalogoOficiales.inspectoresAyudantes);
+
+  const instTitle = formatCanonicalInstitutionTitle(institutionName || 'CUERPO DE BOMBEROS');
+  const fechaLarga = formatInstitutionalReportLongDateEs(resolvedIso);
+  const mensajeCierreRadial = `LA CENTRAL DE ALARMAS DEL ${instTitle}, FINALIZA INFORME INSTITUCIONAL CORRESPONDIENTE AL DÍA ${fechaLarga}, QUEDANDO ESTA CENTRAL CON CLAVE 0-0, SOLO LLAMADAS DE EMERGENCIAS.`;
+
+  const opObj = {
+    idRegistro: String(operador?.idRegistro || operador?.id || '').trim(),
+    idRadial: String(operador?.idRadial || '').trim(),
+    nombre: String(operador?.nombreBombero || operador?.nombre || 'CENTRAL DE ALARMAS').trim().toUpperCase()
+  };
+
+  return {
+    idInforme: resolvedIso,
+    fechaIso: resolvedIso,
+    fechaLarga,
+    timestamp: Number(referenceTimestamp || Date.now()),
+    ventanaInicioTimestamp: prevNight20Ms,
+    ventanaFinTimestamp: Number(referenceTimestamp || Date.now()),
+    operador: opObj,
+    claveCentralCierre: '0-0',
+    salidaServicio: {
+      noSeRegistra: totalServicios === 0 && totalSalidasServicioUnidades === 0,
+      totalSalidasUnidades: totalSalidasServicioUnidades,
+      totalServicios,
+      unidadesConteo: unidadesServicioConteo,
+      tiposServicio,
+      otrosTipos: Array.from(otrosTiposMap.entries()).map(([clave, cantidad]) => ({ clave, cantidad })),
+      detalleServicios
+    },
+    salidaNoServicio: {
+      noSeRegistra: totalSalidasNoServicio === 0,
+      totalSalidas: totalSalidasNoServicio,
+      unidadesConteo: unidadesNoServicioConteo,
+      motivos: {
+        c614: nonServiceMotivos.c614,
+        c615: nonServiceMotivos.c615,
+        tramitesComandancia: nonServiceMotivos.tramitesComandancia,
+        tramitesSuperintendencia: nonServiceMotivos.tramitesSuperintendencia,
+        tramitesCompania: nonServiceMotivos.tramitesCompania,
+        otrosCount: nonServiceMotivos.otrosCount,
+        otrosDetalle: Array.from(nonServiceMotivos.otrosMap.entries()).map(([motivo, cantidad]) => ({
+          motivo,
+          cantidad
+        }))
+      },
+      detalleSalidas: detalleSalidasNoServicio
+    },
+    unidadesFueraServicio: {
+      noSeRegistra: unidades08.length === 0 && cleanEquipos08.length === 0,
+      unidades: unidades08,
+      equipos: cleanEquipos08
+    },
+    oficialesFueraServicio: {
+      oficialesGenerales,
+      oficialesCompania,
+      inspectoresAyudantes
+    },
+    catalogoOficiales,
+    idsServiciosIncluidos: Array.from(allServicesMap.keys()),
+    idsSalidasIncluidas,
+    observacionCentral: String(observacionCentral || '').trim().toUpperCase(),
+    mensajeCierreRadial
+  };
+}
+
+/**
+ * Construye el documento canónico listo para guardar en `informes_institucionales/{fechaIso}`.
+ */
+export function buildCanonicalInstitutionalReportDoc(raw = {}) {
+  const nowMs = Date.now();
+  const fechaIso =
+    /^\d{4}-\d{2}-\d{2}$/.test(String(raw.fechaIso || raw.idInforme || '').trim())
+      ? String(raw.fechaIso || raw.idInforme).trim()
+      : getLocalISODateString(new Date(raw.timestamp || nowMs));
+
+  const cleanOfficerEntry = (o = {}) => ({
+    idRegistro: String(o.idRegistro || '').trim(),
+    idRadial: String(o.idRadial || '').trim().toUpperCase(),
+    nombre: String(o.nombre || '').trim().toUpperCase(),
+    shortName: String(o.shortName || formatShortPersonName(o.nombre || '')).trim().toUpperCase(),
+    cargo: String(o.cargo || '').trim().toUpperCase(),
+    compania: Number(o.compania || 1) || 1,
+    estado: String(o.estado || '0-8').trim().toUpperCase(),
+    motivo: String(o.motivo || '').trim().toUpperCase()
+  });
+
+  const tiposServicio = {};
+  INSTITUTIONAL_REPORT_SERVICE_KEYS.forEach((k) => {
+    tiposServicio[k] = Number(raw.salidaServicio?.tiposServicio?.[k] || 0) || 0;
+  });
+
+  return {
+    idInforme: fechaIso,
+    fechaIso,
+    timestamp: Number(raw.timestamp || nowMs),
+    ventanaInicioTimestamp: Number(raw.ventanaInicioTimestamp || nowMs),
+    ventanaFinTimestamp: Number(raw.ventanaFinTimestamp || raw.timestamp || nowMs),
+    operador: {
+      idRegistro: String(raw.operador?.idRegistro || '').trim(),
+      idRadial: String(raw.operador?.idRadial || '').trim().toUpperCase(),
+      nombre: String(raw.operador?.nombre || 'CENTRAL DE ALARMAS').trim().toUpperCase()
+    },
+    claveCentralCierre: String(raw.claveCentralCierre || '0-0').trim().toUpperCase(),
+    salidaServicio: {
+      noSeRegistra: Boolean(raw.salidaServicio?.noSeRegistra),
+      totalSalidasUnidades: Number(raw.salidaServicio?.totalSalidasUnidades || 0) || 0,
+      totalServicios: Number(raw.salidaServicio?.totalServicios || 0) || 0,
+      unidadesConteo: (Array.isArray(raw.salidaServicio?.unidadesConteo)
+        ? raw.salidaServicio.unidadesConteo
+        : []
+      ).map((u) => ({
+        idCarro: String(u?.idCarro || '').trim().toUpperCase(),
+        compania: Number(u?.compania || 1) || 1,
+        salidas: Number(u?.salidas || 0) || 0
+      })),
+      tiposServicio,
+      otrosTipos: (Array.isArray(raw.salidaServicio?.otrosTipos) ? raw.salidaServicio.otrosTipos : []).map(
+        (x) => ({
+          clave: String(x?.clave || '').trim().toUpperCase(),
+          cantidad: Number(x?.cantidad || 0) || 0
+        })
+      ),
+      detalleServicios: (Array.isArray(raw.salidaServicio?.detalleServicios)
+        ? raw.salidaServicio.detalleServicios
+        : []
+      ).map((s) => ({
+        idServicio: String(s?.idServicio || '').trim(),
+        timestamp: Number(s?.timestamp || 0) || 0,
+        clave: String(s?.clave || '').trim().toUpperCase(),
+        direccion: String(s?.direccion || '').trim().toUpperCase(),
+        unidades: (Array.isArray(s?.unidades) ? s.unidades : []).map((u) =>
+          String(u || '').trim().toUpperCase()
+        )
+      }))
+    },
+    salidaNoServicio: {
+      noSeRegistra: Boolean(raw.salidaNoServicio?.noSeRegistra),
+      totalSalidas: Number(raw.salidaNoServicio?.totalSalidas || 0) || 0,
+      unidadesConteo: (Array.isArray(raw.salidaNoServicio?.unidadesConteo)
+        ? raw.salidaNoServicio.unidadesConteo
+        : []
+      ).map((u) => ({
+        idCarro: String(u?.idCarro || '').trim().toUpperCase(),
+        compania: Number(u?.compania || 1) || 1,
+        salidas: Number(u?.salidas || 0) || 0
+      })),
+      motivos: {
+        c614: Number(raw.salidaNoServicio?.motivos?.c614 || 0) || 0,
+        c615: Number(raw.salidaNoServicio?.motivos?.c615 || 0) || 0,
+        tramitesComandancia: Number(raw.salidaNoServicio?.motivos?.tramitesComandancia || 0) || 0,
+        tramitesSuperintendencia: Number(raw.salidaNoServicio?.motivos?.tramitesSuperintendencia || 0) || 0,
+        tramitesCompania: Number(raw.salidaNoServicio?.motivos?.tramitesCompania || 0) || 0,
+        otrosCount: Number(raw.salidaNoServicio?.motivos?.otrosCount || 0) || 0,
+        otrosDetalle: (Array.isArray(raw.salidaNoServicio?.motivos?.otrosDetalle)
+          ? raw.salidaNoServicio.motivos.otrosDetalle
+          : []
+        ).map((m) => ({
+          motivo: String(m?.motivo || '').trim().toUpperCase(),
+          cantidad: Number(m?.cantidad || 0) || 0
+        }))
+      },
+      detalleSalidas: (Array.isArray(raw.salidaNoServicio?.detalleSalidas)
+        ? raw.salidaNoServicio.detalleSalidas
+        : []
+      ).map((d) => ({
+        idSalida: String(d?.idSalida || '').trim(),
+        timestamp: Number(d?.timestamp || 0) || 0,
+        carro: String(d?.carro || '').trim().toUpperCase(),
+        clave: String(d?.clave || '10-9').trim().toUpperCase(),
+        direccion: String(d?.direccion || '').trim().toUpperCase(),
+        motivo: String(d?.motivo || '').trim().toUpperCase(),
+        categoriaMotivo: String(d?.categoriaMotivo || 'OTRO').trim().toUpperCase()
+      }))
+    },
+    unidadesFueraServicio: {
+      noSeRegistra: Boolean(raw.unidadesFueraServicio?.noSeRegistra),
+      unidades: (Array.isArray(raw.unidadesFueraServicio?.unidades)
+        ? raw.unidadesFueraServicio.unidades
+        : []
+      ).map((u) => ({
+        idCarro: String(u?.idCarro || '').trim().toUpperCase(),
+        compania: Number(u?.compania || 1) || 1,
+        motivo: String(u?.motivo || '').trim().toUpperCase()
+      })),
+      equipos: (Array.isArray(raw.unidadesFueraServicio?.equipos)
+        ? raw.unidadesFueraServicio.equipos
+        : []
+      ).map((eq) => ({
+        nombre: String(eq?.nombre || '').trim().toUpperCase(),
+        motivo: String(eq?.motivo || '').trim().toUpperCase()
+      }))
+    },
+    oficialesFueraServicio: {
+      oficialesGenerales: (Array.isArray(raw.oficialesFueraServicio?.oficialesGenerales)
+        ? raw.oficialesFueraServicio.oficialesGenerales
+        : []
+      ).map(cleanOfficerEntry),
+      oficialesCompania: (Array.isArray(raw.oficialesFueraServicio?.oficialesCompania)
+        ? raw.oficialesFueraServicio.oficialesCompania
+        : []
+      ).map(cleanOfficerEntry),
+      inspectoresAyudantes: (Array.isArray(raw.oficialesFueraServicio?.inspectoresAyudantes)
+        ? raw.oficialesFueraServicio.inspectoresAyudantes
+        : []
+      ).map(cleanOfficerEntry)
+    },
+    idsServiciosIncluidos: (Array.isArray(raw.idsServiciosIncluidos) ? raw.idsServiciosIncluidos : [])
+      .map((s) => String(s || '').trim())
+      .filter(Boolean),
+    idsSalidasIncluidas: (Array.isArray(raw.idsSalidasIncluidas) ? raw.idsSalidasIncluidas : [])
+      .map((s) => String(s || '').trim())
+      .filter(Boolean),
+    observacionCentral: String(raw.observacionCentral || '').trim().toUpperCase(),
+    mensajeCierreRadial: String(raw.mensajeCierreRadial || '').trim().toUpperCase(),
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+/**
+ * Normalizador Dual-Read para documentos de `informes_institucionales`.
+ */
+export function normalizeInstitutionalReportDoc(docId, raw = {}) {
+  if (!raw || typeof raw !== 'object') return null;
+  const canonical = buildCanonicalInstitutionalReportDoc({
+    ...raw,
+    idInforme: raw.idInforme || docId,
+    fechaIso: raw.fechaIso || docId,
+    _metaTimestamp: raw._metaTimestamp || raw.timestamp || 0
+  });
+  return {
+    ...canonical,
+    id: String(docId || canonical.idInforme),
+    fechaLarga: formatInstitutionalReportLongDateEs(canonical.fechaIso),
+    fechaFormateada: formatEpochToDDMMYYYY(canonical.timestamp) || canonical.fechaIso,
+    horaFormateada: formatEpochToHHMM(canonical.timestamp) || '20:00'
+  };
+}
+
+/**
+ * Genera el HTML A4 oficial de alta legibilidad para descargar / imprimir el Informe Institucional
+ * tanto desde SENTINEL CAD (botón superior izquierdo "Descargar") como desde SENTINEL CORE.
+ */
+export function buildInstitutionalReportOfficialHtml(reportDoc = {}, { institutionName = '', logoUrl = '' } = {}) {
+  const rep = normalizeInstitutionalReportDoc(reportDoc?.idInforme || reportDoc?.fechaIso || '', reportDoc) || {};
+  const instTitle = formatCanonicalInstitutionTitle(institutionName || 'CUERPO DE BOMBEROS');
+  const esc = (s) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const resolvedLogo = logoUrl || (typeof window !== 'undefined' ? `${window.location.origin}/Logo.png` : '/Logo.png');
+  const serv = rep.salidaServicio || {};
+  const noServ = rep.salidaNoServicio || {};
+  const u08 = rep.unidadesFueraServicio || {};
+  const off = rep.oficialesFueraServicio || {};
+
+  const renderUnitChips = (list = [], highlightPositive = true) => {
+    if (!Array.isArray(list) || list.length === 0) {
+      return '<span class="empty-pill">SIN UNIDADES REGISTRADAS</span>';
+    }
+    return list
+      .map((u) => {
+        const count = Number(u.salidas || 0);
+        const active = highlightPositive && count > 0;
+        return `<div class="unit-chip ${active ? 'active' : ''}">
+          <span class="u-name">${esc(u.idCarro)}</span>
+          <span class="u-val">${count}</span>
+        </div>`;
+      })
+      .join('');
+  };
+
+  const serviceKeysHtml = INSTITUTIONAL_REPORT_SERVICE_KEYS.map((k) => {
+    const val = Number(serv.tiposServicio?.[k] || 0);
+    return `<div class="unit-chip ${val > 0 ? 'active-red' : ''}">
+      <span class="u-name">${esc(k)}</span>
+      <span class="u-val">${val}</span>
+    </div>`;
+  }).join('');
+
+  const renderOfficersList = (arr = []) => {
+    if (!Array.isArray(arr) || arr.length === 0) {
+      return '<div class="no-reg-box">NO SE REGISTRA (TODOS 0-9 EN SERVICIO)</div>';
+    }
+    return `<div class="officers-grid">${arr
+      .map(
+        (o) => `<div class="officer-pill">
+          <span class="o-rad">${esc(o.idRadial)}</span>
+          <span class="o-info"><b>${esc(o.cargo)}</b> • ${esc(o.shortName || o.nombre)}</span>
+          <span class="o-st">${esc(o.estado)}${o.motivo ? ` (${esc(o.motivo)})` : ''}</span>
+        </div>`
+      )
+      .join('')}</div>`;
+  };
+
+  const motivos = noServ.motivos || {};
+  const otrosMotivosHtml =
+    Array.isArray(motivos.otrosDetalle) && motivos.otrosDetalle.length > 0
+      ? motivos.otrosDetalle
+          .map((m) => `<span class="motive-extra">${esc(m.motivo)}: <b>${Number(m.cantidad || 0)}</b></span>`)
+          .join(' ')
+      : '';
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Informe_Institucional_${esc(rep.fechaIso)}</title>
+<style>
+  @page { size: A4 portrait; margin: 9mm 11mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { margin: 0; padding: 0; background: #ffffff; color: #0f172a; font-family: 'Segoe UI', Roboto, Arial, sans-serif; font-size: 10px; line-height: 1.35; }
+  .header { display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #991b1b; padding-bottom: 8px; margin-bottom: 10px; }
+  .header-left { display: flex; align-items: center; gap: 11px; }
+  .logo { width: 52px; height: 52px; object-fit: contain; }
+  .inst-title { font-size: 14px; font-weight: 900; color: #0f172a; letter-spacing: -0.2px; margin: 0; text-transform: uppercase; }
+  .doc-sub { font-size: 10.5px; font-weight: 800; color: #991b1b; margin-top: 2px; text-transform: uppercase; letter-spacing: 0.4px; }
+  .header-right { text-align: right; }
+  .folio { font-size: 11px; font-weight: 900; color: #0f172a; font-family: Consolas, monospace; }
+  .badge { display: inline-block; margin-top: 3px; background: #991b1b; color: #ffffff; font-size: 8.5px; font-weight: 800; padding: 2px 8px; border-radius: 99px; letter-spacing: 0.5px; }
+  .meta-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-bottom: 10px; }
+  .meta-card { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 7px; padding: 6px 8px; }
+  .meta-lbl { font-size: 8px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; }
+  .meta-val { font-size: 10.5px; font-weight: 900; color: #0f172a; margin-top: 1px; }
+  .sec { border: 1px solid #cbd5e1; border-radius: 8px; margin-bottom: 9px; overflow: hidden; }
+  .sec-hd { background: #0f172a; color: #ffffff; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.4px; }
+  .sec-badge-ok { background: #16a34a; color: #ffffff; padding: 1.5px 7px; border-radius: 99px; font-size: 8px; font-weight: 900; }
+  .sec-badge-warn { background: #dc2626; color: #ffffff; padding: 1.5px 7px; border-radius: 99px; font-size: 8px; font-weight: 900; }
+  .sec-body { padding: 8px 10px; background: #ffffff; }
+  .sub-lbl { font-size: 8.5px; font-weight: 800; color: #475569; text-transform: uppercase; margin-bottom: 5px; letter-spacing: 0.3px; }
+  .chips-wrap { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+  .unit-chip { display: inline-flex; align-items: center; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #f8fafc; }
+  .unit-chip .u-name { padding: 3px 6px; font-weight: 800; font-size: 9px; color: #334155; font-family: Consolas, monospace; }
+  .unit-chip .u-val { padding: 3px 6px; background: #e2e8f0; font-weight: 900; font-size: 9px; color: #0f172a; font-family: Consolas, monospace; min-width: 20px; text-align: center; }
+  .unit-chip.active { border-color: #2563eb; background: #eff6ff; }
+  .unit-chip.active .u-name { color: #1e40af; }
+  .unit-chip.active .u-val { background: #2563eb; color: #ffffff; }
+  .unit-chip.active-red { border-color: #dc2626; background: #fef2f2; }
+  .unit-chip.active-red .u-name { color: #991b1b; }
+  .unit-chip.active-red .u-val { background: #dc2626; color: #ffffff; }
+  .motivos-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 4px; }
+  .motivo-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px 6px; background: #f8fafc; display: flex; align-items: center; justify-content: space-between; font-size: 8.5px; font-weight: 800; }
+  .motivo-box.has { border-color: #d97706; background: #fffbeb; color: #92400e; }
+  .motive-extra { display: inline-block; margin-top: 5px; margin-right: 5px; padding: 2.5px 7px; border-radius: 5px; background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a; font-size: 8.5px; font-weight: 700; }
+  .mini-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 8.5px; }
+  .mini-table th { background: #f1f5f9; color: #334155; text-align: left; padding: 3.5px 6px; border: 1px solid #cbd5e1; font-weight: 800; text-transform: uppercase; }
+  .mini-table td { padding: 3.5px 6px; border: 1px solid #cbd5e1; color: #0f172a; }
+  .no-reg-box { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; font-weight: 800; font-size: 8.5px; padding: 4px 8px; border-radius: 6px; display: inline-block; }
+  .officers-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+  .officer-pill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #fca5a5; background: #fef2f2; border-radius: 6px; padding: 3px 7px; font-size: 8.5px; }
+  .officer-pill .o-rad { background: #dc2626; color: #ffffff; font-weight: 900; padding: 1px 5px; border-radius: 4px; font-family: Consolas, monospace; }
+  .officer-pill .o-st { color: #991b1b; font-weight: 900; }
+  .officer-group { margin-bottom: 6px; }
+  .officer-group:last-child { margin-bottom: 0; }
+  .closing-box { margin-top: 10px; border: 2px solid #991b1b; background: #fef2f2; border-radius: 8px; padding: 8px 11px; text-align: center; font-weight: 900; font-size: 9.5px; color: #7f1d1d; text-transform: uppercase; letter-spacing: 0.3px; }
+  .footer { margin-top: 10px; padding-top: 6px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; font-size: 8px; color: #64748b; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-left">
+      <img class="logo" src="${esc(resolvedLogo)}" alt="Escudo" onerror="this.style.display='none'" />
+      <div>
+        <h1 class="inst-title">${esc(instTitle)}</h1>
+        <div class="doc-sub">INFORME INSTITUCIONAL DIARIO • CENTRAL DE ALARMAS</div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="folio">FOLIO INF-${esc(rep.fechaIso)}</div>
+      <span class="badge">CLAVE DE CIERRE ${esc(rep.claveCentralCierre || '0-0')}</span>
+    </div>
+  </div>
+
+  <div class="meta-bar">
+    <div class="meta-card">
+      <div class="meta-lbl">Correspondiente al Día</div>
+      <div class="meta-val">${esc(rep.fechaLarga)}</div>
+    </div>
+    <div class="meta-card">
+      <div class="meta-lbl">Hora de Emisión</div>
+      <div class="meta-val">${esc(rep.horaFormateada)} HRS</div>
+    </div>
+    <div class="meta-card">
+      <div class="meta-lbl">Operador Central</div>
+      <div class="meta-val">${esc(rep.operador?.idRadial ? `[${rep.operador.idRadial}] ` : '')}${esc(rep.operador?.nombre || 'CENTRAL')}</div>
+    </div>
+    <div class="meta-card">
+      <div class="meta-lbl">Resumen Operativo</div>
+      <div class="meta-val">${Number(serv.totalServicios || 0)} Serv. • ${Number(noServ.totalSalidas || 0)} No Serv.</div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-hd">
+      <span>1. Salida de Material Mayor a Servicio y Tipo de Servicio</span>
+      <span class="${serv.noSeRegistra ? 'sec-badge-ok' : 'sec-badge-warn'}">
+        ${serv.noSeRegistra ? 'NO SE REGISTRA' : `${serv.totalServicios} SERVICIO(S) • ${serv.totalSalidasUnidades} SALIDA(S)`}
+      </span>
+    </div>
+    <div class="sec-body">
+      <div class="sub-lbl">Salidas por Unidad a Emergencia</div>
+      <div class="chips-wrap">${renderUnitChips(serv.unidadesConteo, true)}</div>
+      <div class="sub-lbl" style="margin-top:6px;">Tipo de Servicio (Claves Radiales)</div>
+      <div class="chips-wrap" style="margin-bottom:0;">${serviceKeysHtml}</div>
+      ${
+        Array.isArray(serv.detalleServicios) && serv.detalleServicios.length > 0
+          ? `<table class="mini-table">
+              <thead><tr><th style="width:14%;">Servicio</th><th style="width:10%;">Hora</th><th style="width:14%;">Clave</th><th style="width:40%;">Dirección / Lugar</th><th style="width:22%;">Unidades</th></tr></thead>
+              <tbody>
+                ${serv.detalleServicios
+                  .map(
+                    (s) => `<tr>
+                      <td><b>${esc(s.idServicio)}</b></td>
+                      <td>${esc(formatEpochToHHMM(s.timestamp) || '--:--')}</td>
+                      <td><b>${esc(s.clave)}</b></td>
+                      <td>${esc(s.direccion)}</td>
+                      <td>${esc((s.unidades || []).join(', ') || '-')}</td>
+                    </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>`
+          : ''
+      }
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-hd">
+      <span>2. Salida de Material Mayor a No Servicio y Motivo</span>
+      <span class="${noServ.noSeRegistra ? 'sec-badge-ok' : 'sec-badge-warn'}">
+        ${noServ.noSeRegistra ? 'NO SE REGISTRA' : `${noServ.totalSalidas} SALIDA(S) REGISTRADA(S)`}
+      </span>
+    </div>
+    <div class="sec-body">
+      <div class="sub-lbl">Salidas por Unidad a No Servicio</div>
+      <div class="chips-wrap">${renderUnitChips(noServ.unidadesConteo, true)}</div>
+      <div class="sub-lbl" style="margin-top:6px;">Desglose por Motivo</div>
+      <div class="motivos-grid">
+        <div class="motivo-box ${motivos.c614 > 0 ? 'has' : ''}"><span>6-14 Combustible</span><b>${Number(motivos.c614 || 0)}</b></div>
+        <div class="motivo-box ${motivos.c615 > 0 ? 'has' : ''}"><span>6-15 Taller/Trasl.</span><b>${Number(motivos.c615 || 0)}</b></div>
+        <div class="motivo-box ${motivos.tramitesComandancia > 0 ? 'has' : ''}"><span>Trám. Comandancia</span><b>${Number(motivos.tramitesComandancia || 0)}</b></div>
+        <div class="motivo-box ${motivos.tramitesSuperintendencia > 0 ? 'has' : ''}"><span>Trám. Superintend.</span><b>${Number(motivos.tramitesSuperintendencia || 0)}</b></div>
+        <div class="motivo-box ${motivos.tramitesCompania > 0 ? 'has' : ''}"><span>Trám. Compañía</span><b>${Number(motivos.tramitesCompania || 0)}</b></div>
+      </div>
+      ${otrosMotivosHtml ? `<div>${otrosMotivosHtml}</div>` : ''}
+      ${
+        Array.isArray(noServ.detalleSalidas) && noServ.detalleSalidas.length > 0
+          ? `<table class="mini-table">
+              <thead><tr><th style="width:12%;">Hora</th><th style="width:12%;">Unidad</th><th style="width:12%;">Clave</th><th style="width:32%;">Destino</th><th style="width:32%;">Motivo / Actividad</th></tr></thead>
+              <tbody>
+                ${noServ.detalleSalidas
+                  .map(
+                    (d) => `<tr>
+                      <td>${esc(formatEpochToHHMM(d.timestamp) || '--:--')}</td>
+                      <td><b>${esc(d.carro)}</b></td>
+                      <td>${esc(d.clave)}</td>
+                      <td>${esc(d.direccion || '-')}</td>
+                      <td><b>${esc(d.motivo || '-')}</b></td>
+                    </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>`
+          : ''
+      }
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-hd">
+      <span>3. Unidades y Equipos Fuera de Servicio (0-8)</span>
+      <span class="${u08.noSeRegistra ? 'sec-badge-ok' : 'sec-badge-warn'}">
+        ${u08.noSeRegistra ? 'NO SE REGISTRA' : `${(u08.unidades?.length || 0) + (u08.equipos?.length || 0)} EN CLAVE 0-8`}
+      </span>
+    </div>
+    <div class="sec-body">
+      ${
+        u08.noSeRegistra
+          ? '<div class="no-reg-box">NO SE REGISTRA — TODAS LAS UNIDADES Y EQUIPOS OPERATIVOS (0-9)</div>'
+          : `<div class="officers-grid">
+              ${(u08.unidades || [])
+                .map(
+                  (u) => `<div class="officer-pill">
+                    <span class="o-rad">${esc(u.idCarro)}</span>
+                    <span class="o-info"><b>${esc(u.compania)}ª CÍA</b> • ${esc(u.motivo || 'FUERA DE SERVICIO')}</span>
+                  </div>`
+                )
+                .join('')}
+              ${(u08.equipos || [])
+                .map(
+                  (eq) => `<div class="officer-pill">
+                    <span class="o-rad">${esc(eq.nombre)}</span>
+                    <span class="o-info">${esc(eq.motivo || '0-8 FUERA DE SERVICIO')}</span>
+                  </div>`
+                )
+                .join('')}
+            </div>`
+      }
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-hd">
+      <span>4. Oficiales e Inspectores / Ayudantes Fuera de Servicio</span>
+      <span class="${
+        (off.oficialesGenerales?.length || 0) +
+          (off.oficialesCompania?.length || 0) +
+          (off.inspectoresAyudantes?.length || 0) ===
+        0
+          ? 'sec-badge-ok'
+          : 'sec-badge-warn'
+      }">
+        ${
+          (off.oficialesGenerales?.length || 0) +
+            (off.oficialesCompania?.length || 0) +
+            (off.inspectoresAyudantes?.length || 0) ===
+          0
+            ? 'TODOS 0-9 EN SERVICIO'
+            : `${
+                (off.oficialesGenerales?.length || 0) +
+                (off.oficialesCompania?.length || 0) +
+                (off.inspectoresAyudantes?.length || 0)
+              } FUERA DE SERVICIO`
+        }
+      </span>
+    </div>
+    <div class="sec-body">
+      <div class="officer-group">
+        <div class="sub-lbl">Oficiales Generales Fuera de Servicio</div>
+        ${renderOfficersList(off.oficialesGenerales)}
+      </div>
+      <div class="officer-group">
+        <div class="sub-lbl">Oficiales de Compañía Fuera de Servicio</div>
+        ${renderOfficersList(off.oficialesCompania)}
+      </div>
+      <div class="officer-group">
+        <div class="sub-lbl">Inspectores o Ayudantes Fuera de Servicio</div>
+        ${renderOfficersList(off.inspectoresAyudantes)}
+      </div>
+    </div>
+  </div>
+
+  ${
+    rep.observacionCentral
+      ? `<div class="sec"><div class="sec-hd"><span>Observaciones Adicionales de Central</span></div><div class="sec-body"><b>${esc(rep.observacionCentral)}</b></div></div>`
+      : ''
+  }
+
+  <div class="closing-box">
+    ${esc(rep.mensajeCierreRadial)}
+  </div>
+
+  <div class="footer">
+    <span>SISTEMA SENTINEL V3 • CENTRAL DE ALARMAS Y COMANDANCIA</span>
+    <span>EMITIDO: ${esc(rep.fechaFormateada)} ${esc(rep.horaFormateada)} HRS • OPERADOR: ${esc(rep.operador?.nombre || 'CENTRAL')}</span>
+  </div>
+</body>
+</html>`;
+}
+
+// ============================================================================
+// 22. FICHA CLÍNICA DE BRIGADIERES — BRIGADA JUVENIL (SENTINEL MED & CORE)
+// ============================================================================
+
+export const MED_CARGOS_BRIGADA = [
+  'ASPIRANTE A BRIGADIER',
+  'BRIGADIER',
+  'BRIGADIER MAYOR',
+  'AYUDANTE DE BRIGADA',
+  'TENIENTE DE BRIGADA',
+  'CAPITÁN DE BRIGADA'
+];
+
+export const MED_APTITUD_BRIGADA_OPTIONS = [
+  { value: 'APTO', label: 'APTO PARA INSTRUCCIÓN / BRIGADA' },
+  { value: 'OBSERVACION', label: 'APTO CON OBSERVACIÓN / RESTRICCIÓN FÍSICA' },
+  { value: 'NO_APTO', label: 'NO APTO TEMPORAL' }
+];
+
+export const MED_AUTORIZACION_APODERADO_OPTIONS = [
+  { value: 'AUTORIZADO', label: 'AUTORIZADO POR APODERADO' },
+  { value: 'CON_RESTRICCION', label: 'AUTORIZADO CON RESTRICCIÓN' },
+  { value: 'PENDIENTE', label: 'PENDIENTE DE FIRMA / AUTORIZACIÓN' }
+];
+
+/**
+ * Calcula el siguiente ID canónico `BRIG-AAAA-00000` (ej: `"BRIG-2026-00001"`)
+ * para la colección `brigadieres_salud/{idBrigadier}`.
+ */
+export function calculateNextCanonicalBrigadierId(recordsArray = [], dateObj = new Date()) {
+  const d = dateObj instanceof Date ? dateObj : new Date(dateObj || Date.now());
+  const yearPrefix = `BRIG-${d.getFullYear()}-`;
+  let maxSeq = 0;
+
+  if (Array.isArray(recordsArray)) {
+    recordsArray.forEach((item) => {
+      const idStr =
+        typeof item === 'string'
+          ? item.trim().toUpperCase()
+          : String(item?.idBrigadier || item?.id || '').trim().toUpperCase();
+      if (idStr.startsWith(yearPrefix)) {
+        const seq = parseInt(idStr.slice(yearPrefix.length), 10);
+        if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    });
+  }
+
+  return `${yearPrefix}${String(maxSeq + 1).padStart(5, '0')}`;
+}
+
+/**
+ * Normaliza en modo Dual-Read una Ficha Clínica de Brigadier (`brigadieres_salud/{idBrigadier}`).
+ */
+export function normalizeBrigadierHealthDoc(idBrigadier, raw = {}) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const cleanId = String(idBrigadier || s.idBrigadier || s.id || '').trim();
+  const baseHealth = normalizeFirefighterHealthDoc(cleanId, s, s);
+
+  const rawDatos =
+    s.datosBrigadier && typeof s.datosBrigadier === 'object'
+      ? s.datosBrigadier
+      : s.datosBombero && typeof s.datosBombero === 'object'
+        ? s.datosBombero
+        : {};
+  const rawApod = s.apoderado && typeof s.apoderado === 'object' ? s.apoderado : {};
+
+  const rawFechaNac = String(
+    rawDatos.fechaNacimiento || s.fechaNacimiento || baseHealth.datosBombero?.fechaNacimiento || ''
+  ).trim();
+  const maskedFechaNac = rawFechaNac ? formatDateInputDDMMYYYY(rawFechaNac) : '';
+  const computedAge = calculateAgeFromDDMMYYYY(maskedFechaNac);
+
+  const nombre = String(
+    rawDatos.nombre || s.nombreBrigadier || s.nombreCompleto || baseHealth.datosBombero?.nombre || ''
+  )
+    .trim()
+    .toUpperCase();
+  const rut = String(rawDatos.rut || s.rut || baseHealth.datosBombero?.rut || '').trim().toUpperCase();
+  const sexoRaw = String(rawDatos.sexo || s.sexo || '').trim().toUpperCase();
+  const sexo = sexoRaw === 'M' || sexoRaw === 'F' || sexoRaw === 'OTRO' ? sexoRaw : '';
+
+  const datosBrigadier = {
+    nombre,
+    rut,
+    fechaNacimiento: maskedFechaNac,
+    edad: computedAge ? computedAge.formatted : String(rawDatos.edad ?? s.edad ?? '').trim(),
+    sexo,
+    telefono: sanitizeChileanPhone(rawDatos.telefono || s.telefono || ''),
+    correo: String(rawDatos.correo || rawDatos.email || s.correo || s.email || '').trim(),
+    direccion: String(rawDatos.direccion || baseHealth.datosBombero?.direccion || '')
+      .trim()
+      .toUpperCase(),
+    establecimientoEducacional: String(
+      rawDatos.establecimientoEducacional || s.establecimientoEducacional || ''
+    )
+      .trim()
+      .toUpperCase(),
+    cursoEscolar: String(rawDatos.cursoEscolar || s.cursoEscolar || '').trim().toUpperCase()
+  };
+
+  const apoderado = {
+    nombre: String(rawApod.nombre || s.apoderadoNombre || baseHealth.contactoNombre || '')
+      .trim()
+      .toUpperCase(),
+    rut: String(rawApod.rut || s.apoderadoRut || '').trim().toUpperCase(),
+    parentesco: String(
+      rawApod.parentesco || s.apoderadoParentesco || baseHealth.contactoEmergenciaParentesco || ''
+    )
+      .trim()
+      .toUpperCase(),
+    telefono: sanitizeChileanPhone(
+      rawApod.telefono || s.apoderadoTelefono || baseHealth.contactoFono || ''
+    ),
+    telefonoAlternativo: sanitizeChileanPhone(
+      rawApod.telefonoAlternativo || s.apoderadoTelefonoAlternativo || ''
+    ),
+    autorizacionMedica: String(rawApod.autorizacionMedica || 'AUTORIZADO').trim().toUpperCase(),
+    observacionesApoderado: String(rawApod.observacionesApoderado || '').trim().toUpperCase()
+  };
+
+  const compNum = parseInt(String(s.compania || s.companiaId || '1').replace(/\D/g, ''), 10) || 1;
+  const cargoBrigada =
+    String(s.cargoBrigada || s.cargo || 'BRIGADIER').trim().toUpperCase() || 'BRIGADIER';
+  const rawIngreso = String(s.fechaIngresoBrigada || '').trim();
+  const fechaIngresoBrigada = rawIngreso ? formatDateInputDDMMYYYY(rawIngreso) : '';
+  const seguroEscolar = String(s.seguroEscolar || '').trim().toUpperCase();
+  const aptitudBrigada = String(
+    s.aptitudBrigada || s.aptitudOperativa || baseHealth.aptitudOperativa || 'APTO'
+  )
+    .trim()
+    .toUpperCase();
+
+  const createdAt =
+    Number(s.createdAt || 0) ||
+    Number(baseHealth.ultimaActualizacion || 0) ||
+    Number(s.timestamp || s._metaTimestamp || 0) ||
+    Date.now();
+  const ultimaActualizacion =
+    Number(baseHealth.ultimaActualizacion || 0) || Number(s._metaTimestamp || createdAt);
+  const metaTs = Math.max(Number(s._metaTimestamp || 0), Number(ultimaActualizacion || 0));
+
+  return {
+    ...baseHealth,
+    id: cleanId,
+    idBrigadier: cleanId,
+    idRegistro: cleanId,
+    esBrigadier: true,
+    activo: s.activo !== false,
+    compania: compNum,
+    companiaId: String(compNum),
+    companiaCanon: `${compNum}ª COMPAÑÍA`,
+    cargoBrigada,
+    cargo: cargoBrigada,
+    fechaIngresoBrigada,
+    nombreBrigadier: nombre,
+    nombreCompleto: nombre,
+    nombreCorto: formatShortPersonName(nombre || cleanId),
+    rut,
+    datosBrigadier,
+    datosBombero: {
+      ...baseHealth.datosBombero,
+      nombre,
+      rut,
+      fechaNacimiento: maskedFechaNac,
+      edad: datosBrigadier.edad,
+      telefono: datosBrigadier.telefono,
+      correo: datosBrigadier.correo,
+      direccion: datosBrigadier.direccion
+    },
+    apoderado,
+    contactoNombre: apoderado.nombre,
+    contactoFono: apoderado.telefono,
+    contactoEmergenciaParentesco: apoderado.parentesco,
+    seguroEscolar,
+    aptitudBrigada,
+    aptitudOperativa: aptitudBrigada,
+    createdAt,
+    ultimaActualizacion,
+    timestamp: ultimaActualizacion,
+    _metaTimestamp: metaTs
+  };
+}
+
+/**
+ * Construye el payload canónico para `brigadieres_salud/{idBrigadier}`.
+ */
+export function buildCanonicalBrigadierHealthDoc(raw = {}) {
+  const nowMs = Number(raw.ultimaActualizacion || raw._metaTimestamp || raw.timestamp || Date.now());
+  const norm = normalizeBrigadierHealthDoc(raw.idBrigadier || raw.id, {
+    ...raw,
+    ultimaActualizacion: nowMs,
+    _metaTimestamp: nowMs
+  });
+  const createdAt = Number(raw.createdAt || norm.createdAt || nowMs);
+
+  return {
+    idBrigadier: norm.idBrigadier,
+    compania: norm.compania,
+    activo: norm.activo !== false,
+    cargoBrigada: norm.cargoBrigada,
+    fechaIngresoBrigada: norm.fechaIngresoBrigada,
+    datosBrigadier: norm.datosBrigadier,
+    apoderado: norm.apoderado,
+    sangre: norm.sangre,
+    grupoSanguineo: norm.sangre,
+    previsionSalud: norm.previsionSalud,
+    prevision: norm.previsionSalud,
+    seguroEscolar: norm.seguroEscolar,
+    aptitudBrigada: norm.aptitudBrigada,
+    alergias: norm.alergias,
+    alergiasDetalle: norm.alergiasDetalle,
+    cronicas: norm.cronicas,
+    enfermedadesCronicas: norm.cronicas,
+    medicamentos: norm.medicamentos,
+    medicamentosActuales: norm.medicamentosActuales,
+    antecedentesPersonales: norm.antecedentesPersonales,
+    antecedentesFamiliares: norm.antecedentesFamiliares,
+    antecedentesQuirurgicos: norm.antecedentesQuirurgicos,
+    inmunoProfilaxis: norm.inmunoProfilaxis,
+    contactoNombre: norm.apoderado.nombre,
+    contactoFono: norm.apoderado.telefono,
+    contactoEmergenciaParentesco: norm.apoderado.parentesco,
+    observaciones: norm.observaciones,
+    observacionesMedicas: norm.observaciones,
+    pesoKg: norm.pesoKg,
+    alturaCm: norm.alturaCm,
+    tallaCm: norm.tallaCm,
+    tallaMts: norm.tallaMts,
+    imc: norm.imc,
+    clasificacionImc: norm.clasificacionImc,
+    signosVitalesBase: norm.signosVitalesBase,
+    controlAntropometria: norm.controlAntropometria,
+    actualizadoPor: norm.actualizadoPor,
+    createdAt,
+    ultimaActualizacion: nowMs,
+    timestamp: nowMs,
+    _metaTimestamp: nowMs
+  };
+}
+
+
 
 
 

@@ -454,6 +454,7 @@ export function syncNativeUserSession(u) {
       estado: String(u.estado || '0-9'),
       conductor: Boolean(u.conductor),
       modoAdmin: Boolean(u.modoAdmin),
+      puerta: Boolean(parsePersonalBoolean(u.puerta ?? u.Puerta)),
       multiDispositivo: Boolean(u.multiDispositivo || u.modoAdmin || String(u.idRadial || '').trim() === '1'),
       estadoEspecial: resolveSpecialStatusFromUser(u),
       enServicio: String(u.enServicio && u.enServicio !== '0' ? u.enServicio : ''),

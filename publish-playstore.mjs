@@ -123,7 +123,7 @@ export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
   appTitle = 'SENTINEL',
-  releaseNotes = 'SENTINEL V.3.3.11: Protección anti-alarma tardía en despachos finalizados o con retardo de señal (solo vibración y aviso sin sirena), caché persistente local de fotografías de bomberos, registro de visualizaciones en Alertas y Órdenes del Día para Comandancia/Admin, ajustes visuales en barra inferior y botón +, y formato limpio homologado de solicitud de despacho.'
+  releaseNotes = 'SENTINEL V.3.3.13: Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en SENTINEL MED, y nuevos botones rápidos en el Centro de Control de Android para cambiar estado 0-9 / 0-8 sin abrir la app y Abrir Portón (exclusivo para personal habilitado con seguro de doble toque).'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -276,7 +276,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.11 (${versionCode})`,
+        name: `3.3.13 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

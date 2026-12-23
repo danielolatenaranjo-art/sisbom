@@ -217,6 +217,35 @@
         </receiver>
         <receiver android:name=".NotificationActionReceiver" android:exported="false" />
 
+        <!-- Quick Settings Tile 1 (Disponible para TODOS los bomberos): Cambiar Estado 0-9 / 0-8 -->
+        <service
+            android:name=".SentinelStatusTileService"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_status_09"
+            android:label="SENTINEL 0-9 / 0-8"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Quick Settings Tile 2 (EXCLUSIVO para personal habilitado): Abrir Portón Cuartel (deshabilitado por defecto) -->
+        <service
+            android:name=".SentinelGateTileService"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_gate_closed"
+            android:label="Abrir Portón"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
     </application>
 
     <queries>

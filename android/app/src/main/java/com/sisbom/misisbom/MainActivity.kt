@@ -2392,6 +2392,7 @@ class DispatchForegroundService : Service() {
                         val idRadial = doc.safeString("idRadial")
                         val conductor = doc.safeBool("conductor") || doc.safeBool("esConductor")
                         val modoAdmin = doc.safeBool("modoAdmin") || doc.safeBool("ModoAdmin")
+                        val puertaPerm = SentinelQuickTilesManager.extractDoorPermissionFromDoc(doc)
                         val rango = doc.safeString("rango").ifEmpty { doc.safeString("cargo") }
                         val estadoEspecial = doc.safeString("estadoEspecial")
 
@@ -2406,12 +2407,14 @@ class DispatchForegroundService : Service() {
                             .putString("USER_ESTADO_ESPECIAL", estadoEspecial)
                             .putBoolean("USER_CONDUCTOR", conductor)
                             .putBoolean("USER_MODO_ADMIN", modoAdmin)
+                            .putBoolean("USER_PUERTA_PERM", puertaPerm)
                             .putString("USER_EN_SERVICIO", enServicio)
                         if (idRadial.isNotEmpty()) {
                             editPrefs.putString("USER_ID_RADIAL", idRadial)
                         }
                         editPrefs.apply()
                         NotificationHelper.ensureChannels(applicationContext)
+                        SentinelQuickTilesManager.syncQuickTileComponents(applicationContext)
 
                         if (!isFirstUserSnapshot && changedByCentral && prevEstado.isNotEmpty() && cleanNewEstado.isNotEmpty() && prevEstado != cleanNewEstado) {
                             val nowMs = System.currentTimeMillis()
@@ -3863,6 +3866,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         }
                         editor.apply()
                         NotificationHelper.ensureChannels(appCtx)
+                        SentinelQuickTilesManager.syncQuickTileComponents(appCtx)
 
                         MainActivity.notifyWebViewStatusChange(targetStatus, accurateNow)
                         DispatchForegroundService.evaluateLocationTrackingNow(appCtx)
@@ -5708,6 +5712,7 @@ class MainActivity : ComponentActivity() {
                 startDispatchForegroundServiceSafely()
             }
         }
+        SentinelQuickTilesManager.syncQuickTileComponents(this)
         if (modeNow == "NAV") {
             pushNavGpsRequirementStatusToWebView()
             if (hasStrictNavGpsRequirements()) {
@@ -6137,12 +6142,16 @@ class MainActivity : ComponentActivity() {
             .remove("USER_RANGO")
             .remove("USER_ESTADO")
             .remove("USER_EN_SERVICIO")
+            .remove("USER_PUERTA_PERM")
+            .remove("USER_CAN_OPEN_DOOR_EFFECTIVE")
+            .putBoolean("IS_CENTRAL_ACTIVE", false)
         if (pendingSosKey.isNotEmpty()) {
             editor.putString("PENDING_SOS_LICENSE", pendingSosKey)
         } else {
             editor.remove("PENDING_SOS_LICENSE")
         }
         editor.commit()
+        SentinelQuickTilesManager.syncQuickTileComponents(this)
 
         if (targetMode != "ONE") {
             try {
@@ -7007,6 +7016,8 @@ class MainActivity : ComponentActivity() {
                 val estado = obj.optString("estado", if (obj.optBoolean("disponible", false)) "0-9" else "0-8").trim()
                 val conductor = obj.optBoolean("conductor", obj.optBoolean("esConductor", false))
                 val modoAdmin = obj.optBoolean("modoAdmin", obj.optBoolean("ModoAdmin", false))
+                val puertaPerm = SentinelQuickTilesManager.parseFlexibleDoorFlag(obj.opt("puerta")) ||
+                    SentinelQuickTilesManager.parseFlexibleDoorFlag(obj.opt("Puerta"))
                 val multiDispositivo = obj.optBoolean("multiDispositivo", false) || modoAdmin || (idRadial == "1")
                 val estadoEspecial = obj.optString("estadoEspecial", "").trim()
                 val enServicio = obj.optString("enServicio", "").trim()
@@ -7040,6 +7051,7 @@ class MainActivity : ComponentActivity() {
                     .putString("IS_UNAVAILABLE", isUnavailable.toString())
                     .putBoolean("USER_CONDUCTOR", conductor)
                     .putBoolean("USER_MODO_ADMIN", modoAdmin)
+                    .putBoolean("USER_PUERTA_PERM", puertaPerm)
                     .putBoolean("USER_MULTI_DISPOSITIVO", multiDispositivo)
                     .putString("USER_ESTADO_ESPECIAL", estadoEspecial)
                     .putString("USER_EN_SERVICIO", enServicio)
@@ -7058,6 +7070,7 @@ class MainActivity : ComponentActivity() {
 
                 registerFcmTokenInFirestore(context, userId)
                 NotificationHelper.ensureChannels(context)
+                SentinelQuickTilesManager.syncQuickTileComponents(context)
                 startDispatchForegroundServiceSafely()
                 DispatchForegroundService.evaluateLocationTrackingNow(context)
                 scheduleDailyReminder()
@@ -7078,7 +7091,11 @@ class MainActivity : ComponentActivity() {
                     .remove("USER_RANGO")
                     .remove("USER_ESTADO")
                     .remove("USER_EN_SERVICIO")
+                    .remove("USER_PUERTA_PERM")
+                    .remove("USER_CAN_OPEN_DOOR_EFFECTIVE")
+                    .putBoolean("IS_CENTRAL_ACTIVE", false)
                     .apply()
+                SentinelQuickTilesManager.syncQuickTileComponents(context)
 
                 if (!oldUserId.isNullOrBlank()) {
                     val fm = getSafeFirebaseMessaging(context)
@@ -7116,6 +7133,7 @@ class MainActivity : ComponentActivity() {
         fun setCentralOperatorMode(active: Boolean) {
             val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
             prefs.edit().putBoolean("IS_CENTRAL_ACTIVE", active).apply()
+            SentinelQuickTilesManager.syncQuickTileComponents(context)
             if (active) {
                 SoundPlayer.stop(context)
             }
@@ -7143,6 +7161,7 @@ class MainActivity : ComponentActivity() {
                 editor.putLong("LAST_SELF_STATUS_TIME", System.currentTimeMillis())
             }
             editor.apply()
+            SentinelQuickTilesManager.syncQuickTileComponents(context)
             DispatchForegroundService.evaluateLocationTrackingNow(context)
             if (active) {
                 SoundPlayer.stop(context)
@@ -7167,7 +7186,29 @@ class MainActivity : ComponentActivity() {
                 edit.putString("USER_EN_SERVICIO", "0")
             }
             edit.apply()
+            SentinelQuickTilesManager.syncQuickTileComponents(context)
             DispatchForegroundService.evaluateLocationTrackingNow(context)
+        }
+
+        @JavascriptInterface
+        fun setGateQuickTileAuthorized(allowed: Boolean) {
+            val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            prefs.edit().putBoolean("USER_CAN_OPEN_DOOR_EFFECTIVE", allowed).apply()
+            SentinelQuickTilesManager.syncQuickTileComponents(context)
+        }
+
+        @JavascriptInterface
+        fun requestAddStatusQuickTile() {
+            runOnUiThread {
+                SentinelQuickTilesManager.requestAddStatusTile(this@MainActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestAddGateQuickTile() {
+            runOnUiThread {
+                SentinelQuickTilesManager.requestAddGateTile(this@MainActivity)
+            }
         }
 
         @JavascriptInterface

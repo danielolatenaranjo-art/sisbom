@@ -695,7 +695,43 @@ export const MainHomeView = ({
     firefightersList
   ]);
 
-  // Sincronizar modo Operador Central con el puente nativo (iOS + Android) y silenciar cualquier alerta de asistencia
+  // Sincronizar modo Operador Central y permiso de Quick Tile de Portón con el puente nativo (iOS + Android)
+  const canOpenDoorForNativeTile = useMemo(() => {
+    if (!user) return false;
+    const myIdReg = String(user.idRegistro || '').trim();
+    const liveMe =
+      myIdReg && Array.isArray(firefightersList)
+        ? firefightersList.find((p) => String(p.idRegistro).trim() === myIdReg) || null
+        : null;
+    const rad = String(liveMe?.idRadial || user.idRadial || '').trim();
+    const cargoUp = String(liveMe?.cargo || user.cargo || '').trim().toUpperCase();
+    const isCmd =
+      hasCommanderPrivileges(liveMe) ||
+      hasCommanderPrivileges(user) ||
+      rad === '1' ||
+      rad === '01' ||
+      cargoUp.includes('COMANDANTE');
+    const checkFlag = (v) =>
+      v === true ||
+      v === 1 ||
+      String(v ?? '').trim().toLowerCase() === 'true' ||
+      String(v ?? '').trim().toUpperCase() === 'SI';
+    const hasPuerta =
+      checkFlag(user.puerta) ||
+      checkFlag(user.Puerta) ||
+      checkFlag(liveMe?.puerta) ||
+      checkFlag(liveMe?.Puerta);
+    return Boolean(isCmd || isMeCentralOperator || isCentralActive || hasPuerta);
+  }, [user, firefightersList, isMeCentralOperator, isCentralActive]);
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.AndroidApp?.setGateQuickTileAuthorized) {
+        window.AndroidApp.setGateQuickTileAuthorized(Boolean(canOpenDoorForNativeTile));
+      }
+    } catch (_) {}
+  }, [canOpenDoorForNativeTile]);
+
   useEffect(() => {
     try {
       if (typeof window !== 'undefined') {
