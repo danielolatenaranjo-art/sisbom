@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.13"
-TARGET_BUILD_NUMBER = "3064"
+TARGET_VERSION = "3.3.14"
+TARGET_BUILD_NUMBER = "3066"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.13:\n"
-    "- Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en el módulo Médico.\n"
-    "- Mejoras en controles rápidos de disponibilidad operativa (0-9 / 0-8) y apertura segura de portón para personal autorizado.\n"
-    "- Optimización de rendimiento, sincronización en tiempo real y estabilidad general."
+    "SENTINEL V.3.3.14:\n"
+    "- Nuevo módulo móvil de Sistema de Comando de Incidentes (SCI) activable por despacho y rediseño de Pestaña Recursos.\n"
+    "- Solicitud de despacho y alertamiento comunitario SOS con Roaming Comunal en las 346 comunas de Chile y directorio de emergencia compacto.\n"
+    "- Apertura remota de portón multicanal instantánea y optimización de sincronización y modos visuales."
 )
 
 PROMOTIONAL_TEXT_ES = (

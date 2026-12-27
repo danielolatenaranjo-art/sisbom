@@ -15,7 +15,8 @@ import { useLicenseStore } from '../../store/useLicenseStore';
 import {
   resolveCompanyFromVehicleId,
   resolveCoreUnitStatusInfo,
-  formatShortPersonName
+  formatShortPersonName,
+  isBitacoraSalidaReturnedOrClosed
 } from '../../shared/sentinelCore';
 import { ProgressiveBlurEdge } from '../common/ProgressiveBlurEdge';
 
@@ -330,6 +331,28 @@ function buildCommanderNavMapHtml() {
       var lastActiveIncidentSig = '';
       var lastStationSig = '';
       var hadAnyVehicleOnce = false;
+      var pendingFocusUnitId = '';
+
+      function tryFocusUnitNow(unitId) {
+        if (!unitId) return false;
+        var target = String(unitId).trim().toUpperCase();
+        var noDash = target.replace(/[-\s]/g, '');
+        var m = vehicleMarkers[target];
+        if (!m) {
+          Object.keys(vehicleMarkers).forEach(function(k) {
+            if (!m && String(k).replace(/[-\s]/g, '').toUpperCase() === noDash) {
+              m = vehicleMarkers[k];
+            }
+          });
+        }
+        if (m) {
+          pendingFocusUnitId = '';
+          map.setView(m.getLatLng(), Math.max(map.getZoom(), 16), { animate: true });
+          m.openPopup();
+          return true;
+        }
+        return false;
+      }
 
       function syncMapCollection(existingMap, sigMap, items, makeIconFn, makePopupFn, zOffset) {
         var nextKeys = {};
@@ -474,6 +497,13 @@ function buildCommanderNavMapHtml() {
         var shouldFitFirstVehicles = !hadAnyVehicleOnce && hasVehiclesNow && !incSig;
         if (hasVehiclesNow) hadAnyVehicleOnce = true;
 
+        if (pendingFocusUnitId && tryFocusUnitNow(pendingFocusUnitId)) {
+          hasAutoFittedOnce = true;
+          lastActiveIncidentSig = incSig;
+          if (stSig) lastStationSig = stSig;
+          return;
+        }
+
         if (
           !hasAutoFittedOnce ||
           (incSig && incSig !== lastActiveIncidentSig) ||
@@ -505,10 +535,8 @@ function buildCommanderNavMapHtml() {
             } else if (data.action === 'RECENTER' && lastState) {
               fitOperationalBounds(lastState, true);
             } else if (data.action === 'FOCUS_UNIT' && data.unitId) {
-              var m = vehicleMarkers[String(data.unitId)];
-              if (m) {
-                map.setView(m.getLatLng(), Math.max(map.getZoom(), 16), { animate: true });
-                m.openPopup();
+              if (!tryFocusUnitNow(data.unitId)) {
+                pendingFocusUnitId = String(data.unitId);
               }
             } else if (data.action === 'INVALIDATE') {
               setTimeout(function() { map.invalidateSize(); }, 90);
@@ -531,6 +559,7 @@ export const CommanderTacticalNavMap = ({
   onClose = () => {},
   fleetList = [],
   activeDispatches = [],
+  openBitacorasList = [],
   firefightersList = [],
   cuartelLat = null,
   cuartelLng = null,
@@ -548,25 +577,34 @@ export const CommanderTacticalNavMap = ({
   const [onlyServiceUnits, setOnlyServiceUnits] = useState(false);
   const [isRendered, setIsRendered] = useState(Boolean(visible));
   const modalFadeAnim = useRef(new Animated.Value(visible ? 1 : 0)).current;
-  const modalScaleAnim = useRef(new Animated.Value(visible ? 1 : 0.968)).current;
+  const modalScaleAnim = useRef(new Animated.Value(visible ? 1 : 0.93)).current;
+  const modalTranslateYAnim = useRef(new Animated.Value(visible ? 0 : 26)).current;
 
   useEffect(() => {
     if (visible) {
       setIsRendered(true);
       modalFadeAnim.stopAnimation();
       modalScaleAnim.stopAnimation();
+      modalTranslateYAnim.stopAnimation();
       modalFadeAnim.setValue(0);
-      modalScaleAnim.setValue(0.968);
+      modalScaleAnim.setValue(0.93);
+      modalTranslateYAnim.setValue(26);
       Animated.parallel([
         Animated.timing(modalFadeAnim, {
           toValue: 1,
-          duration: 230,
+          duration: 270,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true
         }),
         Animated.timing(modalScaleAnim, {
           toValue: 1,
-          duration: 240,
+          duration: 295,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(modalTranslateYAnim, {
+          toValue: 0,
+          duration: 295,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true
         })
@@ -574,16 +612,23 @@ export const CommanderTacticalNavMap = ({
     } else if (isRendered) {
       modalFadeAnim.stopAnimation();
       modalScaleAnim.stopAnimation();
+      modalTranslateYAnim.stopAnimation();
       Animated.parallel([
         Animated.timing(modalFadeAnim, {
           toValue: 0,
-          duration: 195,
+          duration: 215,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true
         }),
         Animated.timing(modalScaleAnim, {
-          toValue: 0.972,
-          duration: 195,
+          toValue: 0.945,
+          duration: 215,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(modalTranslateYAnim, {
+          toValue: 18,
+          duration: 215,
           easing: Easing.in(Easing.cubic),
           useNativeDriver: true
         })
@@ -887,13 +932,30 @@ export const CommanderTacticalNavMap = ({
         continue;
       }
 
-      const statusInfo = resolveCoreUnitStatusInfo(v, activeDispatches, baseVehicles);
+      const statusInfo = resolveCoreUnitStatusInfo(
+        v,
+        activeDispatches,
+        baseVehicles,
+        openBitacorasList
+      );
+      const openBit = Array.isArray(openBitacorasList)
+        ? openBitacorasList.find(
+            (b) =>
+              b &&
+              !isBitacoraSalidaReturnedOrClosed(b) &&
+              String(b.carro || b.idCarro || b.unidad || '')
+                .replace(/[-\s]/g, '')
+                .trim()
+                .toUpperCase() === noDash
+          )
+        : null;
       const isOut08 = Boolean(statusInfo.is08 || statusInfo.isOut08 || statusInfo.is08Unit);
-      const isInService = Boolean(statusInfo.isInService || statusInfo.isBusy);
+      const isInService = Boolean(statusInfo.isInService || statusInfo.isBusy || (openBit && !isOut08));
 
       if (onlyServiceUnits && !isInService) continue;
 
-      const activeClaveClean = String(statusInfo.activeClave || '').trim().toUpperCase();
+      const openBitClave = String(openBit?.clave || '').trim().toUpperCase();
+      const activeClaveClean = String(statusInfo.activeClave || openBitClave || '').trim().toUpperCase();
       const statusShort = isOut08
         ? '0-8'
         : isInService
@@ -934,7 +996,7 @@ export const CommanderTacticalNavMap = ({
     }
 
     return out;
-  }, [fleetList, activeDispatches, rtdbVehicles, onlyServiceUnits]);
+  }, [fleetList, activeDispatches, openBitacorasList, rtdbVehicles, onlyServiceUnits]);
 
   // Bomberos en Servicio con GPS en vivo (`telemetria/bomberos`)
   const bomberosPayload = useMemo(() => {
@@ -1198,7 +1260,7 @@ export const CommanderTacticalNavMap = ({
           styles.fullscreenModalRoot,
           {
             opacity: modalFadeAnim,
-            transform: [{ scale: modalScaleAnim }]
+            transform: [{ translateY: modalTranslateYAnim }, { scale: modalScaleAnim }]
           }
         ]}
       >

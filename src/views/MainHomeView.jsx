@@ -18,6 +18,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { ProgressiveBlurEdge } from '../components/common/ProgressiveBlurEdge';
 import { AnimatedBlurModal } from '../components/common/AnimatedBlurModal';
+import { SentinelNavZoomControls } from '../components/common/SentinelNavZoomControls';
 import { GeminiLiveRing } from '../components/common/GeminiLiveRing';
 import { SentinelSlideButton } from '../components/common/SentinelSlideButton';
 import { FirefighterDispatchRequestCard } from '../components/dispatch/FirefighterDispatchRequestCard';
@@ -38,6 +39,7 @@ import {
   SwipeRow,
   SwipeToast,
   AgentGateActions,
+  SmoothCollapse,
   emitSentinelToast,
   useSentinelToastBus
 } from '../components/reactbits/ReactBitsKit';
@@ -66,7 +68,8 @@ import {
   ChevronDown,
   ChevronUp,
   Navigation,
-  Eye
+  Eye,
+  Menu
 } from 'lucide-react-native';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { ref as rtdbRef, onValue, off } from 'firebase/database';
@@ -89,6 +92,9 @@ import {
   hasAdminModeFlag,
   hasMedSystemAccess,
   hasSciSystemAccess,
+  resolvePersonDynamicSciAccess,
+  isPersonActiveSciCommanderOrOfficer,
+  resolveFirefighterSciAssignmentForDispatch,
   hasCommanderPrivileges,
   isUserActiveCentralOperator,
   parseCanonicalChatMessages,
@@ -97,10 +103,12 @@ import {
   formatSupport1012Key,
   resolvePersonnelAppVersionInfo,
   compareAttendanceIdsDesc,
-  extractAlertViewersList
+  compareVehicleIdsCanonical,
+  extractAlertViewersList,
+  isBitacoraSalidaReturnedOrClosed,
+  isOpenBitacoraSupersededByVehicle
 } from '../shared/sentinelCore';
 import { CachedAvatarImage } from '../components/common/CachedAvatarImage';
-import { warmUpFirefighterAvatars } from '../utils/avatarCache';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
 import { CommanderTacticalNavMap } from '../components/dispatch/CommanderTacticalNavMap';
 import { ProfileDrawer } from '../components/modals/ProfileDrawer';
@@ -468,7 +476,11 @@ export const MainHomeView = ({
     urgentBannerMessage,
     isAudioPlaying,
     firefightersList,
+    isPersonalRosterLoaded,
+    isLoadingPersonalRoster,
+    ensureFullPersonalDirectoryLoaded,
     vehiculosList,
+    openBitacorasList,
     ordersList,
     alertsList,
     attendanceList,
@@ -575,10 +587,14 @@ export const MainHomeView = ({
     };
   }, [isBooting]);
   const [isCommanderFleetExpanded, setIsCommanderFleetExpanded] = useState(false);
+  const [isPersonalExpanded, setIsPersonalExpanded] = useState(false);
   const [isCommanderGpsModalOpen, setIsCommanderGpsModalOpen] = useState(false);
   const [expandedCommanderCompanyIds, setExpandedCommanderCompanyIds] = useState({});
   const [focusedCommanderUnitRequest, setFocusedCommanderUnitRequest] = useState(null);
-  const autoExpandedDispatchIdRef = useRef('');
+  const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
+  const [bottomBarReservedHeight, setBottomBarReservedHeight] = useState(104);
+  const [tabInnerHeight, setTabInnerHeight] = useState(0);
+  const lastActiveSalidaUnitsRef = useRef([]);
 
   // Flujo Oficial de Despacho Táctico idéntico a SENTINEL CAD (KeySelector -> PreDispatchConfirmModal -> DispatchDetails + CompanyUnitsSelector)
   const [showCentralConsole, setShowCentralConsole] = useState(false);
@@ -620,6 +636,7 @@ export const MainHomeView = ({
   const autoClosedSentinelLinkIdsRef = useRef(new Set());
   const addressDebounceRef = useRef(null);
   const cadDraftIdRef = useRef(null);
+  const cadMapIframeRef = useRef(null);
   cadDraftIdRef.current = cadDraftId;
 
   // Animación por tarjeta hoja (sin contenedor padre con opacity < 1 ni transform, para jamás perder backdrop-filter en movimiento)
@@ -907,14 +924,13 @@ export const MainHomeView = ({
     return false;
   }, [user, firefightersList]);
 
-  const canOpenOwnSci = useMemo(() => {
-    if (hasSciSystemAccess(user)) return true;
+  const liveCurrentUser = useMemo(() => {
     const myRegId = String(user?.idRegistro || '').trim();
     if (myRegId && Array.isArray(firefightersList)) {
       const liveMe = firefightersList.find((f) => String(f?.idRegistro || '').trim() === myRegId);
-      if (liveMe && hasSciSystemAccess(liveMe)) return true;
+      if (liveMe) return { ...user, ...liveMe };
     }
-    return false;
+    return user;
   }, [user, firefightersList]);
 
   const isStrictCommander = Boolean(hasCommanderPrivileges(user) || isModoAdmin || myRadial === '1');
@@ -1328,6 +1344,47 @@ export const MainHomeView = ({
     return activeDispatch ? [activeDispatch] : [];
   }, [dispatchesList, activeDispatch]);
 
+  const hasActiveEmergencyForSci = useMemo(
+    () =>
+      allActiveDispatches.some((d) => {
+        if (!d || d.finalizadoAt) return false;
+        const st = String(d.estado || 'activa').trim().toLowerCase();
+        if (st === 'finalizado' || st === 'finalizada' || st === 'cerrado' || st === 'cancelado') {
+          return false;
+        }
+        const sId = String(d.idServicio || d.id || '').trim();
+        const cl = String(d.clave || '').trim().toUpperCase();
+        if (['10-9', '6-13', '6-14', '6-15'].includes(cl)) {
+          return Boolean(localSciIncidentsMap?.[sId]?.activo === true);
+        }
+        return true;
+      }),
+    [allActiveDispatches, localSciIncidentsMap]
+  );
+
+  // Acceso permanente (Comandantes 1..3, Capitanes 41..49, modoAdmin, accesoSci) + Acceso temporal dinámico mientras sea reconocido como CI o Staff en SCI durante un despacho activo
+  const mySciAccessInfo = useMemo(
+    () =>
+      resolvePersonDynamicSciAccess(
+        liveCurrentUser || user,
+        localSciIncidentsMap,
+        allActiveDispatches
+      ),
+    [liveCurrentUser, user, localSciIncidentsMap, allActiveDispatches]
+  );
+  const canOpenOwnSci = Boolean(hasActiveEmergencyForSci && mySciAccessInfo.hasAccess);
+
+  // Si se cierra el despacho o el bombero deja de ser CI / Staff en SCI, cerrar automáticamente la consola SCI
+  const prevCanOpenSciRef = useRef(canOpenOwnSci);
+  useEffect(() => {
+    if (prevCanOpenSciRef.current && !canOpenOwnSci && sentinelSciModalVisible) {
+      setSentinelSciModalVisible(false);
+      setSentinelSciServiceId('');
+      emitSentinelToast('Mando SCI transferido o finalizado', 'info');
+    }
+    prevCanOpenSciRef.current = canOpenOwnSci;
+  }, [canOpenOwnSci, sentinelSciModalVisible]);
+
   const myResponse = user?.enServicio;
   const hasAssisted = Boolean(
     myResponse &&
@@ -1349,6 +1406,38 @@ export const MainHomeView = ({
   // Jerarquía de visualización según ID Radial, Rol o `modoAdmin: true` (MainScreen.kt)
   const isComandante = Boolean(isStrictCommander || user?.cargo?.toUpperCase().includes('COMANDANTE'));
   const canSeeWhoViewed = Boolean(isStrictCommander || isComandante);
+
+  // Carga bajo demanda de la colección `personal`: solo se suscribe cuando realmente se abre PERSONAL, Mapa de Ubicaciones, Despacho Activo, Alertas/Chat/Vistos, MED o SCI
+  useEffect(() => {
+    const needsFullRoster = Boolean(
+      isPersonalExpanded ||
+        isCommanderGpsModalOpen ||
+        allActiveDispatches.length > 0 ||
+        currentTab === 'alertas' ||
+        currentTab === 'sci' ||
+        (currentTab === 'ordenes' && canSeeWhoViewed) ||
+        chatModalVisible ||
+        createModalMode ||
+        vistosModalItem ||
+        sentinelMedModalVisible ||
+        sentinelSciModalVisible
+    );
+    if (needsFullRoster && typeof ensureFullPersonalDirectoryLoaded === 'function') {
+      ensureFullPersonalDirectoryLoaded();
+    }
+  }, [
+    isPersonalExpanded,
+    isCommanderGpsModalOpen,
+    allActiveDispatches.length,
+    currentTab,
+    canSeeWhoViewed,
+    chatModalVisible,
+    createModalMode,
+    vistosModalItem,
+    sentinelMedModalVisible,
+    sentinelSciModalVisible,
+    ensureFullPersonalDirectoryLoaded
+  ]);
   const isAyudante = myRadial === '25' || user?.cargo?.toUpperCase().includes('AYUDANTE');
   const isSecretario = myRadial === '32' || user?.cargo?.toUpperCase().includes('SECRETARIO');
   const isOperadorCad = user?.cargo?.toUpperCase().includes('OPERADOR') || isMeCentralOperator;
@@ -2183,17 +2272,8 @@ export const MainHomeView = ({
     );
   };
 
-  // Filtrado de Bomberos en Disponibles (Exclusión estricta de personal no activo, idéntico a PersonalView.jsx de SENTINEL CAD)
+  // Filtrado de Bomberos en Recursos (Exclusión estricta de personal no activo, idéntico a PersonalView.jsx de SENTINEL CAD)
   const allFirefighters = Array.isArray(firefightersList) ? firefightersList : [];
-
-  // Precargar y persistir fotografías de bomberos en segundo plano (una sola vez por sesión / Cache Storage + disco Android)
-  useEffect(() => {
-    if (!allFirefighters.length && !logoUrl) return undefined;
-    const t = setTimeout(() => {
-      warmUpFirefighterAvatars(allFirefighters, logoUrl).catch(() => {});
-    }, 350);
-    return () => clearTimeout(t);
-  }, [allFirefighters.length, logoUrl]);
 
   const displayedFirefighters = useMemo(() => {
     return allFirefighters
@@ -2274,8 +2354,8 @@ export const MainHomeView = ({
         highlight = 'DE ASISTENCIAS';
         break;
       case 'disponibles':
-        prefix = 'PERSONAL ';
-        highlight = 'DISPONIBLE';
+        prefix = 'UNIDADES Y ';
+        highlight = 'PERSONAL';
         break;
       default:
         prefix = 'DESPACHOS ';
@@ -2315,17 +2395,9 @@ export const MainHomeView = ({
     [vehiculosList]
   );
 
-  // Sincronizar siempre la animación y acordeones de compañías cuando el panel de unidades está expandido
-  // (evita que la tarjeta se abra con opacity: 0 mostrando un espacio vacío sin carros)
+  // Sincronizar acordeones de compañías cuando el panel de unidades se despliega en cuerpos multi-compañía
   useEffect(() => {
     if (!isCommanderFleetExpanded) return;
-    commanderExpandAnim.stopAnimation();
-    Animated.timing(commanderExpandAnim, {
-      toValue: 1,
-      duration: 200,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true
-    }).start();
     if (!isSingleCompanyInstitution && institutionCompaniesList.length > 0) {
       setExpandedCommanderCompanyIds((prev) => {
         const hasAnyOpen = Object.values(prev || {}).some(Boolean);
@@ -2337,22 +2409,7 @@ export const MainHomeView = ({
         return nextOpen;
       });
     }
-  }, [isCommanderFleetExpanded, isSingleCompanyInstitution, institutionCompaniesList, commanderExpandAnim]);
-
-  // Auto-desplegar el panel de Unidades + Mapa Táctico NAV del Comandante cuando ingresa una emergencia activa (solo tras cargar flota real)
-  useEffect(() => {
-    if (!isStrictCommander || !isInitialBootDataReady || commanderFleetList.length === 0) return;
-    const activeWithoutDraft = allActiveDispatches.filter(
-      (d) => !cadDraftId || String(d.idServicio) !== String(cadDraftId)
-    );
-    const primaryId = String(activeWithoutDraft[0]?.idServicio || activeWithoutDraft[0]?.id || '').trim();
-    if (primaryId && autoExpandedDispatchIdRef.current !== primaryId) {
-      autoExpandedDispatchIdRef.current = primaryId;
-      setIsCommanderFleetExpanded(true);
-    } else if (!primaryId) {
-      autoExpandedDispatchIdRef.current = '';
-    }
-  }, [isStrictCommander, isInitialBootDataReady, commanderFleetList.length, allActiveDispatches, cadDraftId]);
+  }, [isCommanderFleetExpanded, isSingleCompanyInstitution, institutionCompaniesList]);
 
   const commanderActiveDispatches = useMemo(
     () =>
@@ -2361,6 +2418,513 @@ export const MainHomeView = ({
       ),
     [allActiveDispatches, cadDraftId]
   );
+
+  // Unidades actualmente con Salida Activa (incluye TANTO unidades en despachos de emergencia activos como salidas especiales 10-9 / 6-14 / 6-13 / 6-15 o bitácora abierta)
+  const activeSalidaUnitsList = useMemo(() => {
+    const fleet = Array.isArray(commanderFleetList) ? commanderFleetList : [];
+    const openBits = Array.isArray(openBitacorasList) ? openBitacorasList : [];
+
+    const openBitByNormUnit = new Map();
+    const closedBitIdsSet = new Set();
+    openBits.forEach((b) => {
+      if (!b) return;
+      const bId = String(b.idSalida || b.id || '').trim();
+      if (
+        isBitacoraSalidaReturnedOrClosed(b) ||
+        isOpenBitacoraSupersededByVehicle(b, fleet, commanderActiveDispatches)
+      ) {
+        if (bId) closedBitIdsSet.add(bId);
+        return;
+      }
+      const rawUnit = String(b.carro || b.idCarro || b.unidad || '')
+        .trim()
+        .toUpperCase();
+      const normU = rawUnit.replace(/[-\s]/g, '');
+      if (!normU) return;
+      const prev = openBitByNormUnit.get(normU);
+      if (
+        !prev ||
+        Number(b._metaTimestamp || b.timestamp || 0) >=
+          Number(prev._metaTimestamp || prev.timestamp || 0)
+      ) {
+        openBitByNormUnit.set(normU, { ...b, _displayUnit: rawUnit });
+      }
+    });
+
+    // Mapa de unidades activas en despachos vigentes (`commanderActiveDispatches`) que aún no han dado 6-8
+    const activeDispatchUnitMap = new Map();
+    commanderActiveDispatches.forEach((d) => {
+      if (!d || d.finalizadoAt) return;
+      const svcEst = String(d.estado || 'activa').trim().toLowerCase();
+      const rawOpFin = String(d.operadorFinal || '').trim();
+      const opFin = rawOpFin === 'null' || rawOpFin === '<null>' ? '' : rawOpFin;
+      if (
+        [
+          'cancelada',
+          'cancelado',
+          'finalizada',
+          'finalizado',
+          'cerrada',
+          'cerrado',
+          'terminada',
+          'terminado'
+        ].includes(svcEst) ||
+        Boolean(opFin)
+      ) {
+        return;
+      }
+
+      const rawClave = String(d.clave || '10-0').trim().toUpperCase();
+      const claveDisplay =
+        rawClave === '10-12' && d.claveApoyo
+          ? `10-12 x ${String(d.claveApoyo).trim().toUpperCase()}`
+          : rawClave;
+      const dispDest = String(
+        d.direccion || d.lugar || d.location || d.ubicacionTexto || ''
+      ).trim();
+      const isEmergencyDisp = !/^(10-9|6-14|6-13|6-15)\b/i.test(claveDisplay);
+
+      const registerDispUnit = (rawUnitName, unitMeta = null) => {
+        const displayU = String(rawUnitName || '').trim().toUpperCase();
+        const normU = displayU.replace(/[-\s]/g, '');
+        if (!normU) return;
+        if (unitMeta && typeof unitMeta === 'object') {
+          const uSt = String(
+            unitMeta.status || unitMeta.estadoMovil || unitMeta.estado || ''
+          )
+            .trim()
+            .toLowerCase();
+          if (
+            uSt === '6-8' ||
+            uSt === 'disponible' ||
+            uSt === 'finalizado' ||
+            uSt === 'cancelado' ||
+            Boolean(
+              unitMeta.time68 ||
+                unitMeta.h68 ||
+                unitMeta.hora68 ||
+                unitMeta.tiempos?.h68
+            )
+          ) {
+            return;
+          }
+          const salId = String(unitMeta.idSalida || unitMeta.bitacoraId || '').trim();
+          if (salId && closedBitIdsSet.has(salId)) return;
+        }
+        if (!activeDispatchUnitMap.has(normU)) {
+          const unitCustomDest =
+            unitMeta && typeof unitMeta === 'object'
+              ? String(
+                  unitMeta.dirigirse?.direccion ||
+                    unitMeta.dirigirse?.lugar ||
+                    ''
+                ).trim()
+              : '';
+          activeDispatchUnitMap.set(normU, {
+            displayUnit: displayU,
+            claveLabel: claveDisplay,
+            destinoText: unitCustomDest || dispDest,
+            isEmergencyDispatch: isEmergencyDisp
+          });
+        }
+      };
+
+      if (Array.isArray(d.units) && d.units.length > 0) {
+        d.units.forEach((u) => {
+          const name =
+            typeof u === 'string' ? u : u?.name || u?.carro || u?.idCarro || '';
+          registerDispUnit(name, typeof u === 'object' ? u : null);
+        });
+      } else if (d.unidades && typeof d.unidades === 'object') {
+        if (Array.isArray(d.unidades)) {
+          d.unidades.forEach((u) => {
+            const name =
+              typeof u === 'string' ? u : u?.name || u?.carro || u?.idCarro || '';
+            registerDispUnit(name, typeof u === 'object' ? u : null);
+          });
+        } else {
+          Object.entries(d.unidades).forEach(([k, uVal]) => {
+            if (
+              uVal === null ||
+              uVal === undefined ||
+              uVal === '__DELETE_FIELD__' ||
+              uVal === false
+            ) {
+              return;
+            }
+            registerDispUnit(k, typeof uVal === 'object' ? uVal : null);
+          });
+        }
+      } else if (d.carros || d.vehiculo) {
+        const legacyRaw = d.carros || d.vehiculo || '';
+        const legacyArr = Array.isArray(legacyRaw)
+          ? legacyRaw
+          : String(legacyRaw)
+              .split(/[,/]+/)
+              .map((x) => x.trim())
+              .filter(Boolean);
+        legacyArr.forEach((c) => registerDispUnit(c, null));
+      }
+    });
+
+    const candidateVehicles = [...fleet];
+    const seenNorms = new Set(
+      fleet
+        .map((v) =>
+          String(v?.idCarro || v?.nombre || v?.id || '')
+            .replace(/[-\s]/g, '')
+            .trim()
+            .toUpperCase()
+        )
+        .filter(Boolean)
+    );
+    openBitByNormUnit.forEach((b, normU) => {
+      if (!seenNorms.has(normU)) {
+        seenNorms.add(normU);
+        candidateVehicles.push({
+          idCarro: b._displayUnit || normU,
+          id: b._displayUnit || normU,
+          estado: '0-9',
+          enServicio: String(b.clave || '10-9')
+        });
+      }
+    });
+    activeDispatchUnitMap.forEach((dispInfo, normU) => {
+      if (!seenNorms.has(normU)) {
+        seenNorms.add(normU);
+        candidateVehicles.push({
+          idCarro: dispInfo.displayUnit || normU,
+          id: dispInfo.displayUnit || normU,
+          estado: '0-9',
+          enServicio: String(dispInfo.claveLabel || '10-0')
+        });
+      }
+    });
+
+    const result = [];
+    for (let i = 0; i < candidateVehicles.length; i++) {
+      const v = candidateVehicles[i];
+      const uKey = String(v?.idCarro || v?.nombre || v?.id || '')
+        .trim()
+        .toUpperCase();
+      const normU = uKey.replace(/[-\s]/g, '');
+      if (!uKey || !normU) continue;
+
+      const statusInfo = resolveCoreUnitStatusInfo(
+        v,
+        commanderActiveDispatches,
+        candidateVehicles,
+        openBits
+      );
+      if (statusInfo.is08 || statusInfo.isOut08 || statusInfo.is08Unit) continue;
+
+      const dispatchHit = activeDispatchUnitMap.get(normU) || null;
+      const openBit = openBitByNormUnit.get(normU) || null;
+      const rawServ = String(v?.enServicio ?? '0').trim();
+      const isFreeRaw =
+        rawServ === '' || rawServ === '0' || rawServ === '0-9' || rawServ === '0-8';
+
+      const isActivelyOut = Boolean(
+        dispatchHit || openBit || (!isFreeRaw && (statusInfo.isBusy || statusInfo.isInService))
+      );
+      if (!isActivelyOut) continue;
+
+      const rawBitClave = String(openBit?.clave || '').trim().toUpperCase();
+      const bClave =
+        rawBitClave === '10-12' && openBit?.claveApoyo
+          ? `10-12 x ${String(openBit.claveApoyo).trim().toUpperCase()}`
+          : rawBitClave;
+
+      const claveLabel = String(
+        dispatchHit?.claveLabel ||
+          bClave ||
+          statusInfo.activeClave ||
+          (!isFreeRaw && !/^\d{4}-\d+$/.test(rawServ) ? rawServ : '') ||
+          '10-9'
+      )
+        .trim()
+        .toUpperCase();
+
+      const isEmergencyDispatch = Boolean(
+        dispatchHit
+          ? dispatchHit.isEmergencyDispatch
+          : !/^(10-9|6-14|6-13|6-15)\b/i.test(claveLabel)
+      );
+
+      const rawDest = String(
+        openBit?.dirigirse?.direccion ||
+          openBit?.dirigirse?.lugar ||
+          openBit?.destino ||
+          openBit?.lugar ||
+          dispatchHit?.destinoText ||
+          openBit?.motivo ||
+          v?.dirigirse?.direccion ||
+          v?.destino ||
+          ''
+      ).trim();
+
+      result.push({
+        uKey,
+        claveLabel,
+        destinoText: rawDest,
+        isEmergencyDispatch
+      });
+    }
+
+    result.sort((a, b) => compareVehicleIdsCanonical(a.uKey, b.uKey));
+    return result;
+  }, [commanderFleetList, openBitacorasList, commanderActiveDispatches]);
+
+  const renderActiveSalidaUnitsCard = () => {
+    const hasActiveSalidas = Array.isArray(activeSalidaUnitsList) && activeSalidaUnitsList.length > 0;
+    if (hasActiveSalidas) {
+      lastActiveSalidaUnitsRef.current = activeSalidaUnitsList;
+    }
+    const displayUnits = hasActiveSalidas
+      ? activeSalidaUnitsList
+      : lastActiveSalidaUnitsRef.current;
+
+    if (!Array.isArray(displayUnits) || displayUnits.length === 0) {
+      return null;
+    }
+
+    const openUnitOnNormalMap = (unitId) => {
+      triggerHaptic('medium');
+      if (typeof ensureFullPersonalDirectoryLoaded === 'function') {
+        ensureFullPersonalDirectoryLoaded();
+      }
+      setFocusedCommanderUnitRequest({ unitId, ts: Date.now() });
+      setIsCommanderGpsModalOpen(true);
+    };
+
+    const salRb = rbCardProps(1);
+    const isSingleUnit = displayUnits.length === 1;
+    const isTwoUnits = displayUnits.length === 2;
+
+    return (
+      <SmoothCollapse open={hasActiveSalidas} durationMs={300}>
+        <View
+          dataSet={{ ...salRb.dataSet, rbCascade: '1' }}
+          style={[
+            styles.glassCard,
+            {
+              backgroundColor: glassSurfaceBg,
+              borderColor: glassSurfaceBorder,
+              borderRadius: 20,
+              padding: 14,
+              marginBottom: 12
+            },
+            salRb.webStyle
+          ]}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 10
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Truck size={15} color="#EF4444" />
+              <Text
+                style={{
+                  color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                  fontSize: 11,
+                  fontWeight: '900',
+                  letterSpacing: 0.6,
+                  flex: 1
+                }}
+                numberOfLines={1}
+              >
+                {isSingleUnit ? 'UNIDAD EN SALIDA ACTIVA' : 'UNIDADES EN SALIDA ACTIVA'}
+              </Text>
+            </View>
+
+            <View
+              style={{
+                backgroundColor: isDarkMode ? 'rgba(37, 99, 235, 0.24)' : '#DBEAFE',
+                borderColor: isDarkMode ? 'rgba(96, 165, 250, 0.45)' : 'rgba(37, 99, 235, 0.48)',
+                borderWidth: 1,
+                borderRadius: 8,
+                paddingHorizontal: 8,
+                paddingVertical: 3,
+                marginLeft: 8
+              }}
+            >
+              <Text
+                style={{
+                  color: isDarkMode ? '#93C5FD' : '#1D4ED8',
+                  fontSize: 9.5,
+                  fontWeight: '900'
+                }}
+              >
+                {displayUnits.length} EN SALIDA
+              </Text>
+            </View>
+          </View>
+
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              justifyContent: displayUnits.length <= 2 ? 'space-between' : 'flex-start',
+              columnGap: displayUnits.length <= 2 ? 0 : '2.3%',
+              rowGap: 8
+            }}
+          >
+            {displayUnits.map((item, sIdx) => (
+              <TouchableOpacity
+                key={item.uKey}
+                dataSet={{ rbCascade: '1', rbPress: '1' }}
+                activeOpacity={0.82}
+                onPress={() => openUnitOnNormalMap(item.uKey)}
+                style={[
+                  {
+                    width: isSingleUnit ? '100%' : isTwoUnits ? '48.6%' : '31.8%',
+                    minHeight: isSingleUnit && item.destinoText ? 62 : 54,
+                    backgroundColor: item.isEmergencyDispatch
+                      ? isDarkMode
+                        ? 'rgba(185, 28, 28, 0.24)'
+                        : '#FEE2E2'
+                      : isDarkMode
+                        ? 'rgba(37, 99, 235, 0.26)'
+                        : '#DBEAFE',
+                    borderColor: item.isEmergencyDispatch
+                      ? isDarkMode
+                        ? 'rgba(248, 113, 113, 0.55)'
+                        : 'rgba(220, 38, 38, 0.48)'
+                      : isDarkMode
+                        ? 'rgba(59, 130, 246, 0.52)'
+                        : 'rgba(37, 99, 235, 0.52)',
+                    borderWidth: 1,
+                    borderRadius: 14,
+                    paddingHorizontal: isSingleUnit ? 12 : 6,
+                    paddingVertical: 8,
+                    flexDirection: isSingleUnit ? 'row' : 'column',
+                    alignItems: 'center',
+                    justifyContent: isSingleUnit ? 'space-between' : 'center'
+                  },
+                  Platform.OS === 'web'
+                    ? { '--rb-cascade-delay': `${Math.min(sIdx, 8) * 28}ms` }
+                    : null
+                ]}
+              >
+                <View
+                  style={{
+                    alignItems: isSingleUnit ? 'flex-start' : 'center',
+                    flex: isSingleUnit ? 1 : undefined,
+                    paddingRight: isSingleUnit ? 8 : 0
+                  }}
+                >
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: isSingleUnit ? 'flex-start' : 'center',
+                      gap: 5,
+                      rowGap: 3
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: item.isEmergencyDispatch
+                          ? isDarkMode
+                            ? '#FFFFFF'
+                            : '#991B1B'
+                          : isDarkMode
+                            ? '#FFFFFF'
+                            : '#1E3A8A',
+                        fontSize: 14,
+                        fontWeight: '900',
+                        letterSpacing: 0.3
+                      }}
+                      numberOfLines={1}
+                    >
+                      {item.uKey}
+                    </Text>
+                    <View
+                      style={{
+                        backgroundColor: item.isEmergencyDispatch
+                          ? isDarkMode
+                            ? 'rgba(220, 38, 38, 0.38)'
+                            : '#FECACA'
+                          : isDarkMode
+                            ? 'rgba(2, 132, 199, 0.34)'
+                            : '#BFDBFE',
+                        borderRadius: 6,
+                        paddingHorizontal: 6,
+                        paddingVertical: 1.5
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: item.isEmergencyDispatch
+                            ? isDarkMode
+                              ? '#FECACA'
+                              : '#991B1B'
+                            : isDarkMode
+                              ? '#7DD3FC'
+                              : '#1D4ED8',
+                          fontSize: 9,
+                          fontWeight: '900'
+                        }}
+                        numberOfLines={1}
+                      >
+                        {item.claveLabel}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {item.destinoText ? (
+                    <Text
+                      style={{
+                        color: isDarkMode ? '#CBD5E1' : '#334155',
+                        fontSize: 10,
+                        fontWeight: '700',
+                        marginTop: 3,
+                        textAlign: isSingleUnit ? 'left' : 'center'
+                      }}
+                      numberOfLines={1}
+                    >
+                      {item.destinoText}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {isSingleUnit ? (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      backgroundColor: '#0284C7',
+                      paddingHorizontal: 10,
+                      paddingVertical: 6,
+                      borderRadius: 10
+                    }}
+                  >
+                    <Navigation size={13} color="#FFFFFF" />
+                    <Text
+                      style={{
+                        color: '#FFFFFF',
+                        fontSize: 9.5,
+                        fontWeight: '900',
+                        letterSpacing: 0.4
+                      }}
+                    >
+                      MAPA
+                    </Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+      </SmoothCollapse>
+    );
+  };
 
   const activeSelectedBomberoModal = useMemo(() => {
     if (!selectedBomberoModal) return null;
@@ -2373,14 +2937,19 @@ export const MainHomeView = ({
   }, [selectedBomberoModal, allFirefighters]);
 
   const renderCommanderUnitsStatusPanel = () => {
-    if (!isStrictCommander) return null;
+    if (!showDisponiblesTab) return null;
 
     const fleetList = commanderFleetList;
     if (!isInitialBootDataReady && fleetList.length === 0) return null;
     const activeDispatchesExcludingDraft = commanderActiveDispatches;
 
     const resolveUnitStatus = (v) => {
-      const statusInfo = resolveCoreUnitStatusInfo(v, activeDispatchesExcludingDraft, fleetList);
+      const statusInfo = resolveCoreUnitStatusInfo(
+        v,
+        activeDispatchesExcludingDraft,
+        fleetList,
+        openBitacorasList
+      );
       const isOut08 = Boolean(statusInfo.is08 || statusInfo.isOut08 || statusInfo.is08Unit);
       const isBusy = Boolean(statusInfo.isInService || statusInfo.isBusy);
       const isAvailable = Boolean(statusInfo.isAvailable && !isBusy && !isOut08);
@@ -2485,23 +3054,32 @@ export const MainHomeView = ({
             return (
               <TouchableOpacity
                 key={uKey}
+                dataSet={{ rbCascade: '1', rbPress: '1' }}
                 activeOpacity={0.82}
                 onPress={() => {
                   triggerHaptic('medium');
+                  if (typeof ensureFullPersonalDirectoryLoaded === 'function') {
+                    ensureFullPersonalDirectoryLoaded();
+                  }
                   setFocusedCommanderUnitRequest({ unitId: uKey, ts: Date.now() });
                   setIsCommanderGpsModalOpen(true);
                 }}
-                style={{
-                  width: '31.8%',
-                  height: 54,
-                  backgroundColor: cardBg,
-                  borderColor: cardBorder,
-                  borderWidth: isFocusedUnit ? 1.6 : 1,
-                  borderRadius: 14,
-                  paddingHorizontal: 6,
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
+                style={[
+                  {
+                    width: '31.8%',
+                    height: 54,
+                    backgroundColor: cardBg,
+                    borderColor: cardBorder,
+                    borderWidth: isFocusedUnit ? 1.6 : 1,
+                    borderRadius: 14,
+                    paddingHorizontal: 6,
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  },
+                  Platform.OS === 'web'
+                    ? { '--rb-cascade-delay': `${Math.min(idx, 12) * 22}ms` }
+                    : null
+                ]}
               >
                 <Text
                   style={{
@@ -2535,33 +3113,13 @@ export const MainHomeView = ({
 
     const handleToggleFleetExpand = () => {
       triggerHaptic('medium');
-      if (!isCommanderFleetExpanded) {
-        setIsCommanderFleetExpanded(true);
-        commanderExpandAnim.stopAnimation();
-        commanderExpandAnim.setValue(0);
-        Animated.timing(commanderExpandAnim, {
-          toValue: 1,
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true
-        }).start();
-      } else {
-        commanderExpandAnim.stopAnimation();
-        Animated.timing(commanderExpandAnim, {
-          toValue: 0,
-          duration: 180,
-          easing: Easing.in(Easing.cubic),
-          useNativeDriver: true
-        }).start(() => {
-          setIsCommanderFleetExpanded(false);
-        });
-      }
+      setIsCommanderFleetExpanded((prev) => !prev);
     };
 
     const cmdRb = rbCardProps(1);
     return (
       <View
-        dataSet={cmdRb.dataSet}
+        dataSet={{ ...cmdRb.dataSet, rbCascade: '1' }}
         style={[
           styles.glassCard,
           {
@@ -2569,14 +3127,16 @@ export const MainHomeView = ({
             borderColor: glassSurfaceBorder,
             borderRadius: 20,
             padding: 14,
-            minHeight: 108,
             marginBottom: 12
           },
+          Platform.OS === 'web' ? { '--rb-cascade-delay': '45ms' } : null,
           cmdRb.webStyle
         ]}
       >
-        {/* Cabecera 100% idéntica en estado minimizado y maximizado */}
-        <View
+        {/* Cabecera interactiva de la tarjeta UNIDADES */}
+        <TouchableOpacity
+          activeOpacity={0.84}
+          onPress={handleToggleFleetExpand}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -2585,18 +3145,18 @@ export const MainHomeView = ({
           }}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-            <Truck size={15} color="#EF4444" />
+            <Truck size={16} color="#EF4444" />
             <Text
               style={{
                 color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                fontSize: 10.5,
+                fontSize: 13,
                 fontWeight: '900',
                 letterSpacing: 0.6,
                 flex: 1
               }}
-              numberOfLines={2}
+              numberOfLines={1}
             >
-              GPS DE UNIDADES Y PERSONAL EN SERVICIO
+              UNIDADES
             </Text>
           </View>
 
@@ -2605,23 +3165,23 @@ export const MainHomeView = ({
               backgroundColor: isDarkMode ? 'rgba(239, 68, 68, 0.20)' : '#FEE2E2',
               borderColor: isDarkMode ? 'rgba(239, 68, 68, 0.35)' : 'rgba(220, 38, 38, 0.45)',
               borderWidth: 1,
-              borderRadius: 8,
-              paddingHorizontal: 8,
-              paddingVertical: 3,
+              borderRadius: 9,
+              paddingHorizontal: 9,
+              paddingVertical: 3.5,
               marginLeft: 8
             }}
           >
             <Text
               style={{
                 color: isDarkMode ? '#F87171' : '#B91C1C',
-                fontSize: 10,
+                fontSize: 10.5,
                 fontWeight: '900'
               }}
             >
               {availTotalCount}/{fleetList.length} DISP.
             </Text>
           </View>
-        </View>
+        </TouchableOpacity>
 
         <ContextMeter
           items={fleetList.map((v, idx) => {
@@ -2641,92 +3201,56 @@ export const MainHomeView = ({
           style={{ marginBottom: 11 }}
         />
 
-        {/* Botonera gemela uniforme en ambos estados */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <TouchableOpacity
-            onPress={() => {
-              triggerHaptic('medium');
-              setFocusedCommanderUnitRequest(null);
-              setIsCommanderGpsModalOpen(true);
-            }}
-            activeOpacity={0.85}
+        {/* Botón único de expansión de Unidades (sin botón VER UBICACIONES) */}
+        <TouchableOpacity
+          dataSet={{ rbPress: '1' }}
+          onPress={handleToggleFleetExpand}
+          activeOpacity={0.85}
+          style={{
+            width: '100%',
+            height: 42,
+            borderRadius: 12,
+            backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : '#F1F5F9',
+            borderWidth: 1,
+            borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1',
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7
+          }}
+        >
+          <Truck size={15} color={isDarkMode ? '#F8FAFC' : '#0F172A'} />
+          <Text
             style={{
-              flex: 1,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: '#0284C7',
-              borderWidth: 1,
-              borderColor: '#7DD3FC',
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 7
+              color: isDarkMode ? '#F8FAFC' : '#0F172A',
+              fontSize: 11,
+              fontWeight: '900',
+              letterSpacing: 0.5
             }}
           >
-            <Navigation size={15} color="#FFFFFF" />
-            <Text
-              style={{
-                color: '#FFFFFF',
-                fontSize: 11,
-                fontWeight: '900',
-                letterSpacing: 0.5
-              }}
+            {isCommanderFleetExpanded ? 'MINIMIZAR UNIDADES' : 'VER UNIDADES'}
+          </Text>
+          {Platform.OS === 'web' ? (
+            <span
+              className="rb-chevron-rot"
+              style={{ transform: isCommanderFleetExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
             >
-              VER UBICACIONES
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={handleToggleFleetExpand}
-            activeOpacity={0.85}
-            style={{
-              flex: 1,
-              height: 44,
-              borderRadius: 12,
-              backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : '#F1F5F9',
-              borderWidth: 1,
-              borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1',
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6
-            }}
-          >
-            <Truck size={15} color={isDarkMode ? '#F8FAFC' : '#0F172A'} />
-            <Text
-              style={{
-                color: isDarkMode ? '#F8FAFC' : '#0F172A',
-                fontSize: 11,
-                fontWeight: '900',
-                letterSpacing: 0.5
-              }}
-            >
-              {isCommanderFleetExpanded ? 'MINIMIZAR' : 'VER UNIDADES'}
-            </Text>
-            {isCommanderFleetExpanded ? (
-              <ChevronUp size={15} color="#94A3B8" />
-            ) : (
               <ChevronDown size={15} color="#94A3B8" />
-            )}
-          </TouchableOpacity>
-        </View>
+            </span>
+          ) : isCommanderFleetExpanded ? (
+            <ChevronUp size={15} color="#94A3B8" />
+          ) : (
+            <ChevronDown size={15} color="#94A3B8" />
+          )}
+        </TouchableOpacity>
 
-        {isCommanderFleetExpanded ? (
-          <Animated.View
+        <SmoothCollapse open={isCommanderFleetExpanded} durationMs={310}>
+          <View
             style={{
               marginTop: 12,
               paddingTop: 10,
               borderTopWidth: 1,
-              borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)',
-              opacity: commanderExpandAnim,
-              transform: [
-                {
-                  translateY: commanderExpandAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-6, 0]
-                  })
-                }
-              ]
+              borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)'
             }}
           >
             {isSingleCompanyInstitution ? (
@@ -2746,140 +3270,147 @@ export const MainHomeView = ({
                     <View
                       key={compIdStr}
                       style={{
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: isCompOpen
-                      ? 'rgba(239, 68, 68, 0.40)'
-                      : isDarkMode
-                        ? 'rgba(148, 163, 184, 0.18)'
-                        : '#CBD5E1',
-                    backgroundColor: isCompOpen
-                      ? isDarkMode
-                        ? 'rgba(15, 23, 42, 0.90)'
-                        : '#F8FAFC'
-                      : isDarkMode
-                        ? 'rgba(15, 23, 42, 0.55)'
-                        : '#FFFFFF',
-                    overflow: 'hidden'
-                  }}
-                >
-                  <TouchableOpacity
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      setExpandedCommanderCompanyIds((prev) => ({
-                        ...prev,
-                        [compIdStr]: !prev[compIdStr]
-                      }));
-                    }}
-                    activeOpacity={0.82}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      paddingHorizontal: 12,
-                      paddingVertical: 10
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                      <Truck size={13} color={isCompOpen ? '#EF4444' : '#94A3B8'} />
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={{
-                            color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                            fontSize: 11,
-                            fontWeight: '900',
-                            letterSpacing: 0.5
-                          }}
-                          numberOfLines={1}
-                        >
-                          {comp.name || `${compIdStr}ª COMPAÑÍA`}
-                        </Text>
-                        {comp.cuartel || comp.alias ? (
-                          <Text
-                            style={{
-                              color: '#64748B',
-                              fontSize: 9,
-                              fontWeight: '700',
-                              marginTop: 1
-                            }}
-                            numberOfLines={1}
-                          >
-                            {comp.cuartel || comp.alias}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                      <View
-                        style={{
-                          backgroundColor:
-                            compAvailCount > 0
-                              ? isDarkMode
-                                ? 'rgba(16, 185, 129, 0.16)'
-                                : '#DCFCE7'
-                              : isDarkMode
-                                ? 'rgba(239, 68, 68, 0.16)'
-                                : '#FEE2E2',
-                          borderColor:
-                            compAvailCount > 0
-                              ? isDarkMode
-                                ? 'rgba(16, 185, 129, 0.38)'
-                                : 'rgba(22, 163, 74, 0.52)'
-                              : isDarkMode
-                                ? 'rgba(239, 68, 68, 0.38)'
-                                : 'rgba(220, 38, 38, 0.50)',
-                          borderWidth: 1,
-                          borderRadius: 7,
-                          paddingHorizontal: 7,
-                          paddingVertical: 2
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color:
-                              compAvailCount > 0
-                                ? isDarkMode
-                                  ? '#34D399'
-                                  : '#14532D'
-                                : isDarkMode
-                                  ? '#F87171'
-                                  : '#B91C1C',
-                            fontSize: 9.5,
-                            fontWeight: '900'
-                          }}
-                        >
-                          {compAvailCount}/{compUnits.length} DISP.
-                        </Text>
-                      </View>
-                      {isCompOpen ? (
-                        <ChevronUp size={14} color="#F87171" />
-                      ) : (
-                        <ChevronDown size={14} color="#94A3B8" />
-                      )}
-                    </View>
-                  </TouchableOpacity>
-
-                  {isCompOpen ? (
-                    <View
-                      style={{
-                        paddingHorizontal: 10,
-                        paddingBottom: 10,
-                        paddingTop: 6,
-                        borderTopWidth: 1,
-                        borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0'
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: isCompOpen
+                          ? 'rgba(239, 68, 68, 0.40)'
+                          : isDarkMode
+                            ? 'rgba(148, 163, 184, 0.18)'
+                            : '#CBD5E1',
+                        backgroundColor: isCompOpen
+                          ? isDarkMode
+                            ? 'rgba(15, 23, 42, 0.90)'
+                            : '#F8FAFC'
+                          : isDarkMode
+                            ? 'rgba(15, 23, 42, 0.55)'
+                            : '#FFFFFF',
+                        overflow: 'hidden'
                       }}
                     >
-                      {renderVehiclesThreeColGrid(compUnits)}
+                      <TouchableOpacity
+                        onPress={() => {
+                          triggerHaptic('medium');
+                          setExpandedCommanderCompanyIds((prev) => ({
+                            ...prev,
+                            [compIdStr]: !prev[compIdStr]
+                          }));
+                        }}
+                        activeOpacity={0.82}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          paddingHorizontal: 12,
+                          paddingVertical: 10
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                          <Truck size={13} color={isCompOpen ? '#EF4444' : '#94A3B8'} />
+                          <View style={{ flex: 1 }}>
+                            <Text
+                              style={{
+                                color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                                fontSize: 11,
+                                fontWeight: '900',
+                                letterSpacing: 0.5
+                              }}
+                              numberOfLines={1}
+                            >
+                              {comp.name || `${compIdStr}ª COMPAÑÍA`}
+                            </Text>
+                            {comp.cuartel || comp.alias ? (
+                              <Text
+                                style={{
+                                  color: '#64748B',
+                                  fontSize: 9,
+                                  fontWeight: '700',
+                                  marginTop: 1
+                                }}
+                                numberOfLines={1}
+                              >
+                                {comp.cuartel || comp.alias}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                          <View
+                            style={{
+                              backgroundColor:
+                                compAvailCount > 0
+                                  ? isDarkMode
+                                    ? 'rgba(16, 185, 129, 0.16)'
+                                    : '#DCFCE7'
+                                  : isDarkMode
+                                    ? 'rgba(239, 68, 68, 0.16)'
+                                    : '#FEE2E2',
+                              borderColor:
+                                compAvailCount > 0
+                                  ? isDarkMode
+                                    ? 'rgba(16, 185, 129, 0.38)'
+                                    : 'rgba(22, 163, 74, 0.52)'
+                                  : isDarkMode
+                                    ? 'rgba(239, 68, 68, 0.38)'
+                                    : 'rgba(220, 38, 38, 0.50)',
+                              borderWidth: 1,
+                              borderRadius: 7,
+                              paddingHorizontal: 7,
+                              paddingVertical: 2
+                            }}
+                          >
+                            <Text
+                              style={{
+                                color:
+                                  compAvailCount > 0
+                                    ? isDarkMode
+                                      ? '#34D399'
+                                      : '#14532D'
+                                    : isDarkMode
+                                      ? '#F87171'
+                                      : '#B91C1C',
+                                fontSize: 9.5,
+                                fontWeight: '900'
+                              }}
+                            >
+                              {compAvailCount}/{compUnits.length} DISP.
+                            </Text>
+                          </View>
+                          {Platform.OS === 'web' ? (
+                            <span
+                              className="rb-chevron-rot"
+                              style={{ transform: isCompOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                            >
+                              <ChevronDown size={14} color={isCompOpen ? '#F87171' : '#94A3B8'} />
+                            </span>
+                          ) : isCompOpen ? (
+                            <ChevronUp size={14} color="#F87171" />
+                          ) : (
+                            <ChevronDown size={14} color="#94A3B8" />
+                          )}
+                        </View>
+                      </TouchableOpacity>
+
+                      <SmoothCollapse open={isCompOpen} durationMs={265}>
+                        <View
+                          style={{
+                            paddingHorizontal: 10,
+                            paddingBottom: 10,
+                            paddingTop: 6,
+                            borderTopWidth: 1,
+                            borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.08)' : '#E2E8F0'
+                          }}
+                        >
+                          {renderVehiclesThreeColGrid(compUnits)}
+                        </View>
+                      </SmoothCollapse>
                     </View>
-                  ) : null}
-                </View>
-              );
-            })}
+                  );
+                })}
               </View>
             )}
-          </Animated.View>
-        ) : null}
+          </View>
+        </SmoothCollapse>
       </View>
     );
   };
@@ -2949,7 +3480,7 @@ export const MainHomeView = ({
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #0B1120; overflow: hidden; user-select: none; -webkit-user-select: none; }
-    .leaflet-control-attribution { display: none !important; }
+    .leaflet-control-attribution, .leaflet-control-zoom { display: none !important; }
     .hq-pin {
       width: 24px; height: 24px; border-radius: 50%;
       background: #2563EB; border: 2px solid #FFFFFF;
@@ -2987,7 +3518,7 @@ export const MainHomeView = ({
     var hqLng = ${cLng};
 
     var map = L.map('map', {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false
     }).setView([centerLat, centerLng], hasPin ? 16 : 14);
 
@@ -3050,6 +3581,16 @@ export const MainHomeView = ({
 
     map.on('click', function(e) {
       setOrMovePin(e.latlng.lat, e.latlng.lng, true);
+    });
+
+    window.addEventListener('message', function(ev) {
+      try {
+        var d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+        if (!d || d.type !== 'SENTINEL_CAD_PREMAP_ACTION') return;
+        map.invalidateSize();
+        if (d.action === 'ZOOM_IN') map.zoomIn();
+        else if (d.action === 'ZOOM_OUT') map.zoomOut();
+      } catch (err) {}
     });
   </script>
 </body>
@@ -3355,8 +3896,108 @@ export const MainHomeView = ({
           </View>
         ) : null}
 
-        {/* Botón y Panel Desplegable de Estado de Carros para el Comandante (idRadial == "1") */}
-        {renderCommanderUnitsStatusPanel()}
+        {/* Botón dinámico SENTINEL SCI exclusivo para bomberos a quienes se les otorgó privilegio como CI o Staff en un despacho activo (debajo de los teléfonos de la Central) */}
+        {hasActiveEmergencyForSci &&
+        !mySciAccessInfo.hasPermanentAccess &&
+        mySciAccessInfo.hasTemporaryRoleAccess ? (
+          <TouchableOpacity
+            dataSet={{ rbCard: '1' }}
+            activeOpacity={0.84}
+            onPress={(e) => {
+              triggerHaptic('medium');
+              triggerClickSpark(e, '#10B981');
+              const authList = Array.isArray(mySciAccessInfo.authorizedDispatches)
+                ? mySciAccessInfo.authorizedDispatches
+                : [];
+              const targetSvcId =
+                authList.length === 1
+                  ? authList[0].serviceId
+                  : authList.length > 1
+                    ? ''
+                    : mySciAccessInfo.activeServiceId || '';
+              setSentinelSciServiceId(targetSvcId);
+              setSentinelSciModalVisible(true);
+            }}
+            style={[
+              styles.glassCard,
+              {
+                backgroundColor: isPinkMode
+                  ? 'rgba(88, 18, 62, 0.64)'
+                  : isDarkMode
+                    ? 'rgba(6, 78, 59, 0.44)'
+                    : 'rgba(236, 253, 245, 0.94)',
+                borderColor: isDarkMode
+                  ? 'rgba(52, 211, 153, 0.72)'
+                  : 'rgba(16, 185, 129, 0.68)',
+                borderWidth: 1.5,
+                paddingVertical: 11,
+                paddingHorizontal: 14,
+                marginBottom: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10
+              }
+            ]}
+          >
+            <Image
+              source={
+                isDarkMode
+                  ? require('../../assets/SENTINEL_SCI.png')
+                  : require('../../assets/SENTINEL_SCI_LIGHT.png')
+              }
+              style={{ width: 148, height: 28 }}
+              resizeMode="contain"
+            />
+
+            <View
+              style={{
+                backgroundColor: '#10B981',
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 11,
+                maxWidth: '52%'
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: '#FFFFFF',
+                  fontSize: 10,
+                  fontWeight: '900',
+                  letterSpacing: 0.5
+                }}
+              >
+                {(() => {
+                  const rawRole = String(mySciAccessInfo.activeRoleLabel || '').toUpperCase();
+                  const shortRole = mySciAccessInfo.isActiveCi
+                    ? 'CI'
+                    : rawRole.includes('SEGURIDAD')
+                      ? 'SEGURIDAD'
+                      : rawRole.includes('OPERACIONES')
+                        ? 'OPERACIONES'
+                        : rawRole.includes('ENLACE')
+                          ? 'ENLACE'
+                          : rawRole.includes('PLANIFICAC')
+                            ? 'PLANIFICACIÓN'
+                            : rawRole.includes('LOGÍSTICA') || rawRole.includes('LOGISTICA')
+                              ? 'LOGÍSTICA'
+                              : 'STAFF SCI';
+                  const authCount = Array.isArray(mySciAccessInfo.authorizedDispatches)
+                    ? mySciAccessInfo.authorizedDispatches.length
+                    : 0;
+                  if (authCount > 1) return `${shortRole} (${authCount})`;
+                  return mySciAccessInfo.activeDispatchClave
+                    ? `${shortRole} • ${mySciAccessInfo.activeDispatchClave}`
+                    : shortRole;
+                })()}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        ) : null}
+
+        {/* Tarjeta de Unidades en Salida Activa (solo aparece si hay carros en salida y al presionar abre el mapa normal) */}
+        {renderActiveSalidaUnitsCard()}
 
         {/* =================================================================== */}
         {/* FLUJO OFICIAL DE DESPACHO SENTINEL CAD (CUANDO ES OPERADOR ACTIVO)  */}
@@ -3893,12 +4534,44 @@ export const MainHomeView = ({
                   >
                     {Platform.OS === 'web' ? (
                       <iframe
+                        ref={cadMapIframeRef}
                         key={`cad-map-${cadMapLayer}-${hasIncidentPin ? `${mapCenterLat.toFixed(5)}-${mapCenterLng.toFixed(5)}` : 'init'}`}
                         title="CAD Pre-Dispatch Tactical Map"
                         srcDoc={cadInteractiveMapHtml}
                         style={{ width: '100%', height: '100%', border: 'none' }}
                       />
                     ) : null}
+
+                    {/* Controles de Zoom (+) y (-) abajo a la derecha — Reutilizando 1:1 el diseño oficial de SENTINEL NAV */}
+                    <SentinelNavZoomControls
+                      compact
+                      isDarkMode={isDarkMode}
+                      isPinkMode={isPinkMode}
+                      onZoomIn={() => {
+                        triggerHaptic('light');
+                        try {
+                          cadMapIframeRef.current?.contentWindow?.postMessage(
+                            { type: 'SENTINEL_CAD_PREMAP_ACTION', action: 'ZOOM_IN' },
+                            '*'
+                          );
+                        } catch (_) {}
+                      }}
+                      onZoomOut={() => {
+                        triggerHaptic('light');
+                        try {
+                          cadMapIframeRef.current?.contentWindow?.postMessage(
+                            { type: 'SENTINEL_CAD_PREMAP_ACTION', action: 'ZOOM_OUT' },
+                            '*'
+                          );
+                        } catch (_) {}
+                      }}
+                      style={{
+                        position: 'absolute',
+                        right: 8,
+                        bottom: 34,
+                        zIndex: 20
+                      }}
+                    />
 
                     {/* Selector de Capas: Calles / Satelital */}
                     <View
@@ -4131,7 +4804,7 @@ export const MainHomeView = ({
                       </Text>
                     </TouchableOpacity>
 
-                    {showInterrogationGuide ? (
+                    <SmoothCollapse open={Boolean(showInterrogationGuide)} durationMs={260}>
                       <View
                         style={{
                           marginTop: 8,
@@ -4182,7 +4855,7 @@ export const MainHomeView = ({
                           </View>
                         ))}
                       </View>
-                    ) : null}
+                    </SmoothCollapse>
                   </View>
                 ) : null}
 
@@ -5608,117 +6281,43 @@ export const MainHomeView = ({
                 myResponse && String(myResponse).trim() === `-${dispId}`
               );
               const localSciForDisp = localSciIncidentsMap?.[dispId] || null;
-              const isLocalPcActive = Boolean(
-                localSciForDisp &&
-                  localSciForDisp.activo !== false &&
-                  (localSciForDisp.pcConfigured || localSciForDisp.pcCoords?.lat)
+              const isSciActiveForThisDisp = Boolean(
+                localSciForDisp && localSciForDisp.activo === true
               );
-              const isSpecialDisp = ['10-9', '6-13', '6-14'].includes(
+              const mySciAssignmentForDisp = resolveFirefighterSciAssignmentForDispatch(
+                liveCurrentUser || user,
+                disp,
+                localSciForDisp,
+                openBitacorasList
+              );
+              const isSpecialDisp = ['10-9', '6-13', '6-14', '6-15'].includes(
                 String(disp.clave || '').trim().toUpperCase()
               );
 
               return (
-                <React.Fragment key={dispId}>
-                  {!isSpecialDisp && (isLocalPcActive || canOpenOwnSci) ? (
-                    <TouchableOpacity
-                      activeOpacity={canOpenOwnSci ? 0.85 : 1}
-                      disabled={!canOpenOwnSci}
-                      onPress={() => {
-                        if (!canOpenOwnSci) return;
-                        triggerHaptic('medium');
-                        setSentinelSciServiceId(dispId);
-                        setSentinelSciModalVisible(true);
-                      }}
-                      style={[
-                        styles.glassCard,
-                        {
-                          backgroundColor: isLocalPcActive
-                            ? isDarkMode
-                              ? 'rgba(6, 78, 59, 0.56)'
-                              : 'rgba(209, 250, 229, 0.86)'
-                            : glassSurfaceBg,
-                          borderColor: isLocalPcActive
-                            ? 'rgba(52, 211, 153, 0.65)'
-                            : 'rgba(34, 211, 238, 0.45)',
-                          paddingVertical: 10,
-                          paddingHorizontal: 14,
-                          marginBottom: 8,
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          justifyContent: 'space-between'
-                        }
-                      ]}
-                    >
-                      <View style={{ flex: 1, paddingRight: 8 }}>
-                        <Text
-                          style={{
-                            fontSize: 10.5,
-                            fontWeight: '900',
-                            letterSpacing: 0.6,
-                            color: isLocalPcActive
-                              ? isDarkMode
-                                ? '#6EE7B7'
-                                : '#14532D'
-                              : isDarkMode
-                                ? '#67E8F9'
-                                : '#0E7490'
-                          }}
-                        >
-                          {isLocalPcActive
-                            ? '🎯 PUESTO DE COMANDO SCI ACTIVO'
-                            : '🎯 COMANDO DE INCIDENTES (SCI)'}
-                        </Text>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            fontSize: 12,
-                            fontWeight: '800',
-                            marginTop: 2,
-                            color: isDarkMode ? '#F8FAFC' : '#0F172A'
-                          }}
-                        >
-                          {isLocalPcActive
-                            ? `CI: ${localSciForDisp.comandanteIncidente || 'EN TERRENO'}`
-                            : 'Abrir mapa táctico SCI para organizar unidades'}
-                        </Text>
-                      </View>
-                      {canOpenOwnSci ? (
-                        <View
-                          style={{
-                            paddingHorizontal: 10,
-                            paddingVertical: 6,
-                            borderRadius: 10,
-                            backgroundColor: isLocalPcActive ? '#10B981' : '#0891B2'
-                          }}
-                        >
-                          <Text
-                            style={{
-                              color: '#FFFFFF',
-                              fontSize: 10.5,
-                              fontWeight: '900',
-                              letterSpacing: 0.5
-                            }}
-                          >
-                            {isLocalPcActive ? 'ABRIR SCI' : 'INICIAR SCI'}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </TouchableOpacity>
-                  ) : null}
-
-                  <TacticalDispatchMap
-                    cardIndex={idx + 2}
-                    dispatch={disp}
-                    hasAssisted={myAssistedThis}
-                    hasDeclined={myDeclinedThis}
-                    is08={is08 || isRestrictedStatus}
-                    onAsistir={() =>
-                      handleResponseForDispatch(dispId, myAssistedThis ? 'LIBRE' : 'ASISTO')
-                    }
-                    onNoAsistir={() => handleResponseForDispatch(dispId, 'NO_ASISTO')}
-                    onCancelarAsistencia={() => handleResponseForDispatch(dispId, 'LIBRE')}
-                  />
-                </React.Fragment>
+                <TacticalDispatchMap
+                  key={dispId}
+                  cardIndex={idx + 2}
+                  dispatch={disp}
+                  hasAssisted={myAssistedThis}
+                  hasDeclined={myDeclinedThis}
+                  is08={is08 || isRestrictedStatus}
+                  sciAssignment={mySciAssignmentForDisp}
+                  showSciTitleBar={Boolean(!isSpecialDisp && mySciAccessInfo.hasPermanentAccess)}
+                  isSciActive={isSciActiveForThisDisp}
+                  sciCiLabel={String(localSciForDisp?.comandanteIncidente || '').trim()}
+                  maydayActive={Boolean(localSciForDisp?.maydayState?.active)}
+                  onPressSciTitleBar={() => {
+                    triggerHaptic('medium');
+                    setSentinelSciServiceId(dispId);
+                    setSentinelSciModalVisible(true);
+                  }}
+                  onAsistir={() =>
+                    handleResponseForDispatch(dispId, myAssistedThis ? 'LIBRE' : 'ASISTO')
+                  }
+                  onNoAsistir={() => handleResponseForDispatch(dispId, 'NO_ASISTO')}
+                  onCancelarAsistencia={() => handleResponseForDispatch(dispId, 'LIBRE')}
+                />
               );
             })}
           </View>
@@ -7993,70 +8592,182 @@ export const MainHomeView = ({
       }
     };
 
+    const handleOpenFullFleetMap = () => {
+      triggerHaptic('medium');
+      if (typeof ensureFullPersonalDirectoryLoaded === 'function') {
+        ensureFullPersonalDirectoryLoaded();
+      }
+      setFocusedCommanderUnitRequest(null);
+      setIsCommanderGpsModalOpen(true);
+    };
+
+    const handleTogglePersonalExpand = () => {
+      triggerHaptic('medium');
+      setIsPersonalExpanded((prev) => {
+        const next = !prev;
+        if (next) {
+          setDisponiblesRenderLimit(24);
+          if (typeof ensureFullPersonalDirectoryLoaded === 'function') {
+            ensureFullPersonalDirectoryLoaded();
+          }
+        }
+        return next;
+      });
+    };
+
+    const mapCardRb = rbCardProps(0);
+    const persCardRb = rbCardProps(2);
+
     return (
       <View style={styles.tabScrollContainer}>
-        {/* Panel Desplegable de Estado de Carros para el Comandante (idRadial == "1") */}
-        {renderCommanderUnitsStatusPanel()}
-
-        {/* Selector de Compañía Dinámico con RubberSegment (Oculto en Cuerpos de 1 sola compañía) */}
-        {!isSingleCompanyInstitution && canViewAllCompanies ? (
-          <View dataSet={{ rbItem: '1' }} style={{ marginBottom: 12 }}>
-            <RubberSegment
-              options={[
-                ...institutionCompaniesList.map((c) => ({
-                  id: c.filterLabel,
-                  label: c.filterLabel
-                })),
-                { id: 'TODAS', label: 'TODAS' }
-              ]}
-              value={selectedCompanyFilter}
-              onChange={(nextComp) => {
-                triggerHaptic('medium');
-                if (selectedCompanyFilter !== nextComp) {
-                  setDisponiblesRenderLimit(24);
-                  setSelectedCompanyFilter(nextComp);
-                }
-              }}
-              isDarkMode={isDarkMode}
-              isPinkMode={isPinkMode}
-              height={38}
-            />
-          </View>
-        ) : null}
-
-        {/* Tarjeta Superior En Servicio (0-9) + ContextMeter Proporcional Real */}
-        <View
-          dataSet={{ rbCard: '1' }}
+        {/* 1. TARJETA PARA ABRIR MAPA DE UBICACIONES DE UNIDADES Y PERSONAL EN SERVICIO */}
+        <TouchableOpacity
+          dataSet={{ ...mapCardRb.dataSet, rbCascade: '1', rbPress: '1' }}
+          activeOpacity={0.86}
+          onPress={handleOpenFullFleetMap}
           style={[
             styles.glassCard,
             {
               backgroundColor: glassSurfaceBg,
               borderColor: glassSurfaceBorder,
+              borderRadius: 20,
               padding: 14,
-              minHeight: 84,
-              marginBottom: 12,
-              gap: 10
-            }
+              marginBottom: 12
+            },
+            Platform.OS === 'web' ? { '--rb-cascade-delay': '0ms' } : null,
+            mapCardRb.webStyle
           ]}
         >
           <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
-              justifyContent: 'space-between'
+              justifyContent: 'space-between',
+              marginBottom: 6
             }}
           >
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              <Users size={20} color={isDarkMode ? '#4ADE80' : '#15803D'} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Satellite size={16} color="#38BDF8" />
               <Text
                 style={{
                   color: isDarkMode ? '#FFFFFF' : '#0F172A',
-                  fontSize: 15,
+                  fontSize: 13,
                   fontWeight: '900',
-                  marginLeft: 8
+                  letterSpacing: 0.6,
+                  flex: 1
+                }}
+                numberOfLines={1}
+              >
+                MAPA DE UBICACIONES
+              </Text>
+            </View>
+
+            <View
+              style={{
+                backgroundColor: isDarkMode ? 'rgba(14, 165, 233, 0.20)' : '#E0F2FE',
+                borderColor: isDarkMode ? 'rgba(56, 189, 248, 0.42)' : 'rgba(2, 132, 199, 0.45)',
+                borderWidth: 1,
+                borderRadius: 9,
+                paddingHorizontal: 9,
+                paddingVertical: 3.5,
+                marginLeft: 8
+              }}
+            >
+              <Text
+                style={{
+                  color: isDarkMode ? '#38BDF8' : '#0369A1',
+                  fontSize: 10,
+                  fontWeight: '900',
+                  letterSpacing: 0.3
                 }}
               >
-                En Servicio (0-9)
+                GPS EN VIVO
+              </Text>
+            </View>
+          </View>
+
+          <Text
+            style={{
+              color: isDarkMode ? '#94A3B8' : '#475569',
+              fontSize: 11,
+              fontWeight: '700',
+              marginBottom: 11
+            }}
+            numberOfLines={2}
+          >
+            Ubicación en tiempo real de unidades y personal en servicio
+          </Text>
+
+          <View
+            style={{
+              width: '100%',
+              height: 44,
+              borderRadius: 12,
+              backgroundColor: '#0284C7',
+              borderWidth: 1,
+              borderColor: '#7DD3FC',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 7
+            }}
+          >
+            <Navigation size={15} color="#FFFFFF" />
+            <Text
+              style={{
+                color: '#FFFFFF',
+                fontSize: 11,
+                fontWeight: '900',
+                letterSpacing: 0.5
+              }}
+            >
+              VER UBICACIONES
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* 2. TARJETA DESPLEGABLE DE UNIDADES (Sin botón VER UBICACIONES) */}
+        {renderCommanderUnitsStatusPanel()}
+
+        {/* 3. TARJETA DESPLEGABLE DE PERSONAL (Mismo comportamiento bajo demanda que UNIDADES) */}
+        <View
+          dataSet={{ ...persCardRb.dataSet, rbCascade: '1' }}
+          style={[
+            styles.glassCard,
+            {
+              backgroundColor: glassSurfaceBg,
+              borderColor: glassSurfaceBorder,
+              borderRadius: 20,
+              padding: 14,
+              marginBottom: 0
+            },
+            Platform.OS === 'web' ? { '--rb-cascade-delay': '90ms' } : null,
+            persCardRb.webStyle
+          ]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.84}
+            onPress={handleTogglePersonalExpand}
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 10
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <Users size={16} color={isDarkMode ? '#4ADE80' : '#15803D'} />
+              <Text
+                style={{
+                  color: isDarkMode ? '#FFFFFF' : '#0F172A',
+                  fontSize: 13,
+                  fontWeight: '900',
+                  letterSpacing: 0.6,
+                  flex: 1
+                }}
+                numberOfLines={1}
+              >
+                PERSONAL
               </Text>
             </View>
 
@@ -8065,128 +8776,261 @@ export const MainHomeView = ({
                 backgroundColor: isDarkMode ? 'rgba(22, 101, 52, 0.40)' : '#DCFCE7',
                 borderColor: isDarkMode ? 'rgba(74, 222, 128, 0.40)' : 'rgba(22, 163, 74, 0.58)',
                 borderWidth: 1,
-                borderRadius: 12,
-                paddingHorizontal: 12,
-                paddingVertical: 4
+                borderRadius: 9,
+                paddingHorizontal: 9,
+                paddingVertical: 3.5,
+                marginLeft: 8
               }}
             >
-              <CountUp
-                to={active09Count}
-                suffix={` / ${displayedFirefighters.length}`}
-                style={{
-                  color: isDarkMode ? '#4ADE80' : '#14532D',
-                  fontSize: 13.5,
-                  fontWeight: '900'
-                }}
-              />
-            </View>
-          </View>
-
-          <ContextMeter
-            groups={[
-              { id: '09', count: active09Count, status: 'available', label: '0-9 Disp.' },
-              ...(specialStatusCount > 0
-                ? [{ id: 'esp', count: specialStatusCount, status: 'warning', label: 'Permiso/Lic.' }]
-                : []),
-              { id: '08', count: out08Count, status: 'out08', label: '0-8 F/S' }
-            ]}
-            showLabels
-            isDarkMode={isDarkMode}
-            isPinkMode={isPinkMode}
-          />
-        </View>
-
-        {/* Grilla 3 Columnas idéntica a DisponiblesTab en TabScreens.kt + Versión de App en Teléfono (carga progresiva por scroll) */}
-        <View style={styles.threeColGrid}>
-          {(displayedFirefighters.length > disponiblesRenderLimit
-            ? displayedFirefighters.slice(0, disponiblesRenderLimit)
-            : displayedFirefighters
-          ).map((bombero, idx) => {
-            const st = getFirefighterStatusStyle(bombero.estado);
-            const rawStatusText = String(bombero.estado || '0-8').trim().toUpperCase();
-            const bPhoto = getPhotoUri(bombero.foto);
-            const dispRb = rbCardProps(idx + 1);
-            const appVerInfo = resolvePersonnelAppVersionInfo(bombero, SENTINEL_ONE_VERSION);
-
-            return (
-              <TouchableOpacity
-                key={bombero.idRegistro || bombero.idRadial}
-                dataSet={dispRb.dataSet}
-                style={[
-                  styles.dispGridCard,
-                  {
-                    backgroundColor: gridGlassSurfaceBg,
-                    borderColor: glassSurfaceBorder
-                  },
-                  dispRb.webStyle
-                ]}
-                onPress={(e) => {
-                  triggerHaptic('medium');
-                  triggerClickSpark(e);
-                  setSelectedBomberoModal(bombero);
-                }}
-                activeOpacity={0.78}
-              >
-                <View
-                  style={[
-                    styles.dispAvatarBox,
-                    { borderColor: st.color }
-                  ]}
-                >
-                  <CachedAvatarImage
-                    uri={bPhoto}
-                    fallbackUri={logoUrl}
-                    style={styles.dispAvatarImg}
-                  />
-                </View>
-
-                <Text
-                  style={[
-                    styles.dispCardName,
-                    { color: isDarkMode ? '#FFFFFF' : '#0F172A' }
-                  ]}
-                  numberOfLines={2}
-                >
-                  {bombero.nombre || bombero.nombreBombero}
-                </Text>
-
-                <Text style={styles.dispCardCargo} numberOfLines={1}>
-                  {bombero.idRadial} - {bombero.cargo || 'Bombero'}
-                </Text>
-
-                <Text
-                  numberOfLines={1}
+              {isPersonalRosterLoaded ? (
+                <CountUp
+                  to={active09Count}
+                  suffix={`/${displayedFirefighters.length} DISP.`}
                   style={{
-                    fontSize: 8,
-                    fontWeight: '800',
-                    marginTop: 2,
-                    color: !appVerInfo.hasApp
-                      ? '#64748B'
-                      : appVerInfo.isLatest
-                        ? isDarkMode
-                          ? '#34D399'
-                          : '#15803D'
-                        : isDarkMode
-                          ? '#FBBF24'
-                          : '#B45309'
+                    color: isDarkMode ? '#4ADE80' : '#14532D',
+                    fontSize: 10.5,
+                    fontWeight: '900'
+                  }}
+                />
+              ) : (
+                <Text
+                  style={{
+                    color: isDarkMode ? '#4ADE80' : '#14532D',
+                    fontSize: 10,
+                    fontWeight: '900',
+                    letterSpacing: 0.3
                   }}
                 >
-                  {appVerInfo.shortBadgeText}
+                  DOTACIÓN
                 </Text>
+              )}
+            </View>
+          </TouchableOpacity>
 
-                <View
-                  style={[
-                    styles.dispStatusBadge,
-                    { backgroundColor: st.bg, borderColor: st.border }
-                  ]}
-                >
-                  <Text style={[styles.dispStatusBadgeText, { color: st.color }]}>
-                    {rawStatusText}
+          {isPersonalRosterLoaded ? (
+            <ContextMeter
+              groups={[
+                { id: '09', count: active09Count, status: 'available', label: '0-9 Disp.' },
+                ...(specialStatusCount > 0
+                  ? [{ id: 'esp', count: specialStatusCount, status: 'warning', label: 'Permiso/Lic.' }]
+                  : []),
+                { id: '08', count: out08Count, status: 'out08', label: '0-8 F/S' }
+              ]}
+              showLabels
+              isDarkMode={isDarkMode}
+              isPinkMode={isPinkMode}
+              style={{ marginBottom: 11 }}
+            />
+          ) : (
+            <Text
+              style={{
+                color: isDarkMode ? '#94A3B8' : '#475569',
+                fontSize: 11,
+                fontWeight: '700',
+                marginBottom: 11
+              }}
+            >
+              Presione para cargar y ver el estado de todos los bomberos
+            </Text>
+          )}
+
+          <TouchableOpacity
+            dataSet={{ rbPress: '1' }}
+            onPress={handleTogglePersonalExpand}
+            activeOpacity={0.85}
+            style={{
+              width: '100%',
+              height: 42,
+              borderRadius: 12,
+              backgroundColor: isDarkMode ? 'rgba(30, 41, 59, 0.92)' : '#F1F5F9',
+              borderWidth: 1,
+              borderColor: isDarkMode ? 'rgba(148, 163, 184, 0.35)' : '#CBD5E1',
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 7
+            }}
+          >
+            <Users size={15} color={isDarkMode ? '#F8FAFC' : '#0F172A'} />
+            <Text
+              style={{
+                color: isDarkMode ? '#F8FAFC' : '#0F172A',
+                fontSize: 11,
+                fontWeight: '900',
+                letterSpacing: 0.5
+              }}
+            >
+              {isPersonalExpanded ? 'MINIMIZAR PERSONAL' : 'VER PERSONAL'}
+            </Text>
+            {Platform.OS === 'web' ? (
+              <span
+                className="rb-chevron-rot"
+                style={{ transform: isPersonalExpanded ? 'rotate(180deg)' : 'rotate(0deg)' }}
+              >
+                <ChevronDown size={15} color="#94A3B8" />
+              </span>
+            ) : isPersonalExpanded ? (
+              <ChevronUp size={15} color="#94A3B8" />
+            ) : (
+              <ChevronDown size={15} color="#94A3B8" />
+            )}
+          </TouchableOpacity>
+
+          <SmoothCollapse open={isPersonalExpanded} durationMs={320}>
+            <View
+              style={{
+                marginTop: 12,
+                paddingTop: 10,
+                borderTopWidth: 1,
+                borderTopColor: isDarkMode ? 'rgba(255, 255, 255, 0.10)' : 'rgba(15, 23, 42, 0.10)'
+              }}
+            >
+              {/* Selector de Compañía Dinámico con RubberSegment (Oculto en Cuerpos de 1 sola compañía) */}
+              {!isSingleCompanyInstitution && canViewAllCompanies ? (
+                <View dataSet={{ rbItem: '1' }} style={{ marginBottom: 12 }}>
+                  <RubberSegment
+                    options={[
+                      ...institutionCompaniesList.map((c) => ({
+                        id: c.filterLabel,
+                        label: c.filterLabel
+                      })),
+                      { id: 'TODAS', label: 'TODAS' }
+                    ]}
+                    value={selectedCompanyFilter}
+                    onChange={(nextComp) => {
+                      triggerHaptic('medium');
+                      if (selectedCompanyFilter !== nextComp) {
+                        setDisponiblesRenderLimit(24);
+                        setSelectedCompanyFilter(nextComp);
+                      }
+                    }}
+                    isDarkMode={isDarkMode}
+                    isPinkMode={isPinkMode}
+                    height={38}
+                  />
+                </View>
+              ) : null}
+
+              {isLoadingPersonalRoster && !isPersonalRosterLoaded ? (
+                <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                  <Text
+                    style={{
+                      color: isDarkMode ? '#CBD5E1' : '#475569',
+                      fontSize: 11.5,
+                      fontWeight: '800'
+                    }}
+                  >
+                    Cargando listado de bomberos...
                   </Text>
                 </View>
-              </TouchableOpacity>
-            );
-          })}
+              ) : (
+                <View style={styles.threeColGrid}>
+                  {(displayedFirefighters.length > disponiblesRenderLimit
+                    ? displayedFirefighters.slice(0, disponiblesRenderLimit)
+                    : displayedFirefighters
+                  ).map((bombero, idx) => {
+                    const st = getFirefighterStatusStyle(bombero.estado);
+                    const rawStatusText = String(bombero.estado || '0-8').trim().toUpperCase();
+                    const radialText = String(bombero.idRadial || bombero.idRegistro || '—').trim();
+                    const dispRb = rbCardProps(idx + 1);
+                    const appVerInfo = resolvePersonnelAppVersionInfo(bombero, SENTINEL_ONE_VERSION);
+
+                    return (
+                      <TouchableOpacity
+                        key={bombero.idRegistro || bombero.idRadial}
+                        dataSet={{ ...dispRb.dataSet, rbCascade: '1', rbPress: '1' }}
+                        style={[
+                          styles.dispGridCard,
+                          {
+                            backgroundColor: gridGlassSurfaceBg,
+                            borderColor: glassSurfaceBorder
+                          },
+                          Platform.OS === 'web'
+                            ? { '--rb-cascade-delay': `${Math.min(idx, 14) * 18}ms` }
+                            : null,
+                          dispRb.webStyle
+                        ]}
+                        onPress={(e) => {
+                          triggerHaptic('medium');
+                          triggerClickSpark(e);
+                          setSelectedBomberoModal(bombero);
+                        }}
+                        activeOpacity={0.78}
+                      >
+                        <View
+                          style={[
+                            styles.dispAvatarBox,
+                            {
+                              borderColor: st.border,
+                              backgroundColor: st.bg
+                            }
+                          ]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: st.color,
+                              fontSize: radialText.length >= 4 ? 12.5 : 15,
+                              fontWeight: '900',
+                              letterSpacing: 0.3,
+                              textAlign: 'center'
+                            }}
+                          >
+                            {radialText}
+                          </Text>
+                        </View>
+
+                        <Text
+                          style={[
+                            styles.dispCardName,
+                            { color: isDarkMode ? '#FFFFFF' : '#0F172A' }
+                          ]}
+                          numberOfLines={2}
+                        >
+                          {bombero.nombre || bombero.nombreBombero}
+                        </Text>
+
+                        <Text style={styles.dispCardCargo} numberOfLines={1}>
+                          {bombero.cargo || 'Bombero'}
+                        </Text>
+
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 8,
+                            fontWeight: '800',
+                            marginTop: 2,
+                            color: !appVerInfo.hasApp
+                              ? '#64748B'
+                              : appVerInfo.isLatest
+                                ? isDarkMode
+                                  ? '#34D399'
+                                  : '#15803D'
+                                : isDarkMode
+                                  ? '#FBBF24'
+                                  : '#B45309'
+                          }}
+                        >
+                          {appVerInfo.shortBadgeText}
+                        </Text>
+
+                        <View
+                          style={[
+                            styles.dispStatusBadge,
+                            { backgroundColor: st.bg, borderColor: st.border }
+                          ]}
+                        >
+                          <Text style={[styles.dispStatusBadgeText, { color: st.color }]}>
+                            {rawStatusText}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+          </SmoothCollapse>
         </View>
       </View>
     );
@@ -8201,6 +9045,25 @@ export const MainHomeView = ({
     nombreMostrar ||
     'CUERPO DE BOMBEROS'
   ).toUpperCase();
+
+  const hasFloatingFabOnCurrentTab = Boolean(
+    (currentTab === 'ordenes' && canPublishOrders) ||
+      (currentTab === 'alertas' && canPublishAlerts)
+  );
+  const effectiveScrollBottomPadding = hasFloatingFabOnCurrentTab
+    ? bottomBarReservedHeight + 52
+    : bottomBarReservedHeight + 10;
+  const canScrollCurrentTab =
+    scrollViewportHeight <= 0 || tabInnerHeight <= 0
+      ? true
+      : headerContentOffset + tabInnerHeight + effectiveScrollBottomPadding >
+        scrollViewportHeight + 6;
+
+  useEffect(() => {
+    if (!canScrollCurrentTab && scrollBodyRef.current?.scrollTo) {
+      scrollBodyRef.current.scrollTo({ y: 0, animated: false });
+    }
+  }, [canScrollCurrentTab, currentTab]);
 
   return (
     <View
@@ -8259,8 +9122,37 @@ export const MainHomeView = ({
           }
         }}
       >
-        {/* Logo SENTINEL ONE centrado sin texto adicional */}
+        {/* Botón de 3 líneas (Menú lateral izquierdo) al costado izquierdo + Logo SENTINEL ONE centrado */}
         <View style={styles.v2BrandHeader}>
+          <TouchableOpacity
+            ref={tourProfileRef}
+            collapsable={false}
+            dataSet={{ rbPress: '1', sentinelNoTabSwipe: '1' }}
+            style={[
+              styles.v2HamburgerBtn,
+              {
+                backgroundColor: isPinkMode
+                  ? 'rgba(58, 12, 42, 0.72)'
+                  : isDarkMode
+                    ? 'rgba(15, 23, 42, 0.68)'
+                    : 'rgba(255, 255, 255, 0.82)',
+                borderColor: isPinkMode
+                  ? 'rgba(244, 114, 182, 0.42)'
+                  : isDarkMode
+                    ? 'rgba(255, 255, 255, 0.18)'
+                    : 'rgba(15, 23, 42, 0.14)'
+              }
+            ]}
+            onPress={(e) => {
+              triggerHaptic('medium');
+              triggerClickSpark(e);
+              setProfileDrawerVisible(true);
+            }}
+            activeOpacity={0.78}
+          >
+            <Menu size={21} color={topHeaderPrimaryText} strokeWidth={2.5} />
+          </TouchableOpacity>
+
           <Image
             source={
               isDarkMode
@@ -8294,17 +9186,8 @@ export const MainHomeView = ({
           />
 
           <View style={styles.profileRow}>
-            {/* Foto + Nombre + Cargo (Al tocar abre el Drawer lateral) */}
-            <TouchableOpacity
-              ref={tourProfileRef}
-              collapsable={false}
-              style={styles.profileRowLeft}
-              onPress={() => {
-                triggerHaptic('medium');
-                setProfileDrawerVisible(true);
-              }}
-              activeOpacity={0.75}
-            >
+            {/* Foto + Nombre + Cargo (Solo informativo; la barra lateral se abre exclusivamente con el botón de 3 líneas superior izquierdo) */}
+            <View style={styles.profileRowLeft}>
               <View
                 style={[
                   styles.shieldAvatarContainer,
@@ -8336,7 +9219,7 @@ export const MainHomeView = ({
                   {user?.idRadial || '1'} - {user?.cargo || 'Voluntario'}
                 </Text>
               </View>
-            </TouchableOpacity>
+            </View>
           </View>
 
           {/* Divisor horizontal + Fila inferior con Título de Pestaña a la izquierda y Botones 09/08 a la derecha */}
@@ -8436,10 +9319,11 @@ export const MainHomeView = ({
                   }}
                   isDarkMode={isDarkMode}
                   isPinkMode={isPinkMode}
-                  height={34}
-                  borderRadius={11}
-                  fontSize={12}
-                  style={{ width: 98 }}
+                  height={40}
+                  borderRadius={13}
+                  fontSize={14.5}
+                  inset={2}
+                  style={{ width: 118 }}
                 />
               )}
             </View>
@@ -8447,8 +9331,16 @@ export const MainHomeView = ({
         </View>
       </View>
 
-      {/* Cuerpo desplazable de borde a borde: las tarjetas inician exactamente debajo de la tarjeta de estado y pasan por detrás solo al hacer scroll recibiendo desenfoque óptico real */}
-      <View style={styles.scrollBodyViewport}>
+      {/* Cuerpo desplazable de borde a borde: las tarjetas inician exactamente debajo de la tarjeta de estado y solo permite hacer scroll cuando realmente hay contenido más allá de la pantalla */}
+      <View
+        style={styles.scrollBodyViewport}
+        onLayout={(e) => {
+          const h = e?.nativeEvent?.layout?.height;
+          if (typeof h === 'number' && h > 200 && Math.abs(h - scrollViewportHeight) > 1) {
+            setScrollViewportHeight(Math.round(h));
+          }
+        }}
+      >
         <View
           ref={tourActivityRef}
           collapsable={false}
@@ -8463,10 +9355,25 @@ export const MainHomeView = ({
         />
         <ScrollView
           ref={scrollBodyRef}
-          style={styles.scrollBody}
+          scrollEnabled={canScrollCurrentTab}
+          bounces={canScrollCurrentTab}
+          alwaysBounceVertical={false}
+          overScrollMode={canScrollCurrentTab ? 'auto' : 'never'}
+          style={[
+            styles.scrollBody,
+            Platform.OS === 'web'
+              ? {
+                  overflowY: canScrollCurrentTab ? 'auto' : 'hidden',
+                  overscrollBehaviorY: 'none'
+                }
+              : null
+          ]}
           contentContainerStyle={[
             styles.scrollBodyContent,
-            { paddingTop: headerContentOffset }
+            {
+              paddingTop: headerContentOffset,
+              paddingBottom: effectiveScrollBottomPadding
+            }
           ]}
           showsVerticalScrollIndicator={false}
           onScroll={handleMainScroll}
@@ -8476,7 +9383,16 @@ export const MainHomeView = ({
           onTouchEnd={handleTouchEnd}
         >
           {Platform.OS === 'web' ? (
-            <View dataSet={{ rbStage: rbStageToken }} style={{ zIndex: 2 }}>
+            <View
+              dataSet={{ rbStage: rbStageToken }}
+              style={{ zIndex: 2 }}
+              onLayout={(e) => {
+                const h = e?.nativeEvent?.layout?.height;
+                if (typeof h === 'number' && Math.abs(h - tabInnerHeight) > 1) {
+                  setTabInnerHeight(Math.round(h));
+                }
+              }}
+            >
               {currentTab === 'actividad' && renderActividadTab()}
               {currentTab === 'ordenes' && renderOrdenesTab()}
               {currentTab === 'alertas' && renderAlertasTab()}
@@ -8486,6 +9402,12 @@ export const MainHomeView = ({
             </View>
           ) : (
             <Animated.View
+              onLayout={(e) => {
+                const h = e?.nativeEvent?.layout?.height;
+                if (typeof h === 'number' && Math.abs(h - tabInnerHeight) > 1) {
+                  setTabInnerHeight(Math.round(h));
+                }
+              }}
               style={[
                 {
                   opacity: tabFadeAnim,
@@ -8539,20 +9461,6 @@ export const MainHomeView = ({
         visible={profileDrawerVisible}
         onClose={() => setProfileDrawerVisible(false)}
         onOpenSentinelMed={() => setSentinelMedModalVisible(true)}
-        onOpenSentinelSci={() => {
-          setSentinelSciServiceId('');
-          setSentinelSciModalVisible(true);
-        }}
-        onStartGuidedTour={() => {
-          if (currentTab !== 'actividad') {
-            switchTabAnimated('actividad');
-          } else {
-            scrollBodyRef.current?.scrollTo?.({ y: 0, animated: false });
-          }
-          setTimeout(() => {
-            setGuidedTourVisible(true);
-          }, 120);
-        }}
         onLogout={onLogout}
       />
 
@@ -8570,13 +9478,14 @@ export const MainHomeView = ({
       />
 
       {/* MODAL GPS DE UNIDADES Y PERSONAL EN SERVICIO (SIEMPRE PANTALLA COMPLETA — INSTANCIA ÚNICA) */}
-      {isStrictCommander ? (
+      {showDisponiblesTab || activeSalidaUnitsList.length > 0 || isCommanderGpsModalOpen ? (
         <CommanderTacticalNavMap
           visible={isCommanderGpsModalOpen}
           onClose={() => setIsCommanderGpsModalOpen(false)}
           fleetList={commanderFleetList}
           activeDispatches={commanderActiveDispatches}
-          firefightersList={allFirefighters}
+          openBitacorasList={openBitacorasList}
+          firefightersList={showDisponiblesTab ? allFirefighters : []}
           cuartelLat={cuartelLat}
           cuartelLng={cuartelLng}
           cuarteles={cuarteles}
@@ -8670,7 +9579,19 @@ export const MainHomeView = ({
           zIndex={42}
         />
       ) : null}
-      <View style={styles.v2BottomBarContainer}>
+      <View
+        style={styles.v2BottomBarContainer}
+        onLayout={(e) => {
+          const lay = e?.nativeEvent?.layout;
+          if (lay && typeof lay.height === 'number' && lay.height > 40) {
+            const bottomOffset = Platform.OS === 'ios' ? 14 : 18;
+            const nextReserved = Math.ceil(lay.height + bottomOffset);
+            if (Math.abs(nextReserved - bottomBarReservedHeight) > 1) {
+              setBottomBarReservedHeight(nextReserved);
+            }
+          }
+        }}
+      >
         <View
           ref={tourBottomBarRef}
           collapsable={false}
@@ -8800,7 +9721,7 @@ export const MainHomeView = ({
                   }
                 ]}
               >
-                {isMeCentralOperator ? 'Despacho' : 'Actividad'}
+                Despachos
               </Text>
             </View>
           </TouchableOpacity>
@@ -9042,7 +9963,7 @@ export const MainHomeView = ({
                     }
                   ]}
                 >
-                  Disponibles
+                  Recursos
                 </Text>
               </View>
             </TouchableOpacity>
@@ -9250,6 +10171,7 @@ export const MainHomeView = ({
 
         return (
           <View
+            dataSet={{ rbCascade: '1' }}
             style={{
               position: 'absolute',
               top: 0,
@@ -9500,16 +10422,37 @@ const styles = StyleSheet.create({
   scrollBodyContent: {
     paddingHorizontal: 14,
     paddingTop: Platform.OS === 'ios' ? 284 : 278,
-    paddingBottom: 184
+    paddingBottom: 114
   },
   v2BrandHeader: {
+    position: 'relative',
+    width: '100%',
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8
   },
+  v2HamburgerBtn: {
+    position: 'absolute',
+    left: 0,
+    zIndex: 6,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web'
+      ? {
+          backdropFilter: 'blur(16px) saturate(165%)',
+          WebkitBackdropFilter: 'blur(16px) saturate(165%)',
+          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.14)'
+        }
+      : {})
+  },
   v2BrandLogoImage: {
     height: 48,
-    width: '72%'
+    width: '64%'
   },
   tabScrollContainer: {
     width: '100%'
@@ -9579,14 +10522,14 @@ const styles = StyleSheet.create({
     marginTop: 2
   },
   restrictedStatusPill: {
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 10,
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center'
   },
   restrictedStatusPillText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '900',
     color: '#FFFFFF',
     letterSpacing: 0.7
@@ -9611,17 +10554,20 @@ const styles = StyleSheet.create({
   topCardDivider: {
     height: 1,
     width: '100%',
-    marginTop: 11
+    marginTop: 10
   },
   sectionFooterRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 9,
-    gap: 10
+    paddingTop: 7,
+    marginBottom: -5,
+    gap: 8
   },
   footerStatusRight: {
-    flexShrink: 0
+    flexShrink: 0,
+    marginRight: -6,
+    marginTop: -2
   },
   sectionFooterTitle: {
     flex: 1,

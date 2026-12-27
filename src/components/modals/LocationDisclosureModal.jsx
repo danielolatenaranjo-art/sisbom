@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
+import { useAuthStore } from '../../store/useAuthStore';
 import {
   MapPin,
   CheckCircle2,
@@ -52,6 +53,7 @@ export function readNativePermissionsStatus() {
 }
 
 export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
+  const { isDarkMode, isPinkMode } = useAuthStore();
   const [perms, setPerms] = useState(() => readNativePermissionsStatus());
   const isIos =
     typeof window !== 'undefined' &&
@@ -206,58 +208,153 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
     if (onAccept) onAccept(current);
   };
 
+  const themeColors = isPinkMode
+    ? {
+        tint: 'rgba(18, 4, 15, 0.64)',
+        cardBg: 'rgba(46, 8, 33, 0.90)',
+        cardBorder: 'rgba(244, 114, 182, 0.44)',
+        iconCircleBg: 'rgba(236, 72, 153, 0.22)',
+        iconCircleBorder: 'rgba(244, 114, 182, 0.42)',
+        iconColor: '#F9A8D4',
+        title: '#FDF2F8',
+        body: '#FCE7F3',
+        muted: '#FBCFE8',
+        divider: 'rgba(244, 114, 182, 0.24)',
+        permPendingBg: 'rgba(68, 12, 48, 0.60)',
+        permPendingBorder: 'rgba(244, 114, 182, 0.34)',
+        permActiveBg: 'rgba(88, 18, 62, 0.56)',
+        permActiveBorder: 'rgba(52, 211, 153, 0.52)',
+        permIconBg: 'rgba(236, 72, 153, 0.20)',
+        permIconColor: '#F9A8D4',
+        pillBg: '#DB2777',
+        pillBorder: 'rgba(251, 207, 232, 0.55)',
+        acceptPendingBg: '#DB2777',
+        acceptPendingBorder: 'rgba(251, 207, 232, 0.55)',
+        declineBg: 'rgba(88, 18, 62, 0.36)',
+        declineBorder: 'rgba(244, 114, 182, 0.30)',
+        declineText: '#F9A8D4'
+      }
+    : isDarkMode
+      ? {
+          tint: 'rgba(4, 7, 15, 0.72)',
+          cardBg: 'rgba(11, 17, 32, 0.88)',
+          cardBorder: 'rgba(255, 255, 255, 0.16)',
+          iconCircleBg: 'rgba(255, 255, 255, 0.06)',
+          iconCircleBorder: 'rgba(255, 255, 255, 0.14)',
+          iconColor: '#E2E8F0',
+          title: '#FFFFFF',
+          body: '#CBD5E1',
+          muted: '#94A3B8',
+          divider: 'rgba(255, 255, 255, 0.10)',
+          permPendingBg: 'rgba(30, 41, 59, 0.55)',
+          permPendingBorder: 'rgba(255, 255, 255, 0.12)',
+          permActiveBg: 'rgba(30, 41, 59, 0.75)',
+          permActiveBorder: 'rgba(16, 185, 129, 0.35)',
+          permIconBg: 'rgba(255, 255, 255, 0.06)',
+          permIconColor: '#CBD5E1',
+          pillBg: 'rgba(255, 255, 255, 0.12)',
+          pillBorder: 'rgba(255, 255, 255, 0.20)',
+          acceptPendingBg: '#1E293B',
+          acceptPendingBorder: 'rgba(255, 255, 255, 0.22)',
+          declineBg: 'rgba(255, 255, 255, 0.04)',
+          declineBorder: 'rgba(255, 255, 255, 0.10)',
+          declineText: '#94A3B8'
+        }
+      : {
+          tint: 'rgba(15, 23, 42, 0.36)',
+          cardBg: 'rgba(255, 255, 255, 0.94)',
+          cardBorder: 'rgba(15, 23, 42, 0.12)',
+          iconCircleBg: '#FEF2F2',
+          iconCircleBorder: 'rgba(220, 38, 38, 0.22)',
+          iconColor: '#DC2626',
+          title: '#0F172A',
+          body: '#334155',
+          muted: '#475569',
+          divider: 'rgba(15, 23, 42, 0.10)',
+          permPendingBg: '#F8FAFC',
+          permPendingBorder: '#CBD5E1',
+          permActiveBg: '#ECFDF5',
+          permActiveBorder: 'rgba(16, 185, 129, 0.45)',
+          permIconBg: '#E2E8F0',
+          permIconColor: '#334155',
+          pillBg: '#DC2626',
+          pillBorder: '#B91C1C',
+          acceptPendingBg: '#DC2626',
+          acceptPendingBorder: '#B91C1C',
+          declineBg: '#F1F5F9',
+          declineBorder: '#CBD5E1',
+          declineText: '#475569'
+        };
+
   return (
     <AnimatedBlurModal
       visible={Boolean(visible)}
       onRequestClose={isIos ? () => {} : onDecline}
       blurPx={20}
       saturatePct={160}
-      tintColor="rgba(4, 7, 15, 0.72)"
+      tintColor={themeColors.tint}
       overlayStyle={styles.overlay}
     >
-      <View style={styles.card}>
+      <View
+        style={[
+          styles.card,
+          {
+            backgroundColor: themeColors.cardBg,
+            borderColor: themeColors.cardBorder
+          }
+        ]}
+      >
           {/* Cabecera */}
           <View style={styles.header}>
-            <View style={styles.iconCircle}>
-              <MapPin size={22} color="#E2E8F0" />
+            <View
+              style={[
+                styles.iconCircle,
+                {
+                  backgroundColor: themeColors.iconCircleBg,
+                  borderColor: themeColors.iconCircleBorder
+                }
+              ]}
+            >
+              <MapPin size={22} color={themeColors.iconColor} />
             </View>
             <View style={styles.headerText}>
-              <Text style={styles.title}>
+              <Text style={[styles.title, { color: themeColors.title }]}>
                 {isIos ? 'Permisos de la aplicación' : 'Aviso de uso de ubicación y permisos'}
               </Text>
             </View>
           </View>
 
-          <View style={styles.headerDivider} />
+          <View style={[styles.headerDivider, { backgroundColor: themeColors.divider }]} />
 
           {/* Contenido con texto justificado de lado a lado */}
           <ScrollView
             style={styles.scrollArea}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
           >
-            <Text style={styles.sectionHeading}>
+            <Text style={[styles.sectionHeading, { color: themeColors.title }]}>
               ¿Por qué Sentinel One solicita notificaciones y ubicación?
             </Text>
 
-            <Text style={styles.justifiedParagraph}>
+            <Text style={[styles.justifiedParagraph, { color: themeColors.body }]}>
               Sentinel One recibe alertas de emergencia y recopila datos de ubicación en tiempo real para permitir el despacho, el cálculo de rutas al cuartel o incidente y la confirmación de llegada y seguridad del bombero, incluso cuando la aplicación está en segundo plano durante una emergencia activa.
             </Text>
 
-            <Text style={styles.justifiedParagraph}>
-              <Text style={styles.boldLabel}>Despacho y seguridad: </Text>
+            <Text style={[styles.justifiedParagraph, { color: themeColors.body }]}>
+              <Text style={[styles.boldLabel, { color: themeColors.title }]}>Despacho y seguridad: </Text>
               Permite recibir el tono de alarma y conocer el arribo de bomberos y su ubicación en el perímetro de la emergencia.
             </Text>
 
-            <Text style={styles.justifiedParagraph}>
-              <Text style={styles.boldLabel}>Privacidad protegida: </Text>
+            <Text style={[styles.justifiedParagraph, { color: themeColors.body }]}>
+              <Text style={[styles.boldLabel, { color: themeColors.title }]}>Privacidad protegida: </Text>
               Sus datos de ubicación son de uso exclusivo institucional para emergencias y jamás se comparten con terceros ni fines publicitarios.
             </Text>
 
-            <View style={styles.sectionDivider} />
+            <View style={[styles.sectionDivider, { backgroundColor: themeColors.divider }]} />
 
             {/* Lista de Permisos según Sistema Operativo */}
-            <Text style={styles.sectionTitle}>
+            <Text style={[styles.sectionTitle, { color: themeColors.title }]}>
               {isIos
                 ? 'A continuación el sistema solicitará los siguientes permisos:'
                 : 'Active estos 4 permisos en su teléfono para continuar:'}
@@ -265,25 +362,41 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
 
             {isIos ? (
               <>
-                <View style={[styles.permCard, styles.permCardPending]}>
-                  <View style={styles.permIconBox}>
-                    <Bell size={18} color="#CBD5E1" />
+                <View
+                  style={[
+                    styles.permCard,
+                    {
+                      backgroundColor: themeColors.permPendingBg,
+                      borderColor: themeColors.permPendingBorder
+                    }
+                  ]}
+                >
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <Bell size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>1. Notificaciones de Emergencia</Text>
-                    <Text style={styles.permDesc}>
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>1. Notificaciones de Emergencia</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
                       Permite recibir alarmas de despacho, citaciones y avisos operativos de la Central de Alarmas.
                     </Text>
                   </View>
                 </View>
 
-                <View style={[styles.permCard, styles.permCardPending]}>
-                  <View style={styles.permIconBox}>
-                    <MapPin size={18} color="#CBD5E1" />
+                <View
+                  style={[
+                    styles.permCard,
+                    {
+                      backgroundColor: themeColors.permPendingBg,
+                      borderColor: themeColors.permPendingBorder
+                    }
+                  ]}
+                >
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <MapPin size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>2. Ubicación en Emergencias</Text>
-                    <Text style={styles.permDesc}>
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>2. Ubicación en Emergencias</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
                       Permite calcular distancia y ruta hacia el cuartel o emergencia y coordinar la llegada de unidades.
                     </Text>
                   </View>
@@ -295,24 +408,32 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
                 <TouchableOpacity
                   style={[
                     styles.permCard,
-                    perms.notifications ? styles.permCardActive : styles.permCardPending
+                    {
+                      backgroundColor: perms.notifications ? themeColors.permActiveBg : themeColors.permPendingBg,
+                      borderColor: perms.notifications ? themeColors.permActiveBorder : themeColors.permPendingBorder
+                    }
                   ]}
                   activeOpacity={0.8}
                   onPress={handleRequestNotifications}
                 >
-                  <View style={styles.permIconBox}>
-                    <Bell size={18} color="#CBD5E1" />
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <Bell size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>1. Notificaciones de Emergencia</Text>
-                    <Text style={styles.permDesc}>
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>1. Notificaciones de Emergencia</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
                       Permite sonar y mostrar alertas de despacho y cambios de estado.
                     </Text>
                   </View>
                   {perms.notifications ? (
                     <CheckCircle2 size={20} color="#10B981" />
                   ) : (
-                    <View style={styles.activatePill}>
+                    <View
+                      style={[
+                        styles.activatePill,
+                        { backgroundColor: themeColors.pillBg, borderColor: themeColors.pillBorder }
+                      ]}
+                    >
                       <Text style={styles.activatePillText}>Activar</Text>
                       <ChevronRight size={13} color="#FFFFFF" />
                     </View>
@@ -323,17 +444,20 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
                 <TouchableOpacity
                   style={[
                     styles.permCard,
-                    perms.backgroundLocation ? styles.permCardActive : styles.permCardPending
+                    {
+                      backgroundColor: perms.backgroundLocation ? themeColors.permActiveBg : themeColors.permPendingBg,
+                      borderColor: perms.backgroundLocation ? themeColors.permActiveBorder : themeColors.permPendingBorder
+                    }
                   ]}
                   activeOpacity={0.8}
                   onPress={handleRequestGpsAlways}
                 >
-                  <View style={styles.permIconBox}>
-                    <MapPin size={18} color="#CBD5E1" />
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <MapPin size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>2. Ubicación GPS: "Permitir todo el tiempo"</Text>
-                    <Text style={styles.permDesc}>
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>2. Ubicación GPS: &quot;Permitir todo el tiempo&quot;</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
                       {perms.fineLocation && !perms.backgroundLocation
                         ? 'Falta el permiso en segundo plano. Presione aquí y en Ubicación elija "Permitir todo el tiempo".'
                         : 'Al abrirse los ajustes de Ubicación, debe elegir la opción "Permitir todo el tiempo".'}
@@ -342,7 +466,12 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
                   {perms.backgroundLocation ? (
                     <CheckCircle2 size={20} color="#10B981" />
                   ) : (
-                    <View style={styles.activatePill}>
+                    <View
+                      style={[
+                        styles.activatePill,
+                        { backgroundColor: themeColors.pillBg, borderColor: themeColors.pillBorder }
+                      ]}
+                    >
                       <Text style={styles.activatePillText}>Activar</Text>
                       <ChevronRight size={13} color="#FFFFFF" />
                     </View>
@@ -353,24 +482,32 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
                 <TouchableOpacity
                   style={[
                     styles.permCard,
-                    perms.overlay ? styles.permCardActive : styles.permCardPending
+                    {
+                      backgroundColor: perms.overlay ? themeColors.permActiveBg : themeColors.permPendingBg,
+                      borderColor: perms.overlay ? themeColors.permActiveBorder : themeColors.permPendingBorder
+                    }
                   ]}
                   activeOpacity={0.8}
                   onPress={handleRequestOverlay}
                 >
-                  <View style={styles.permIconBox}>
-                    <Layers size={18} color="#CBD5E1" />
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <Layers size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>3. Mostrar sobre otras aplicaciones</Text>
-                    <Text style={styles.permDesc}>
-                      Busque "SENTINEL ONE" en la lista y active el interruptor para ver la alarma sobre pantalla bloqueada.
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>3. Mostrar sobre otras aplicaciones</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
+                      Busque &quot;SENTINEL ONE&quot; en la lista y active el interruptor para ver la alarma sobre pantalla bloqueada.
                     </Text>
                   </View>
                   {perms.overlay ? (
                     <CheckCircle2 size={20} color="#10B981" />
                   ) : (
-                    <View style={styles.activatePill}>
+                    <View
+                      style={[
+                        styles.activatePill,
+                        { backgroundColor: themeColors.pillBg, borderColor: themeColors.pillBorder }
+                      ]}
+                    >
                       <Text style={styles.activatePillText}>Activar</Text>
                       <ChevronRight size={13} color="#FFFFFF" />
                     </View>
@@ -381,24 +518,32 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
                 <TouchableOpacity
                   style={[
                     styles.permCard,
-                    perms.batteryUnrestricted ? styles.permCardActive : styles.permCardPending
+                    {
+                      backgroundColor: perms.batteryUnrestricted ? themeColors.permActiveBg : themeColors.permPendingBg,
+                      borderColor: perms.batteryUnrestricted ? themeColors.permActiveBorder : themeColors.permPendingBorder
+                    }
                   ]}
                   activeOpacity={0.8}
                   onPress={handleRequestBattery}
                 >
-                  <View style={styles.permIconBox}>
-                    <Zap size={18} color="#CBD5E1" />
+                  <View style={[styles.permIconBox, { backgroundColor: themeColors.permIconBg }]}>
+                    <Zap size={18} color={themeColors.permIconColor} />
                   </View>
                   <View style={styles.permInfo}>
-                    <Text style={styles.permTitle}>4. Batería sin restricciones 24/7</Text>
-                    <Text style={styles.permDesc}>
-                      Presione "Permitir" para que el teléfono no apague la alarma en la noche.
+                    <Text style={[styles.permTitle, { color: themeColors.title }]}>4. Batería sin restricciones 24/7</Text>
+                    <Text style={[styles.permDesc, { color: themeColors.muted }]}>
+                      Presione &quot;Permitir&quot; para que el teléfono no apague la alarma en la noche.
                     </Text>
                   </View>
                   {perms.batteryUnrestricted ? (
                     <CheckCircle2 size={20} color="#10B981" />
                   ) : (
-                    <View style={styles.activatePill}>
+                    <View
+                      style={[
+                        styles.activatePill,
+                        { backgroundColor: themeColors.pillBg, borderColor: themeColors.pillBorder }
+                      ]}
+                    >
                       <Text style={styles.activatePillText}>Activar</Text>
                       <ChevronRight size={13} color="#FFFFFF" />
                     </View>
@@ -413,7 +558,14 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
             <TouchableOpacity
               style={[
                 styles.acceptButton,
-                (allRequiredGranted || isIos) && styles.acceptButtonReady
+                {
+                  backgroundColor: themeColors.acceptPendingBg,
+                  borderColor: themeColors.acceptPendingBorder
+                },
+                (allRequiredGranted || isIos) &&
+                  (isPinkMode
+                    ? { backgroundColor: '#DB2777', borderColor: 'rgba(251, 207, 232, 0.6)' }
+                    : styles.acceptButtonReady)
               ]}
               activeOpacity={0.85}
               onPress={handlePrimaryAction}
@@ -423,11 +575,17 @@ export const LocationDisclosureModal = ({ visible, onAccept, onDecline }) => {
 
             {!isIos ? (
               <TouchableOpacity
-                style={styles.declineButton}
+                style={[
+                  styles.declineButton,
+                  {
+                    backgroundColor: themeColors.declineBg,
+                    borderColor: themeColors.declineBorder
+                  }
+                ]}
                 activeOpacity={0.75}
                 onPress={onDecline}
               >
-                <Text style={styles.declineButtonText}>AHORA NO</Text>
+                <Text style={[styles.declineButtonText, { color: themeColors.declineText }]}>AHORA NO</Text>
               </TouchableOpacity>
             ) : null}
           </View>

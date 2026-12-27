@@ -22,7 +22,9 @@ import {
   CheckCircle2,
   Crosshair,
   Radio,
-  Layers
+  Layers,
+  Phone,
+  AlertTriangle
 } from 'lucide-react-native';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useLicenseStore } from '../../store/useLicenseStore';
@@ -32,6 +34,8 @@ import {
   FIREFIGHTER_SPECIAL_REQUEST_KEYS
 } from '../../store/useOneDispatchRequestStore';
 import { SentinelSlideButton } from '../common/SentinelSlideButton';
+import { AnimatedBlurModal } from '../common/AnimatedBlurModal';
+import { SentinelNavZoomControls } from '../common/SentinelNavZoomControls';
 import { GeminiLiveRing } from '../common/GeminiLiveRing';
 import {
   FoldSendButton,
@@ -61,7 +65,7 @@ function buildGoogleInteractiveMapHtml({
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: ${mapBgColor}; overflow: hidden; user-select: none; -webkit-user-select: none; }
-    .leaflet-control-attribution { display: none !important; }
+    .leaflet-control-attribution, .leaflet-control-zoom { display: none !important; }
     .inc-pin {
       width: 32px; height: 32px; border-radius: 9999px;
       background: #dc2626; border: 3.5px solid #ffffff;
@@ -88,7 +92,7 @@ function buildGoogleInteractiveMapHtml({
     var uLng = ${Number(userLng || 0)};
 
     var map = L.map('map', {
-      zoomControl: interactive,
+      zoomControl: false,
       attributionControl: false,
       dragging: interactive,
       scrollWheelZoom: interactive,
@@ -96,15 +100,14 @@ function buildGoogleInteractiveMapHtml({
       touchZoom: interactive
     }).setView([cLat, cLng], 17);
 
-    var tileUrl = isSat
-      ? 'https://mt{s}.google.com/vt/lyrs=y&hl=es&x={x}&y={y}&z={z}'
-      : 'https://mt{s}.google.com/vt/lyrs=m&hl=es&x={x}&y={y}&z={z}';
-    L.tileLayer(tileUrl, { maxZoom: 21, subdomains: ['0', '1', '2', '3'] }).addTo(map);
+    var satUrl = 'https://mt{s}.google.com/vt/lyrs=y&hl=es&x={x}&y={y}&z={z}';
+    var streetsUrl = 'https://mt{s}.google.com/vt/lyrs=m&hl=es&x={x}&y={y}&z={z}';
+    var baseTileLayer = L.tileLayer(isSat ? satUrl : streetsUrl, { maxZoom: 21, subdomains: ['0', '1', '2', '3'] }).addTo(map);
 
-    if (hasUser) {
-      var gpsIcon = L.divIcon({ className: '', html: '<div class="gps-dot"></div>', iconSize: [15, 15], iconAnchor: [7, 7] });
-      L.marker([uLat, uLng], { icon: gpsIcon, interactive: false }).addTo(map);
-    }
+    var gpsIcon = L.divIcon({ className: '', html: '<div class="gps-dot"></div>', iconSize: [15, 15], iconAnchor: [7, 7] });
+    var userMarker = hasUser
+      ? L.marker([uLat, uLng], { icon: gpsIcon, interactive: false }).addTo(map)
+      : null;
 
     var pinIcon = L.divIcon({ className: '', html: '<div class="inc-pin"><div class="inc-pin-dot"></div></div>', iconSize: [32, 32], iconAnchor: [16, 16] });
     var marker = L.marker([cLat, cLng], { icon: pinIcon, draggable: interactive, interactive: interactive }).addTo(map);
@@ -123,6 +126,32 @@ function buildGoogleInteractiveMapHtml({
       map.on('click', function(ev) {
         marker.setLatLng(ev.latlng);
         emitPick(ev.latlng.lat, ev.latlng.lng);
+      });
+      window.addEventListener('message', function(ev) {
+        try {
+          var d = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+          if (!d || d.type !== 'SENTINEL_ONE_REQ_MAP_ACTION') return;
+          map.invalidateSize();
+          if (d.action === 'ZOOM_IN') {
+            map.zoomIn();
+          } else if (d.action === 'ZOOM_OUT') {
+            map.zoomOut();
+          } else if (d.action === 'SET_LAYER') {
+            var nextSat = d.layer !== 'streets';
+            baseTileLayer.setUrl(nextSat ? satUrl : streetsUrl);
+          } else if (d.action === 'SET_PIN' && isFinite(Number(d.lat)) && isFinite(Number(d.lng))) {
+            var nLat = Number(d.lat);
+            var nLng = Number(d.lng);
+            marker.setLatLng([nLat, nLng]);
+            if (d.isUserGps) {
+              if (userMarker) userMarker.setLatLng([nLat, nLng]);
+              else userMarker = L.marker([nLat, nLng], { icon: gpsIcon, interactive: false }).addTo(map);
+            }
+            if (d.pan !== false) {
+              map.panTo([nLat, nLng]);
+            }
+          }
+        } catch (err) {}
       });
     }
   </script>
@@ -143,11 +172,13 @@ export const FirefighterDispatchRequestCard = ({
   const {
     activeReport,
     currentCoords,
+    detectedComunaContext,
     isTrackingRtdb,
     isSubmittingReport,
     isUploadingPhotos,
     feedbackBanner,
     requestSingleGpsFix,
+    evaluateDispatchComunaForCoords,
     startFirefighterRequestSync,
     stopFirefighterRequestSync,
     submitFirefighterDispatchRequest,
@@ -160,6 +191,7 @@ export const FirefighterDispatchRequestCard = ({
   const [selectedKeyCode, setSelectedKeyCode] = useState('');
   const [locationMode, setLocationMode] = useState('GPS'); // 'GPS' | 'MAP'
   const [incidentCoords, setIncidentCoords] = useState(null);
+  const [mapPinComunaContext, setMapPinComunaContext] = useState(null);
   const [mapLayer, setMapLayer] = useState('hybrid'); // 'hybrid' | 'streets'
   const [detalle, setDetalle] = useState('');
   const [photos, setPhotos] = useState([]); // [{ file, previewUrl }]
@@ -168,6 +200,16 @@ export const FirefighterDispatchRequestCard = ({
   const camInputRef = useRef(null);
   const galInputRef = useRef(null);
   const activeCamInputRef = useRef(null);
+  const pickerIframeRef = useRef(null);
+
+  const postPickerMapAction = (payload) => {
+    try {
+      const win = pickerIframeRef.current?.contentWindow;
+      if (win) {
+        win.postMessage({ type: 'SENTINEL_ONE_REQ_MAP_ACTION', ...payload }, '*');
+      }
+    } catch (_) {}
+  };
 
   useEffect(() => {
     if (user?.idRegistro || user?.idRadial) {
@@ -201,6 +243,47 @@ export const FirefighterDispatchRequestCard = ({
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, [isWeb]);
+
+  useEffect(() => {
+    if (locationMode !== 'MAP' || !incidentCoords?.lat || !incidentCoords?.lng) {
+      setMapPinComunaContext(null);
+      return undefined;
+    }
+    let cancelled = false;
+    evaluateDispatchComunaForCoords(incidentCoords, { updateCurrentContext: false })
+      .then((ctx) => {
+        if (!cancelled) setMapPinComunaContext(ctx);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [locationMode, incidentCoords?.lat, incidentCoords?.lng, evaluateDispatchComunaForCoords]);
+
+  const effectiveTargetComunaCtx =
+    locationMode === 'MAP' && mapPinComunaContext
+      ? mapPinComunaContext
+      : detectedComunaContext;
+  const isTargetRoamingSentinel = effectiveTargetComunaCtx?.status === 'ROAMING_SENTINEL';
+  const isTargetOutsideCoverage = effectiveTargetComunaCtx?.status === 'OUTSIDE_COVERAGE';
+
+  const handleOpenExternalPhone = (telHref) => {
+    if (!telHref || typeof window === 'undefined') return;
+    try {
+      if (window.AndroidApp?.openExternalUrl) {
+        window.AndroidApp.openExternalUrl(telHref);
+        return;
+      }
+      if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+        window.webkit.messageHandlers.iOSApp.postMessage({
+          action: 'openExternalUrl',
+          url: telHref
+        });
+        return;
+      }
+    } catch (_) {}
+    window.location.href = telHref;
+  };
 
   const allKeysCatalog = useMemo(
     () => [...FIREFIGHTER_DISPATCH_REQUEST_KEYS, ...FIREFIGHTER_SPECIAL_REQUEST_KEYS],
@@ -504,6 +587,7 @@ export const FirefighterDispatchRequestCard = ({
   }, [isDarkMode, isPinkMode]);
 
   const pickerMapHtml = useMemo(() => {
+    if (!mapModalOpen) return '';
     const startCenter =
       locationMode === 'MAP' && incidentCoords?.lat && incidentCoords?.lng
         ? incidentCoords
@@ -520,7 +604,7 @@ export const FirefighterDispatchRequestCard = ({
       interactive: true,
       mapBgColor: reqTheme.mapShellBg
     });
-  }, [mapModalOpen, mapLayer, locationMode, incidentCoords?.lat, incidentCoords?.lng, currentCoords?.lat, currentCoords?.lng, fallbackCenter, reqTheme.mapShellBg]);
+  }, [mapModalOpen, reqTheme.mapShellBg]);
 
   const activeMiniMapHtml = useMemo(() => {
     if (!activeReport) return '';
@@ -539,28 +623,40 @@ export const FirefighterDispatchRequestCard = ({
   }, [activeReport?.idReporte, activeReport?.geoIncidente?.lat, activeReport?.geoIncidente?.lng, fallbackCenter, reqTheme.mapShellBg]);
 
   const renderFullScreenMenuPortal = () => {
-    if (!menuOpen || !isWeb || typeof document === 'undefined') return null;
+    if (!isWeb || typeof document === 'undefined') return null;
 
-    return createPortal(
-      <div
-        data-sentinel-no-tab-swipe="1"
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 9600,
-          backgroundColor: reqTheme.overlayBg,
-          backdropFilter: 'blur(16px) saturate(155%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(155%)',
-          display: 'flex',
-          flexDirection: 'column',
-          paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
-          paddingBottom: 'max(16px, calc(12px + var(--sentinel-safe-bottom, env(safe-area-inset-bottom, 0px))))',
-          paddingLeft: 14,
-          paddingRight: 14,
-          userSelect: 'none',
-          WebkitUserSelect: 'none'
-        }}
+    return (
+      <AnimatedBlurModal
+        visible={Boolean(menuOpen)}
+        onRequestClose={handleCloseMenu}
+        blurPx={16}
+        saturatePct={155}
+        tintColor={reqTheme.overlayBg}
+        animationVariant="slide"
+        overlayStyle={{ padding: 0, justifyContent: 'stretch', alignItems: 'stretch' }}
       >
+        <div
+          data-sentinel-no-tab-swipe="1"
+          style={{
+            boxSizing: 'border-box',
+            flex: 1,
+            width: '100%',
+            maxWidth: '100%',
+            height: '100%',
+            maxHeight: '100%',
+            minWidth: 0,
+            minHeight: 0,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+            paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
+            paddingBottom: 'max(16px, calc(12px + var(--sentinel-safe-bottom, env(safe-area-inset-bottom, 0px))))',
+            paddingLeft: 14,
+            paddingRight: 14,
+            userSelect: 'none',
+            WebkitUserSelect: 'none'
+          }}
+        >
         <View style={{ width: '100%', maxWidth: 500, alignSelf: 'center', flex: 1, minHeight: 0, gap: 9 }}>
           {/* 1. CABECERA */}
           <View
@@ -573,22 +669,46 @@ export const FirefighterDispatchRequestCard = ({
               borderBottomColor: reqTheme.divider
             }}
           >
-            <View style={{ flex: 1, paddingRight: 8 }}>
-              <Text style={{ color: reqTheme.titleText, fontSize: 14.5, fontWeight: '900', letterSpacing: 0.4 }} numberOfLines={1}>
+            <View style={{ flex: 1, minWidth: 0, paddingRight: 6 }}>
+              <Text
+                style={{
+                  color: reqTheme.titleText,
+                  fontSize: 13.2,
+                  fontWeight: '900',
+                  letterSpacing: -0.15
+                }}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+              >
                 SOLICITAR DESPACHO A CENTRAL
               </Text>
               <Text
                 style={{
-                  color: selectedKeyObj ? reqTheme.subtitleSelected : reqTheme.subtitleIdle,
+                  color: isTargetOutsideCoverage
+                    ? isDarkMode
+                      ? '#FCD34D'
+                      : '#B45309'
+                    : selectedKeyObj
+                      ? reqTheme.subtitleSelected
+                      : isTargetRoamingSentinel
+                        ? isDarkMode
+                          ? '#7DD3FC'
+                          : '#0369A1'
+                        : reqTheme.subtitleIdle,
                   fontSize: 11,
                   fontWeight: '800',
                   marginTop: 2
                 }}
                 numberOfLines={1}
               >
-                {selectedKeyObj
-                  ? `✓ Clave seleccionada: ${selectedKeyObj.key} — ${selectedKeyObj.desc}`
-                  : 'Seleccione la clave radial de la emergencia'}
+                {isTargetOutsideCoverage
+                  ? `⚠ Sin cobertura SENTINEL en ${effectiveTargetComunaCtx?.comunaNombre || 'esa comuna'}`
+                  : selectedKeyObj
+                    ? `✓ ${selectedKeyObj.key} — ${selectedKeyObj.desc}${isTargetRoamingSentinel && effectiveTargetComunaCtx?.comunaNombre ? ` • Central ${effectiveTargetComunaCtx.comunaNombre}` : ''}`
+                    : isTargetRoamingSentinel && effectiveTargetComunaCtx?.comunaNombre
+                      ? `En tránsito • Destino: Central ${effectiveTargetComunaCtx.comunaNombre}`
+                      : 'Seleccione la clave radial de la emergencia'}
               </Text>
             </View>
 
@@ -596,23 +716,164 @@ export const FirefighterDispatchRequestCard = ({
               onPress={handleCloseMenu}
               activeOpacity={0.8}
               style={{
+                flexShrink: 0,
                 flexDirection: 'row',
                 alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 11,
-                paddingVertical: 8,
+                gap: 3,
+                paddingHorizontal: 9,
+                paddingVertical: 7,
                 borderRadius: 11,
                 backgroundColor: reqTheme.cancelBg,
                 borderWidth: 1,
                 borderColor: reqTheme.cancelBorder
               }}
             >
-              <X size={15} color={reqTheme.cancelIcon} />
-              <Text style={{ color: reqTheme.cancelText, fontSize: 11, fontWeight: '900' }}>CANCELAR</Text>
+              <X size={14} color={reqTheme.cancelIcon} />
+              <Text style={{ color: reqTheme.cancelText, fontSize: 10.5, fontWeight: '900' }}>CANCELAR</Text>
             </TouchableOpacity>
           </View>
 
-          {/* 2. GRILLA DE CLAVES RADIALES CHILENAS (3x4 + 2 ESPECIALES) */}
+          {/* AVISO DE ROAMING COMUNAL O DIRECTORIO DIRECTO SI NO HAY SENTINEL EN LA COMUNA */}
+          {isTargetRoamingSentinel && effectiveTargetComunaCtx?.comunaNombre ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                paddingHorizontal: 10,
+                paddingVertical: 7,
+                borderRadius: 11,
+                backgroundColor: isDarkMode ? 'rgba(12, 74, 110, 0.52)' : '#E0F2FE',
+                borderWidth: 1,
+                borderColor: isDarkMode ? 'rgba(56, 189, 248, 0.48)' : '#7DD3FC'
+              }}
+            >
+              <MapPin size={13} color={isDarkMode ? '#7DD3FC' : '#0369A1'} />
+              <Text
+                style={{
+                  color: isDarkMode ? '#BAE6FD' : '#0369A1',
+                  fontSize: 10.5,
+                  fontWeight: '900'
+                }}
+                numberOfLines={1}
+              >
+                {`CONECTADO EN TRÁNSITO A CENTRAL DE ${effectiveTargetComunaCtx.comunaNombre}`}
+              </Text>
+            </View>
+          ) : null}
+
+          {/* 2. GRILLA DE CLAVES RADIALES CHILENAS (O DIRECTORIO DE EMERGENCIAS SI LA COMUNA NO TIENE SENTINEL) */}
+          {isTargetOutsideCoverage ? (
+            <ScrollView
+              style={{ flex: 1, minHeight: 0 }}
+              contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
+              showsVerticalScrollIndicator={false}
+            >
+              <View
+                style={{
+                  padding: 11,
+                  borderRadius: 12,
+                  backgroundColor: isDarkMode ? 'rgba(120, 53, 15, 0.36)' : '#FEF3C7',
+                  borderWidth: 1,
+                  borderColor: isDarkMode ? 'rgba(251, 191, 36, 0.45)' : '#F59E0B',
+                  gap: 4
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <AlertTriangle size={14} color={isDarkMode ? '#FCD34D' : '#B45309'} />
+                  <Text
+                    style={{
+                      color: isDarkMode ? '#FDE68A' : '#92400E',
+                      fontSize: 11,
+                      fontWeight: '900'
+                    }}
+                  >
+                    {`SIN RECEPCIÓN SENTINEL EN ${effectiveTargetComunaCtx?.comunaNombre || 'ESTA COMUNA'}`}
+                  </Text>
+                </View>
+                <Text
+                  style={{
+                    color: isDarkMode ? '#F8FAFC' : '#1E293B',
+                    fontSize: 11.5,
+                    fontWeight: '600',
+                    lineHeight: 16
+                  }}
+                >
+                  {`SENTINEL aún no está activo en ${effectiveTargetComunaCtx?.comunaNombre}. Llame directo a los números de emergencia de esa comuna o marque "Otra Ubicación" si el siniestro ocurre en otra comuna:`}
+                </Text>
+              </View>
+
+              {(effectiveTargetComunaCtx?.emergencyPhones || []).map((p) => {
+                const bgBtn =
+                  p.destacado === 'red'
+                    ? '#DC2626'
+                    : p.destacado === 'emerald'
+                      ? '#047857'
+                      : p.destacado === 'teal'
+                        ? '#0F766E'
+                        : p.destacado === 'amber'
+                          ? '#D97706'
+                          : '#075985';
+                return (
+                  <View
+                    key={p.id || `${p.etiqueta}-${p.numero}`}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      paddingHorizontal: 11,
+                      paddingVertical: 9,
+                      borderRadius: 12,
+                      backgroundColor: reqTheme.keyBg,
+                      borderWidth: 1,
+                      borderColor: reqTheme.keyBorder
+                    }}
+                  >
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={{
+                          color: reqTheme.keyDesc,
+                          fontSize: 10,
+                          fontWeight: '900'
+                        }}
+                        numberOfLines={1}
+                      >
+                        {String(p.etiqueta || 'EMERGENCIA').toUpperCase()}
+                      </Text>
+                      <Text
+                        style={{
+                          color: reqTheme.keyCode,
+                          fontSize: 13.5,
+                          fontWeight: '900',
+                          marginTop: 2
+                        }}
+                      >
+                        {p.numero}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => handleOpenExternalPhone(p.telHref || `tel:${p.digits || p.numero}`)}
+                      activeOpacity={0.82}
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 5,
+                        paddingHorizontal: 12,
+                        height: 36,
+                        borderRadius: 10,
+                        backgroundColor: bgBtn
+                      }}
+                    >
+                      <Phone size={14} color="#FFFFFF" />
+                      <Text style={{ color: '#FFFFFF', fontSize: 10.5, fontWeight: '900' }}>LLAMAR</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          ) : (
           <ScrollView
             style={{ flex: 1, minHeight: 0 }}
             contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
@@ -746,6 +1007,7 @@ export const FirefighterDispatchRequestCard = ({
               })}
             </View>
           </ScrollView>
+          )}
 
           {/* 3. MINIATURAS DE FOTOS ADJUNTAS */}
           {photos.length > 0 ? (
@@ -891,7 +1153,7 @@ export const FirefighterDispatchRequestCard = ({
           <TextInput
             value={detalle}
             onChangeText={setDetalle}
-            placeholder="Preinforme / Referencia opcional (ej: fuego libre, personas atrapadas...)"
+            placeholder="Preinforme o referencia (opcional)"
             placeholderTextColor={reqTheme.inputPlaceholder}
             style={{
               width: '100%',
@@ -908,6 +1170,27 @@ export const FirefighterDispatchRequestCard = ({
           />
 
           {/* 6. BOTÓN PRINCIPAL DE ENVÍO A CENTRAL CON FOLD SEND + STAR BORDER */}
+          {isTargetOutsideCoverage ? (
+            <TouchableOpacity
+              onPress={() => handleOpenExternalPhone('tel:132')}
+              activeOpacity={0.85}
+              style={{
+                width: '100%',
+                height: 52,
+                borderRadius: 14,
+                backgroundColor: '#DC2626',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8
+              }}
+            >
+              <Phone size={18} color="#FFFFFF" />
+              <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '900' }}>
+                {`SIN SENTINEL EN ${effectiveTargetComunaCtx?.comunaNombre || 'COMUNA'} • LLAMAR 132`}
+              </Text>
+            </TouchableOpacity>
+          ) : (
           <div style={{ position: 'relative', width: '100%', borderRadius: 14, overflow: 'hidden' }}>
             <StarBorder
               active={Boolean(selectedKeyObj && !isSubmittingReport)}
@@ -929,35 +1212,53 @@ export const FirefighterDispatchRequestCard = ({
                 isSubmittingReport
                   ? 'ENVIANDO SOLICITUD A CENTRAL...'
                   : selectedKeyObj
-                    ? `SOLICITAR DESPACHO ${selectedKeyObj.key}`
+                    ? isTargetRoamingSentinel && effectiveTargetComunaCtx?.comunaNombre
+                      ? `ENVIAR A CENTRAL ${effectiveTargetComunaCtx.comunaNombre} (${selectedKeyObj.key})`
+                      : `SOLICITAR DESPACHO ${selectedKeyObj.key}`
                     : ''
               }
               idleLabel="SELECCIONE ARRIBA LA CLAVE RADIAL"
             />
           </div>
+          )}
         </View>
-      </div>,
-      document.body
+        </div>
+      </AnimatedBlurModal>
     );
   };
 
   const renderMapPickerPortal = () => {
-    if (!mapModalOpen || !isWeb || typeof document === 'undefined') return null;
+    if (!isWeb || typeof document === 'undefined') return null;
 
-    return createPortal(
-      <div
-        data-sentinel-no-tab-swipe="1"
-        style={{
-          position: 'fixed',
-          inset: 0,
-          zIndex: 9850,
-          backgroundColor: reqTheme.mapBarBg,
-          display: 'flex',
-          flexDirection: 'column',
-          paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
-          paddingBottom: 'max(16px, calc(12px + var(--sentinel-safe-bottom, env(safe-area-inset-bottom, 0px))))'
-        }}
+    return (
+      <AnimatedBlurModal
+        visible={Boolean(mapModalOpen)}
+        onRequestClose={() => setMapModalOpen(false)}
+        blurPx={14}
+        saturatePct={145}
+        tintColor="rgba(2, 6, 23, 0.72)"
+        animationVariant="scale"
+        overlayStyle={{ padding: 0, justifyContent: 'stretch', alignItems: 'stretch' }}
       >
+        <div
+          data-sentinel-no-tab-swipe="1"
+          style={{
+            boxSizing: 'border-box',
+            flex: 1,
+            width: '100%',
+            maxWidth: '100%',
+            height: '100%',
+            maxHeight: '100%',
+            minWidth: 0,
+            minHeight: 0,
+            overflow: 'hidden',
+            backgroundColor: reqTheme.mapBarBg,
+            display: 'flex',
+            flexDirection: 'column',
+            paddingTop: 'max(14px, calc(10px + var(--sentinel-safe-top, env(safe-area-inset-top, 0px))))',
+            paddingBottom: 'max(16px, calc(12px + var(--sentinel-safe-bottom, env(safe-area-inset-bottom, 0px))))'
+          }}
+        >
         <View
           style={{
             paddingHorizontal: 14,
@@ -998,7 +1299,8 @@ export const FirefighterDispatchRequestCard = ({
 
         <View style={{ flex: 1, position: 'relative', backgroundColor: reqTheme.mapShellBg }}>
           <iframe
-            key={`req-picker-${mapLayer}-${locationMode}`}
+            ref={pickerIframeRef}
+            key={mapModalOpen ? 'req-picker-open' : 'req-picker-closed'}
             title="Ubicacion Emergencia Sentinel One"
             srcDoc={pickerMapHtml}
             style={{ width: '100%', height: '100%', border: 'none' }}
@@ -1019,7 +1321,17 @@ export const FirefighterDispatchRequestCard = ({
                 triggerHaptic('medium');
                 setLocationMode('GPS');
                 const fix = await requestSingleGpsFix();
-                if (fix) setIncidentCoords(fix);
+                const targetCoords = fix || currentCoords;
+                if (targetCoords?.lat && targetCoords?.lng) {
+                  setIncidentCoords(targetCoords);
+                  postPickerMapAction({
+                    action: 'SET_PIN',
+                    lat: targetCoords.lat,
+                    lng: targetCoords.lng,
+                    isUserGps: true,
+                    pan: true
+                  });
+                }
               }}
               style={{
                 flex: 1,
@@ -1041,7 +1353,14 @@ export const FirefighterDispatchRequestCard = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => setMapLayer((prev) => (prev === 'hybrid' ? 'streets' : 'hybrid'))}
+              onPress={() => {
+                triggerHaptic('medium');
+                setMapLayer((prev) => {
+                  const nextLayer = prev === 'hybrid' ? 'streets' : 'hybrid';
+                  postPickerMapAction({ action: 'SET_LAYER', layer: nextLayer });
+                  return nextLayer;
+                });
+              }}
               style={{
                 flex: 1,
                 height: 42,
@@ -1061,6 +1380,26 @@ export const FirefighterDispatchRequestCard = ({
               </Text>
             </TouchableOpacity>
           </View>
+
+          {/* Controles de Zoom (+) y (-) abajo a la derecha — Reutilizando 1:1 el diseño oficial de SENTINEL NAV */}
+          <SentinelNavZoomControls
+            isDarkMode={isDarkMode}
+            isPinkMode={isPinkMode}
+            onZoomIn={() => {
+              triggerHaptic('light');
+              postPickerMapAction({ action: 'ZOOM_IN' });
+            }}
+            onZoomOut={() => {
+              triggerHaptic('light');
+              postPickerMapAction({ action: 'ZOOM_OUT' });
+            }}
+            style={{
+              position: 'absolute',
+              right: 12,
+              bottom: 14,
+              zIndex: 30
+            }}
+          />
         </View>
 
         <View
@@ -1094,8 +1433,8 @@ export const FirefighterDispatchRequestCard = ({
             </Text>
           </TouchableOpacity>
         </View>
-      </div>,
-      document.body
+        </div>
+      </AnimatedBlurModal>
     );
   };
 
@@ -1161,10 +1500,12 @@ export const FirefighterDispatchRequestCard = ({
                 }}
               >
                 {isDispatched
-                  ? `DESPACHADO POR CENTRAL${activeReport.idServicioVinculado ? ` (#${activeReport.idServicioVinculado})` : ''}`
+                  ? `DESPACHADO POR CENTRAL${activeReport.esRoaming && activeReport.comunaIncidente ? ` ${activeReport.comunaIncidente}` : ''}${activeReport.idServicioVinculado ? ` (#${activeReport.idServicioVinculado})` : ''}`
                   : isReviewed
-                    ? 'SOLICITUD EN REVISIÓN POR CENTRAL'
-                    : 'SOLICITUD ENVIADA — ESPERANDO CENTRAL'}
+                    ? `EN REVISIÓN POR CENTRAL${activeReport.esRoaming && activeReport.comunaIncidente ? ` ${activeReport.comunaIncidente}` : ''}`
+                    : activeReport.esRoaming && activeReport.comunaIncidente
+                      ? `ENVIADA A CENTRAL ${activeReport.comunaIncidente} — ESPERANDO`
+                      : 'SOLICITUD ENVIADA — ESPERANDO CENTRAL'}
               </Text>
             </View>
 
@@ -1450,7 +1791,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     borderWidth: 1,
     padding: 10,
-    marginBottom: 12,
+    marginBottom: 0,
     position: 'relative'
   }
 });

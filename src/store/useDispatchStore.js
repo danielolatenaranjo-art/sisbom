@@ -33,6 +33,7 @@ import {
   reinitFirebaseWithConfig,
   DEFAULT_FIREBASE_CONFIG,
   parseFirestoreValue,
+  getFirebaseAuthToken,
   fetchFirestoreWithAuth,
   getAccurateEpochMs,
   ensureAccurateEpochMs
@@ -64,6 +65,7 @@ import {
   isFirefighterInActiveIncident,
   normalizeBitacoraDoc,
   isBitacoraSalidaReturnedOrClosed,
+  isOpenBitacoraSupersededByVehicle,
   isFirefighterIdentifiedInOpenSalida,
   isUserActiveCentralOperator,
   getEntityMaxTimestamp,
@@ -263,6 +265,8 @@ export function isUserAttendingDispatch(dispatch, user) {
 // Referencias a listeners onSnapshot en tiempo real
 let unsubDespachos = null;
 let unsubPersonal = null;
+let unsubPersonalSelf = null;
+let isFullPersonalRosterRequested = false;
 let unsubVehiculos = null;
 let unsubAlertas = null;
 let unsubCentral = null;
@@ -275,6 +279,7 @@ let unsubSosReportes = null;
 let unsubOpenBitacoras = null;
 let unsubLocalSciIncidents = null;
 let hasLoadedOpenBitacoras = false;
+let rawOpenBitacorasSnapshotList = [];
 let isFirstSosOperatorSnapshot = true;
 const notifiedOperatorSosIds = new Set();
 let unsubSciIncidentSubcols = new Map(); // idIncidenteSci -> [unsubSolicitudes, unsubMensajes]
@@ -1032,8 +1037,23 @@ function hydrateMissingBootCollectionsFromTenantCache(storeGet, storeSet) {
   const cached = readTenantBootCache();
   if (cached && typeof cached === 'object') {
     try {
-      if (!initialBootCollectionsLoaded.personal && Array.isArray(cached.personalRawDocs) && cached.personalRawDocs.length > 0) {
-        storeGet().applyPersonalRawDocs(cached.personalRawDocs);
+      if (!initialBootCollectionsLoaded.personal) {
+        if (
+          isFullPersonalRosterRequested &&
+          Array.isArray(cached.personalRawDocs) &&
+          cached.personalRawDocs.length > 0
+        ) {
+          storeGet().applyPersonalRawDocs(cached.personalRawDocs);
+        } else {
+          const authUser = useAuthStore.getState().user;
+          const myId = String(authUser?.idRegistro || '').trim();
+          if (myId) {
+            const cachedSelf = Array.isArray(cached.personalRawDocs)
+              ? cached.personalRawDocs.find((p) => String(p?.id || '').trim() === myId)
+              : null;
+            storeGet().applySelfPersonalRawDoc(myId, cachedSelf?.data || authUser, false);
+          }
+        }
       }
       if (!initialBootCollectionsLoaded.central && cached.centralRawDoc && typeof cached.centralRawDoc === 'object') {
         storeGet().applyCentralRawDoc(cached.centralRawDoc);
@@ -1061,6 +1081,8 @@ export const useDispatchStore = create((set, get) => ({
   silencedEvacuationKey: '',
   isEvacuationAudioLooping: false,
   firefightersList: [],
+  isPersonalRosterLoaded: false,
+  isLoadingPersonalRoster: false,
   vehiclesList: [],
   vehiculosList: [],
   openBitacorasList: [],
@@ -1441,7 +1463,7 @@ export const useDispatchStore = create((set, get) => ({
 
       // Reconexión inteligente sin destruir listeners activos (`onSnapshot` conserva su `resumeToken` y consume 0 lecturas si nada cambió)
       const handleAppWakeOrNetworkResume = (reason, bgDurationMs = 0) => {
-        const missingListeners = !unsubDespachos || !unsubCentral || !unsubPersonal || !unsubVehiculos || !unsubAlertas;
+        const missingListeners = !unsubDespachos || !unsubCentral || !(unsubPersonalSelf || unsubPersonal) || !unsubVehiculos || !unsubAlertas;
         if (missingListeners) {
           get().reconnectRealtimeConnection(reason);
         } else if (reason === 'online' || bgDurationMs >= 60000) {
@@ -1492,7 +1514,7 @@ export const useDispatchStore = create((set, get) => ({
           if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
           const fbConfig = useLicenseStore.getState().firebaseConfig;
           if (!fbConfig || !fbConfig.projectId) return;
-          const missingCoreListeners = !unsubDespachos || !unsubCentral || !unsubPersonal || !unsubVehiculos || !unsubAlertas;
+          const missingCoreListeners = !unsubDespachos || !unsubCentral || !(unsubPersonalSelf || unsubPersonal) || !unsubVehiculos || !unsubAlertas;
           if (missingCoreListeners) {
             oneReconnectScheduler.schedule(() => {
               get().subscribeRealtime(false);
@@ -1622,6 +1644,7 @@ export const useDispatchStore = create((set, get) => ({
       Number(currentUser?.permiso) > 0;
 
     if (activeList.length > 0) {
+      get().ensureFullPersonalDirectoryLoaded();
       const newest = activeList[0];
 
       // REGLA V2: En la carga inicial al abrir la app NUNCA hacer sonar ni levantar tonos desde los listeners JS.
@@ -1774,18 +1797,29 @@ export const useDispatchStore = create((set, get) => ({
 
       persistActiveDispatchesToLocalStorage(activeList);
 
+      const currentVehsForBit = get().vehiclesList || [];
+      const filteredOpenBitsOnDisp = (rawOpenBitacorasSnapshotList || []).filter(
+        (b) => !isOpenBitacoraSupersededByVehicle(b, currentVehsForBit, activeList)
+      );
+
       set({
         activeDispatch: newest,
         dispatchesList: activeList,
+        ...(hasLoadedOpenBitacoras ? { openBitacorasList: filteredOpenBitsOnDisp } : {}),
         isLoading: false,
         isLiveConnected: true
       });
     } else {
       isFirstDispatchesSnapshot = false;
       persistActiveDispatchesToLocalStorage([]);
+      const currentVehsForBit = get().vehiclesList || [];
+      const filteredOpenBitsNoDisp = (rawOpenBitacorasSnapshotList || []).filter(
+        (b) => !isOpenBitacoraSupersededByVehicle(b, currentVehsForBit, [])
+      );
       set({
         activeDispatch: null,
         dispatchesList: [],
+        ...(hasLoadedOpenBitacoras ? { openBitacorasList: filteredOpenBitsNoDisp } : {}),
         fullscreenDispatchId: null,
         isLoading: false,
         isLiveConnected: true
@@ -1941,6 +1975,9 @@ export const useDispatchStore = create((set, get) => ({
           ? hasMedicalStaffFlag(rawData)
           : Boolean(existing?.personalMedico);
 
+      const authUserNow = useAuthStore.getState().user;
+      const isMyDoc = authUserNow && String(authUserNow.idRegistro || '').trim() === docId;
+
       const incomingItem = {
         idRegistro: docId,
         idRadial: String(rawData.idRadial || '').trim(),
@@ -1955,9 +1992,9 @@ export const useDispatchStore = create((set, get) => ({
         personalMedico: hasPersonalMedicoVal,
         compania: parseInt(String(rawData.compania || '1').replace(/\D/g, ''), 10) || 1,
         telefono: rawData.telefono || '',
-        foto: rawData.foto || '',
+        foto: isMyDoc ? (rawData.foto || '') : '',
         enServicio: String(rawData.enServicio ?? '0'),
-        contrasena: rawData.contrasena !== undefined ? String(rawData.contrasena) : '',
+        contrasena: '',
         licenciaMedica: rawData.licenciaMedica || '',
         fechaSuspensionFin: rawData.fechaSuspensionFin || '',
         permiso: rawData.permiso ?? 0,
@@ -1971,8 +2008,6 @@ export const useDispatchStore = create((set, get) => ({
         _fieldTimestamps: rawData._fieldTimestamps && typeof rawData._fieldTimestamps === 'object' ? rawData._fieldTimestamps : {}
       };
 
-      const authUserNow = useAuthStore.getState().user;
-      const isMyDoc = authUserNow && String(authUserNow.idRegistro || '').trim() === docId;
       const localCandidate =
         isMyDoc && getEntityMaxTimestamp(authUserNow) >= getEntityMaxTimestamp(existing)
           ? { ...(existing || {}), ...authUserNow }
@@ -2008,7 +2043,11 @@ export const useDispatchStore = create((set, get) => ({
       return numA - numB;
     });
 
-    set({ firefightersList: list });
+    set({
+      firefightersList: list,
+      isPersonalRosterLoaded: true,
+      isLoadingPersonalRoster: false
+    });
     if (list.length > 0) {
       persistTenantBootCachePart(
         'personalRawDocs',
@@ -2026,6 +2065,184 @@ export const useDispatchStore = create((set, get) => ({
     get().evaluateCurrentUserDutyAndGps();
     get().evaluateEvacuationForCurrentUser();
     markBootCollectionReady('personal', set);
+  },
+
+  // Actualiza únicamente el documento propio del bombero autenticado (1 solo documento en el arranque, evitando descargar toda la colección `personal` cuando no se requiere)
+  applySelfPersonalRawDoc: (docIdRaw, rawData = {}, hasPendingWrites = false) => {
+    const docId = String(docIdRaw || rawData?.idRegistro || '').trim();
+    if (!docId) {
+      markBootCollectionReady('personal', set);
+      return;
+    }
+    const existingList = get().firefightersList || [];
+    const existing = existingList.find((p) => String(p?.idRegistro || '').trim() === docId) || null;
+    const authUserNow = useAuthStore.getState().user;
+
+    const rawActivoField = rawData.activo ?? rawData.ACTIVO ?? rawData.Activo;
+    const rawActivoStr = String(rawActivoField ?? '').trim().toUpperCase();
+    const isInactiveRecord =
+      rawActivoField !== undefined &&
+      rawActivoField !== null &&
+      rawActivoStr !== '' &&
+      (rawActivoField === false ||
+        rawActivoField === 0 ||
+        rawActivoStr === '0' ||
+        rawActivoStr === 'NO' ||
+        rawActivoStr === 'FALSE' ||
+        rawActivoStr === 'FALSO' ||
+        rawActivoStr === 'INACTIVO');
+    const isConductorVal =
+      rawData.conductor === true ||
+      rawData.conductor === 1 ||
+      String(rawData.conductor) === '1' ||
+      String(rawData.conductor).toUpperCase() === 'SI';
+    const hasPuertaVal =
+      rawData.puerta === true ||
+      rawData.Puerta === true ||
+      rawData.puerta === 1 ||
+      String(rawData.puerta ?? rawData.Puerta ?? '').trim().toLowerCase() === 'true' ||
+      String(rawData.puerta ?? rawData.Puerta ?? '').trim().toUpperCase() === 'SI' ||
+      String(rawData.puerta ?? rawData.Puerta ?? '').trim() === '1';
+    const hasModoAdminVal =
+      rawData.modoAdmin !== undefined || rawData.ModoAdmin !== undefined || rawData.modoadmin !== undefined
+        ? hasAdminModeFlag(rawData)
+        : Boolean(existing?.modoAdmin ?? authUserNow?.modoAdmin);
+    const hasPersonalMedicoVal =
+      rawData.personalMedico !== undefined ||
+      rawData.PersonalMedico !== undefined ||
+      rawData.personal_medico !== undefined ||
+      rawData.personalmedico !== undefined
+        ? hasMedicalStaffFlag(rawData)
+        : Boolean(existing?.personalMedico ?? authUserNow?.personalMedico);
+
+    const incomingSelf = {
+      idRegistro: docId,
+      idRadial: String(rawData.idRadial ?? existing?.idRadial ?? authUserNow?.idRadial ?? '').trim(),
+      nombre: rawData.nombreBombero || rawData.nombre || existing?.nombre || authUserNow?.nombreBombero || 'BOMBERO',
+      nombreBombero: rawData.nombreBombero || rawData.nombre || existing?.nombreBombero || authUserNow?.nombreBombero || 'BOMBERO',
+      cargo: rawData.cargo || existing?.cargo || authUserNow?.cargo || 'Voluntario',
+      estado: rawData.estado || existing?.estado || authUserNow?.estado || '0-9',
+      conductor: isConductorVal,
+      activo: !isInactiveRecord,
+      puerta: hasPuertaVal,
+      modoAdmin: hasModoAdminVal,
+      personalMedico: hasPersonalMedicoVal,
+      compania: parseInt(String(rawData.compania || existing?.compania || authUserNow?.compania || '1').replace(/\D/g, ''), 10) || 1,
+      telefono: rawData.telefono || existing?.telefono || authUserNow?.telefono || '',
+      foto: rawData.foto || existing?.foto || authUserNow?.foto || '',
+      enServicio: String(rawData.enServicio ?? existing?.enServicio ?? authUserNow?.enServicio ?? '0'),
+      contrasena: '',
+      licenciaMedica: rawData.licenciaMedica || '',
+      fechaSuspensionFin: rawData.fechaSuspensionFin || '',
+      permiso: rawData.permiso ?? 0,
+      cds: rawData.cds ?? 0,
+      deviceId: String(rawData.deviceId ?? rawData.fcmToken ?? rawData.tokenFcm ?? '').trim(),
+      apnsToken: String(rawData.apnsToken ?? '').trim(),
+      platform: String(rawData.platform ?? '').trim().toLowerCase(),
+      appPlatform: String(rawData.appPlatform ?? rawData.platform ?? '').trim().toLowerCase(),
+      appVersion: String(rawData.appVersion ?? rawData.versionApp ?? '').trim(),
+      _metaTimestamp: Number(rawData._metaTimestamp || rawData.updatedAt || 0) || 0,
+      _fieldTimestamps: rawData._fieldTimestamps && typeof rawData._fieldTimestamps === 'object' ? rawData._fieldTimestamps : {}
+    };
+
+    const localCandidate =
+      authUserNow &&
+      String(authUserNow.idRegistro || '').trim() === docId &&
+      getEntityMaxTimestamp(authUserNow) >= getEntityMaxTimestamp(existing)
+        ? { ...(existing || {}), ...authUserNow }
+        : existing;
+
+    const finalSelf =
+      localCandidate && (shouldKeepLocalByTimestamp('personal', docId, localCandidate, incomingSelf) || hasPendingWrites)
+        ? {
+            ...incomingSelf,
+            ...localCandidate,
+            modoAdmin:
+              rawData.modoAdmin !== undefined || rawData.ModoAdmin !== undefined || rawData.modoadmin !== undefined
+                ? hasModoAdminVal
+                : Boolean(localCandidate.modoAdmin),
+            personalMedico:
+              rawData.personalMedico !== undefined ||
+              rawData.PersonalMedico !== undefined ||
+              rawData.personal_medico !== undefined ||
+              rawData.personalmedico !== undefined
+                ? hasPersonalMedicoVal
+                : Boolean(localCandidate.personalMedico),
+            foto: incomingSelf.foto || localCandidate.foto || '',
+            _metaTimestamp: Math.max(getEntityMaxTimestamp(localCandidate), getEntityMaxTimestamp(incomingSelf))
+          }
+        : incomingSelf;
+
+    let nextList;
+    if (existingList.some((p) => String(p?.idRegistro || '').trim() === docId)) {
+      nextList = existingList.map((p) =>
+        String(p?.idRegistro || '').trim() === docId ? finalSelf : p
+      );
+    } else {
+      nextList = [...existingList, finalSelf];
+    }
+
+    set({ firefightersList: nextList });
+    useAuthStore.getState().syncUserFromPersonalList([finalSelf]);
+    get().recomputeCentralState();
+    get().recomputeSciState();
+    const syncedUser = useAuthStore.getState().user;
+    const syncedId = String(syncedUser?.idRegistro || '').trim();
+    if (syncedId && syncedId !== lastSubscribedAttendanceUserId) {
+      get().subscribeAttendanceRealtime();
+    }
+    get().evaluateCurrentUserDutyAndGps();
+    get().evaluateEvacuationForCurrentUser();
+    markBootCollectionReady('personal', set);
+  },
+
+  // Suscripción bajo demanda al padrón completo `personal` únicamente cuando el usuario abre la tarjeta PERSONAL, el Mapa de Ubicaciones, Alertas/Chat o ingresa un Despacho Activo
+  ensureFullPersonalDirectoryLoaded: async () => {
+    try {
+      const fbConfig = useLicenseStore.getState().firebaseConfig;
+      if (!fbConfig || !fbConfig.projectId) return;
+      isFullPersonalRosterRequested = true;
+      if (unsubPersonal && activeSubscribedProjectId === fbConfig.projectId) {
+        return;
+      }
+
+      if (!get().isPersonalRosterLoaded) {
+        const cached = readTenantBootCache();
+        if (cached && Array.isArray(cached.personalRawDocs) && cached.personalRawDocs.length > 1) {
+          get().applyPersonalRawDocs(cached.personalRawDocs);
+        } else {
+          set({ isLoadingPersonalRoster: true });
+        }
+      }
+
+      const db = getDb();
+      if (!db) return;
+      await ensureFirebaseAuth(null, null, null, false).catch(() => {});
+      if (unsubPersonal) return;
+
+      unsubPersonal = onSnapshot(
+        collection(db, 'personal'),
+        (snap) => {
+          lastSnapshotReceivedTs = Date.now();
+          const rawDocs = [];
+          snap.forEach((d) => {
+            rawDocs.push({
+              id: d.id,
+              data: d.data() || {},
+              hasPendingWrites: Boolean(d.metadata?.hasPendingWrites)
+            });
+          });
+          get().applyPersonalRawDocs(rawDocs);
+        },
+        (err) => {
+          console.warn('⚠️ [SENTINEL ONE] Error en listener bajo demanda personal:', err.message);
+          unsubPersonal = null;
+          set({ isLoadingPersonalRoster: false });
+        }
+      );
+    } catch (_) {
+      set({ isLoadingPersonalRoster: false });
+    }
   },
 
   // Actualización optimista inmediata (0ms) en memoria al cambiar el estado de cualquier bombero (propio o desde Disponibles)
@@ -2112,7 +2329,17 @@ export const useDispatchStore = create((set, get) => ({
     });
 
     vList.sort((a, b) => a.idCarro.localeCompare(b.idCarro));
-    set({ vehiclesList: vList, vehiculosList: vList });
+    const currentDispsForBit = get().dispatchesList || [];
+    const filteredOpenBits = hasLoadedOpenBitacoras
+      ? (rawOpenBitacorasSnapshotList || []).filter(
+          (b) => !isOpenBitacoraSupersededByVehicle(b, vList, currentDispsForBit)
+        )
+      : null;
+    set({
+      vehiclesList: vList,
+      vehiculosList: vList,
+      ...(filteredOpenBits !== null ? { openBitacorasList: filteredOpenBits } : {})
+    });
     persistTenantBootCachePart(
       'vehiclesRawDocs',
       vList.map((v) => ({ id: v.idCarro, data: v, hasPendingWrites: false }))
@@ -2293,7 +2520,9 @@ export const useDispatchStore = create((set, get) => ({
         return null;
       };
 
-      const shouldFetchPersonal = (get().firefightersList || []).length === 0 || !initialBootCollectionsLoaded.personal;
+      const myHydrateDocId = String(useAuthStore.getState().user?.idRegistro || '').trim();
+      const shouldFetchFullPersonal = isFullPersonalRosterRequested && (!get().isPersonalRosterLoaded || force);
+      const shouldFetchSelfPersonal = !shouldFetchFullPersonal && Boolean(myHydrateDocId) && !initialBootCollectionsLoaded.personal;
       const maskFields = [
         'idRegistro', 'idRadial', 'nombreBombero', 'nombre', 'cargo',
         'compania', 'estado', 'enServicio', 'conductor', 'activo', 'ACTIVO', 'Activo',
@@ -2303,18 +2532,20 @@ export const useDispatchStore = create((set, get) => ({
         'fechaSuspensionFin', 'permiso', 'cds', '_metaTimestamp', '_fieldTimestamps'
       ].map((f) => `mask.fieldPaths=${f}`).join('&');
 
-      const [centralRes, despDocs, vehRes, alertRes, persRes] = await Promise.all([
+      const [centralRes, despDocs, vehRes, alertRes, persRes, selfPersRes] = await Promise.all([
         fetchFirestoreWithAuth(`${baseUrl}/accesos/central`, apiKey).catch(() => null),
         fetchDespachosRest(),
         fetchFirestoreWithAuth(`${baseUrl}/vehiculos?pageSize=100`, apiKey).catch(() => null),
         fetchFirestoreWithAuth(`${baseUrl}/alertas?pageSize=100`, apiKey).catch(() => null),
-        shouldFetchPersonal
+        shouldFetchFullPersonal
           ? fetchFirestoreWithAuth(`${baseUrl}/personal?pageSize=300&${maskFields}`, apiKey).catch(() => null)
+          : Promise.resolve(null),
+        shouldFetchSelfPersonal
+          ? fetchFirestoreWithAuth(`${baseUrl}/personal/${encodeURIComponent(myHydrateDocId)}?${maskFields}&mask.fieldPaths=foto`, apiKey).catch(() => null)
           : Promise.resolve(null)
       ]);
 
-      // 1. Aplicar primero `personal` y `accesos/central` para que el estado del bombero (0-9/0-8) y el Operador Central
-      //    ya estén resueltos antes de evaluar los despachos activos.
+      // 1. Aplicar primero `personal` (propio o completo si fue requerido) y `accesos/central`
       if (persRes && persRes.ok) {
         const pJson = await persRes.json();
         const pDocs = (pJson?.documents || []).map((docItem) => ({
@@ -2323,6 +2554,11 @@ export const useDispatchStore = create((set, get) => ({
           hasPendingWrites: false
         }));
         get().applyPersonalRawDocs(pDocs);
+      } else if (selfPersRes && selfPersRes.ok) {
+        const sJson = await selfPersRes.json();
+        if (sJson && sJson.fields) {
+          get().applySelfPersonalRawDoc(myHydrateDocId, parseRestDocFields(sJson), false);
+        }
       }
 
       if (centralRes) {
@@ -2376,7 +2612,7 @@ export const useDispatchStore = create((set, get) => ({
       const hasAllListeners = Boolean(
         unsubDespachos &&
         unsubCentral &&
-        unsubPersonal &&
+        (unsubPersonalSelf || unsubPersonal) &&
         unsubVehiculos &&
         unsubAlertas
       );
@@ -2406,7 +2642,7 @@ export const useDispatchStore = create((set, get) => ({
       const hasAllListeners = Boolean(
         unsubDespachos &&
         unsubCentral &&
-        unsubPersonal &&
+        (unsubPersonalSelf || unsubPersonal) &&
         unsubVehiculos &&
         unsubAlertas
       );
@@ -2480,26 +2716,40 @@ export const useDispatchStore = create((set, get) => ({
       });
 
       // =====================================================================
-      // 2. LISTENER EN TIEMPO REAL: PERSONAL Y DOTACIÓN (`personal`)
+      // 2. LISTENER EN TIEMPO REAL: SOLO DOCUMENTO PROPIO (`personal/{idRegistro}`)
+      //    El padrón completo `personal` se suscribe únicamente bajo demanda (`ensureFullPersonalDirectoryLoaded`)
       // =====================================================================
-      unsubPersonal = onSnapshot(collection(db, 'personal'), (snap) => {
-        lastSnapshotReceivedTs = Date.now();
-        const rawDocs = [];
-        snap.forEach((d) => {
-          rawDocs.push({
-            id: d.id,
-            data: d.data() || {},
-            hasPendingWrites: Boolean(d.metadata?.hasPendingWrites)
-          });
-        });
-        get().applyPersonalRawDocs(rawDocs);
-      }, (err) => {
-        console.warn('⚠️ [SENTINEL ONE] Error en listener onSnapshot personal:', err.message);
-        unsubPersonal = null;
-        oneReconnectScheduler.schedule(() => {
-          get().reconnectRealtimeConnection('personal_error');
-        });
-      });
+      const currentSelfId = String(useAuthStore.getState().user?.idRegistro || '').trim();
+      if (currentSelfId) {
+        unsubPersonalSelf = onSnapshot(
+          doc(db, 'personal', currentSelfId),
+          (snap) => {
+            lastSnapshotReceivedTs = Date.now();
+            if (snap.exists()) {
+              get().applySelfPersonalRawDoc(
+                snap.id,
+                snap.data() || {},
+                Boolean(snap.metadata?.hasPendingWrites)
+              );
+            } else {
+              markBootCollectionReady('personal', set);
+            }
+          },
+          (err) => {
+            console.warn('⚠️ [SENTINEL ONE] Error en listener onSnapshot personal propio:', err.message);
+            unsubPersonalSelf = null;
+            oneReconnectScheduler.schedule(() => {
+              get().reconnectRealtimeConnection('personal_self_error');
+            });
+          }
+        );
+      } else {
+        markBootCollectionReady('personal', set);
+      }
+
+      if (isFullPersonalRosterRequested) {
+        get().ensureFullPersonalDirectoryLoaded();
+      }
 
       // =====================================================================
       // 3. LISTENER EN TIEMPO REAL: FLOTA DE VEHÍCULOS (`vehiculos`)
@@ -2534,13 +2784,19 @@ export const useDispatchStore = create((set, get) => ({
           openBitacorasQuery,
           (snap) => {
             hasLoadedOpenBitacoras = true;
-            const openList = [];
+            const rawOpen = [];
             snap.forEach((d) => {
               const norm = normalizeBitacoraDoc(d.id, d.data() || {});
               if (norm && !isBitacoraSalidaReturnedOrClosed(norm)) {
-                openList.push(norm);
+                rawOpen.push(norm);
               }
             });
+            rawOpenBitacorasSnapshotList = rawOpen;
+            const currentVehs = get().vehiclesList || [];
+            const currentDisps = get().dispatchesList || [];
+            const openList = rawOpen.filter(
+              (b) => !isOpenBitacoraSupersededByVehicle(b, currentVehs, currentDisps)
+            );
             set({ openBitacorasList: openList });
             get().evaluateCurrentUserDutyAndGps();
           },
@@ -3718,6 +3974,8 @@ export const useDispatchStore = create((set, get) => ({
   },
 
   // 2. Apertura directa de Puerta IoT (Comandante / Operador / Autorizados)
+  // Envío directo multicanal (RTDB `telemetria/porton` + REST/SDK `configuracion/porton`, `accesos/central` y `solicitudes_puerta`)
+  // SIN temporizador cliente de 3.2s (`puerta: false`) para evitar colisiones y bloqueos en intentos consecutivos.
   openDoorIoT: async () => {
     const isBypass = useLicenseStore.getState().isBypassMode;
     const isReadOnly = useLicenseStore.getState().isReadOnly;
@@ -3731,185 +3989,209 @@ export const useDispatchStore = create((set, get) => ({
     const callerComp = Number(user?.compania || 1) || 1;
     const doorLogId = `SOL-${nowTs}`;
 
-    // Disparar puente nativo iOS/Android inmediatamente (escribe accesos/central, configuracion/porton, solicitudes_puerta y RTDB con resets automáticos y reloj calibrado)
-    let triggeredNativeBridge = false;
-    try {
-      if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
-        window.webkit.messageHandlers.iOSApp.postMessage({
-          action: 'openDoor',
-          userName: callerName,
-          idRegistro: callerReg,
-          compania: callerComp,
-          doorLogId,
-          accurateTs: nowTs
-        });
-        triggeredNativeBridge = true;
-      } else if (typeof window !== 'undefined' && typeof window.AndroidApp?.openDoor === 'function') {
-        window.AndroidApp.openDoor(callerName, callerReg, String(callerComp), doorLogId, String(nowTs));
-        triggeredNativeBridge = true;
-      }
-    } catch (_) {}
-
-    const withLimit = (promise, ms = 3000) =>
+    const withLimit = (promise, ms = 3500) =>
       Promise.race([promise, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-    let wroteSomething = triggeredNativeBridge;
+    const fbConfig = useLicenseStore.getState().firebaseConfig;
+    const projectId = String(fbConfig?.projectId || '').trim();
+    const apiKey = String(fbConfig?.apiKey || '').trim();
+    const rtdbBaseUrl = String(
+      fbConfig?.databaseURL || (projectId ? `https://${projectId}-default-rtdb.firebaseio.com` : '')
+    )
+      .trim()
+      .replace(/\/+$/, '');
+
+    let deliveredRealtime = false;
 
     try {
-      await withLimit(ensureFirebaseAuth(), 2200).catch(() => {});
+      const tasks = [];
 
-      const rtdb = getRtdb();
-      if (rtdb) {
-        withLimit(
-          rtdbSet(ref(rtdb, 'hardware/puerta'), {
-            trigger: true,
-            comando: 'ABRIR',
-            timestamp: nowTs,
-            solicitante: callerName
-          }),
-          2500
-        )
-          .then(() => {
-            wroteSomething = true;
-          })
-          .catch(() => {});
-      }
-
-      const db = getDb();
-      let centralWritten = false;
-      if (db) {
-        try {
-          markLocalWrite('accesos', 'central', nowTs);
-          await withLimit(
-            setDoc(
-              doc(db, 'accesos', 'central'),
-              {
-                puerta: true,
-                timestampPuerta: nowTs,
-                solicitantePuerta: callerName,
-                idRegistroPuerta: callerReg,
-                companiaPuerta: callerComp,
-                _metaTimestamp: nowTs
-              },
-              { merge: true }
-            ),
-            3000
-          );
-          centralWritten = true;
-          wroteSomething = true;
-
-          // Guardar notificación histórica canónica de quién abrió la puerta (`estado: 'abierta'`)
-          markLocalWrite('solicitudes_puerta', doorLogId, nowTs);
-          withLimit(
-            setDoc(
-              doc(db, 'solicitudes_puerta', doorLogId),
-              buildCanonicalDoorRequestDoc({
+      // Canal 1A: WebSocket RTDB `telemetria/porton` (<35ms si el socket ya está conectado)
+      try {
+        const rtdb = getRtdb();
+        if (rtdb) {
+          tasks.push(
+            withLimit(
+              rtdbSet(ref(rtdb, 'telemetria/porton'), {
+                trigger: true,
+                comando: 'ABRIR',
                 idSolicitud: doorLogId,
                 idRegistro: callerReg,
-                nombreBombero: callerName,
+                solicitante: callerName,
                 compania: callerComp,
-                estado: 'abierta',
                 timestamp: nowTs
               }),
-              { merge: true }
-            ),
-            2500
-          ).catch(() => {});
+              2400
+            ).then(() => {
+              deliveredRealtime = true;
+            })
+          );
+        }
+      } catch (_) {}
 
-          withLimit(
-            setDoc(
-              doc(db, 'configuracion', 'porton'),
-              {
-                comando: 'ABRIR',
-                timestamp: nowTs,
-                autorizadoPor: callerName,
-                _metaTimestamp: nowTs
-              },
-              { merge: true }
-            ),
-            2500
-          ).catch(() => {});
-        } catch (_) {}
-      }
+      // Canales 1B, 2, 3 y 4 vía HTTPS REST directo (sin cola offline diferida, inmune a suspensión de Long-Polling y con reloj calibrado)
+      if (projectId && apiKey) {
+        tasks.push(
+          (async () => {
+            const authToken = await withLimit(getFirebaseAuthToken(apiKey, null, null, false), 2800).catch(() => null);
 
-      if (!centralWritten) {
-        const fbConfig = useLicenseStore.getState().firebaseConfig;
-        if (fbConfig?.projectId && fbConfig?.apiKey) {
-          const patchCentralUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/accesos/central?updateMask.fieldPaths=puerta&updateMask.fieldPaths=timestampPuerta&updateMask.fieldPaths=solicitantePuerta&updateMask.fieldPaths=idRegistroPuerta&updateMask.fieldPaths=companiaPuerta&updateMask.fieldPaths=_metaTimestamp`;
-          const restRes = await withLimit(
-            fetchFirestoreWithAuth(patchCentralUrl, fbConfig.apiKey, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                fields: {
-                  puerta: { booleanValue: true },
-                  timestampPuerta: { integerValue: String(nowTs) },
-                  solicitantePuerta: { stringValue: callerName },
-                  idRegistroPuerta: { stringValue: callerReg },
-                  companiaPuerta: { integerValue: String(callerComp) },
-                  _metaTimestamp: { integerValue: String(nowTs) }
-                }
+            const restSubtasks = [];
+
+            if (rtdbBaseUrl && authToken) {
+              restSubtasks.push(
+                withLimit(
+                  fetch(`${rtdbBaseUrl}/telemetria/porton.json?auth=${encodeURIComponent(authToken)}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      trigger: true,
+                      comando: 'ABRIR',
+                      idSolicitud: doorLogId,
+                      idRegistro: callerReg,
+                      solicitante: callerName,
+                      compania: callerComp,
+                      timestamp: nowTs
+                    })
+                  }),
+                  3000
+                ).then((r) => {
+                  if (r?.ok) deliveredRealtime = true;
+                })
+              );
+            }
+
+            const patchPortonUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/configuracion/porton?updateMask.fieldPaths=comando&updateMask.fieldPaths=idSolicitud&updateMask.fieldPaths=idRegistro&updateMask.fieldPaths=compania&updateMask.fieldPaths=timestamp&updateMask.fieldPaths=autorizadoPor&updateMask.fieldPaths=_metaTimestamp`;
+            restSubtasks.push(
+              withLimit(
+                fetchFirestoreWithAuth(patchPortonUrl, apiKey, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    fields: {
+                      comando: { stringValue: 'ABRIR' },
+                      idSolicitud: { stringValue: doorLogId },
+                      idRegistro: { stringValue: callerReg },
+                      compania: { integerValue: String(callerComp) },
+                      timestamp: { integerValue: String(nowTs) },
+                      autorizadoPor: { stringValue: callerName },
+                      _metaTimestamp: { integerValue: String(nowTs) }
+                    }
+                  })
+                }),
+                3400
+              ).then((r) => {
+                if (r?.ok) deliveredRealtime = true;
               })
-            }),
-            3500
-          ).catch(() => null);
-          if (restRes?.ok) {
-            centralWritten = true;
-            wroteSomething = true;
-          }
+            );
 
-          const restDoorLogUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/solicitudes_puerta/${encodeURIComponent(doorLogId)}`;
-          fetchFirestoreWithAuth(restDoorLogUrl, fbConfig.apiKey, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fields: {
-                idSolicitud: { stringValue: doorLogId },
-                idRegistro: { stringValue: callerReg },
-                nombreBombero: { stringValue: callerName },
-                compania: { integerValue: String(callerComp) },
-                estado: { stringValue: 'abierta' },
-                timestamp: { integerValue: String(nowTs) },
-                _metaTimestamp: { integerValue: String(nowTs) }
-              }
-            })
-          }).catch(() => {});
+            markLocalWrite('accesos', 'central', nowTs);
+            const patchCentralUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/accesos/central?updateMask.fieldPaths=puerta&updateMask.fieldPaths=idSolicitudPuerta&updateMask.fieldPaths=timestampPuerta&updateMask.fieldPaths=solicitantePuerta&updateMask.fieldPaths=idRegistroPuerta&updateMask.fieldPaths=companiaPuerta&updateMask.fieldPaths=_metaTimestamp`;
+            restSubtasks.push(
+              withLimit(
+                fetchFirestoreWithAuth(patchCentralUrl, apiKey, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    fields: {
+                      puerta: { booleanValue: true },
+                      idSolicitudPuerta: { stringValue: doorLogId },
+                      timestampPuerta: { integerValue: String(nowTs) },
+                      solicitantePuerta: { stringValue: callerName },
+                      idRegistroPuerta: { stringValue: callerReg },
+                      companiaPuerta: { integerValue: String(callerComp) },
+                      _metaTimestamp: { integerValue: String(nowTs) }
+                    }
+                  })
+                }),
+                3400
+              ).then((r) => {
+                if (r?.ok) deliveredRealtime = true;
+              })
+            );
 
-          const patchPortonUrl = `https://firestore.googleapis.com/v1/projects/${fbConfig.projectId}/databases/(default)/documents/configuracion/porton?updateMask.fieldPaths=comando&updateMask.fieldPaths=timestamp&updateMask.fieldPaths=autorizadoPor&updateMask.fieldPaths=_metaTimestamp`;
-          fetchFirestoreWithAuth(patchPortonUrl, fbConfig.apiKey, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fields: {
-                comando: { stringValue: 'ABRIR' },
-                timestamp: { integerValue: String(nowTs) },
-                autorizadoPor: { stringValue: callerName },
-                _metaTimestamp: { integerValue: String(nowTs) }
-              }
-            })
-          }).catch(() => {});
+            markLocalWrite('solicitudes_puerta', doorLogId, nowTs);
+            const restDoorLogUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/solicitudes_puerta/${encodeURIComponent(doorLogId)}`;
+            restSubtasks.push(
+              withLimit(
+                fetchFirestoreWithAuth(restDoorLogUrl, apiKey, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    fields: {
+                      idSolicitud: { stringValue: doorLogId },
+                      idRegistro: { stringValue: callerReg },
+                      nombreBombero: { stringValue: callerName },
+                      compania: { integerValue: String(callerComp) },
+                      estado: { stringValue: 'abierta' },
+                      timestamp: { integerValue: String(nowTs) },
+                      _metaTimestamp: { integerValue: String(nowTs) }
+                    }
+                  })
+                }),
+                3400
+              ).then((r) => {
+                if (r?.ok) deliveredRealtime = true;
+              })
+            );
+
+            await Promise.allSettled(restSubtasks);
+          })()
+        );
+      } else {
+        // Respaldo SDK si no hay fbConfig explícito en store
+        const db = getDb();
+        if (db) {
+          tasks.push(
+            (async () => {
+              await withLimit(ensureFirebaseAuth(), 2200).catch(() => {});
+              markLocalWrite('accesos', 'central', nowTs);
+              await withLimit(
+                setDoc(
+                  doc(db, 'accesos', 'central'),
+                  {
+                    puerta: true,
+                    idSolicitudPuerta: doorLogId,
+                    timestampPuerta: nowTs,
+                    solicitantePuerta: callerName,
+                    idRegistroPuerta: callerReg,
+                    companiaPuerta: callerComp,
+                    _metaTimestamp: nowTs
+                  },
+                  { merge: true }
+                ),
+                3000
+              );
+              deliveredRealtime = true;
+            })()
+          );
         }
       }
 
-      // Reset automático de puerta a false tras 3.2s para futuras aperturas limpias (igual a SENTINEL LINK)
-      setTimeout(() => {
-        const resetTs = getAccurateEpochMs();
+      await Promise.allSettled(tasks);
+
+      // Si ningún canal WebView confirmó (ej. transición de red en segundo plano), usar puente nativo Android/iOS como respaldo único
+      if (!deliveredRealtime) {
         try {
-          const activeDb = getDb();
-          if (activeDb) {
-            markLocalWrite('accesos', 'central', resetTs);
-            setDoc(
-              doc(activeDb, 'accesos', 'central'),
-              { puerta: false, _metaTimestamp: resetTs },
-              { merge: true }
-            ).catch(() => {});
+          if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+            window.webkit.messageHandlers.iOSApp.postMessage({
+              action: 'openDoor',
+              userName: callerName,
+              idRegistro: callerReg,
+              compania: callerComp,
+              doorLogId,
+              accurateTs: nowTs
+            });
+            deliveredRealtime = true;
+          } else if (typeof window !== 'undefined' && typeof window.AndroidApp?.openDoor === 'function') {
+            window.AndroidApp.openDoor(callerName, callerReg, String(callerComp), doorLogId, String(nowTs));
+            deliveredRealtime = true;
           }
         } catch (_) {}
-      }, 3200);
+      }
 
-      return { success: wroteSomething };
+      return { success: deliveredRealtime };
     } catch (e) {
-      return { success: wroteSomething, error: e.message };
+      return { success: deliveredRealtime, error: e.message };
     }
   },
 
@@ -4052,12 +4334,28 @@ export const useDispatchStore = create((set, get) => ({
             _metaTimestamp: nowTs
           }, { merge: true });
         }
+        const dispatchGateSolId = `SOL-${nowTs}`;
+        const dispatchOpName = String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL');
+        try {
+          const rtdb = getRtdb();
+          if (rtdb) {
+            rtdbSet(ref(rtdb, 'telemetria/porton'), {
+              trigger: true,
+              comando: 'ABRIR',
+              origen: 'DESPACHO',
+              idSolicitud: dispatchGateSolId,
+              solicitante: dispatchOpName,
+              timestamp: nowTs
+            }).catch(() => {});
+          }
+        } catch (_) {}
         markLocalWrite('accesos', 'central', nowTs);
         await setDoc(doc(db, 'accesos', 'central'), {
           puerta: true,
+          idSolicitudPuerta: dispatchGateSolId,
           timestampPuerta: nowTs,
           origenPuerta: 'DESPACHO',
-          solicitantePuerta: String(user?.nombreBombero || get().centralOperatorName || 'OPERADOR CENTRAL'),
+          solicitantePuerta: dispatchOpName,
           _metaTimestamp: nowTs
         }, { merge: true });
       } catch (_) {}
@@ -5597,6 +5895,7 @@ export const useDispatchStore = create((set, get) => ({
     [
       unsubDespachos,
       unsubPersonal,
+      unsubPersonalSelf,
       unsubVehiculos,
       unsubProtocols,
       unsubAlertas,
@@ -5621,6 +5920,7 @@ export const useDispatchStore = create((set, get) => ({
     unsubSciIncidentSubcols.clear();
     unsubDespachos = null;
     unsubPersonal = null;
+    unsubPersonalSelf = null;
     unsubVehiculos = null;
     unsubProtocols = null;
     unsubAlertas = null;

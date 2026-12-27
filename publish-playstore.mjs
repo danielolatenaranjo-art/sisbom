@@ -123,7 +123,7 @@ export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
   appTitle = 'SENTINEL',
-  releaseNotes = 'SENTINEL V.3.3.13: Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en SENTINEL MED, y nuevos botones rápidos en el Centro de Control de Android para cambiar estado 0-9 / 0-8 sin abrir la app y Abrir Portón (exclusivo para personal habilitado con seguro de doble toque).'
+  releaseNotes = 'SENTINEL V.3.3.14: Nuevo módulo móvil complementario de Sistema de Comando de Incidentes (SCI) por despacho activo, rediseño de Pestaña Recursos y Solicitud de Despacho con Roaming Comunal en las 346 comunas de Chile, apertura remota de portón multicanal instantánea (1 toque en Centro de Control) y nueva interfaz unificada de SENTINEL SOS con directorio de emergencia compacto y base de datos centralizada.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -180,6 +180,27 @@ export async function uploadAabToPlayConsole({
 
   const editId = editData.id;
   console.log(`✅ Sesión de edición creada (ID: ${editId})`);
+
+  console.log('[2A/4] Actualizando datos de asistencia en Google Play (sistemasentinel.cl + soporte@sistemasentinel.cl)...');
+  try {
+    const putDetailsRes = await fetch(`${baseUrl}/edits/${editId}/details`, {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({
+        defaultLanguage: 'es-419',
+        contactWebsite: 'https://sistemasentinel.cl',
+        contactEmail: 'soporte@sistemasentinel.cl',
+        contactPhone: '+56941279484'
+      })
+    });
+    if (putDetailsRes.ok) {
+      console.log('   ✅ Sitio web (https://sistemasentinel.cl) y correo (soporte@sistemasentinel.cl) actualizados');
+    } else {
+      console.warn(`   ⚠️ Aviso al actualizar details: ${await putDetailsRes.text()}`);
+    }
+  } catch (detErr) {
+    console.warn(`   ⚠️ Aviso details: ${detErr.message}`);
+  }
 
   console.log('[2B/4] Actualizando ficha de Google Play (Nombre "SENTINEL" + Nuevo Logo Rojo Intenso 512x512)...');
   try {
@@ -276,7 +297,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.13 (${versionCode})`,
+        name: `3.3.14 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

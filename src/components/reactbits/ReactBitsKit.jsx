@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, View, Platform } from 'react-native';
+import { Text, View, Platform, Animated, Easing } from 'react-native';
 
 const IS_WEB = Platform.OS === 'web' && typeof document !== 'undefined';
 
@@ -14,6 +14,20 @@ export function ensureReactBitsRuntime() {
     const styleEl = document.createElement('style');
     styleEl.id = 'sentinel-reactbits-runtime';
     styleEl.textContent = `
+      /* =====================================================================
+         0. OCULTAR BARRAS LATERALES DE SCROLL EN TODA LA APP (ONE / MED / SCI / SOS)
+         ===================================================================== */
+      * {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      *::-webkit-scrollbar {
+        width: 0px !important;
+        height: 0px !important;
+        display: none !important;
+        background: transparent !important;
+      }
+
       /* =====================================================================
          1. TRANSICIÓN GRADUAL ENTRE MODO OSCURO, CLARO Y MODO ROSADO
             Crossfade 100% en Compositor GPU (View Transitions API): captura
@@ -156,53 +170,85 @@ export function ensureReactBitsRuntime() {
             backdrop-filter encendido desde 0ms durante el movimiento.
          ===================================================================== */
       @keyframes rbStageSlideRightA {
-        0% { left: 16px; }
+        0% { left: 22px; }
         100% { left: 0px; }
       }
       @keyframes rbStageSlideRightB {
-        0% { left: 16px; }
+        0% { left: 22px; }
         100% { left: 0px; }
       }
       @keyframes rbStageSlideLeftA {
-        0% { left: -16px; }
+        0% { left: -22px; }
         100% { left: 0px; }
       }
       @keyframes rbStageSlideLeftB {
-        0% { left: -16px; }
+        0% { left: -22px; }
         100% { left: 0px; }
       }
       @keyframes rbStageRiseA {
-        0% { top: 10px; }
+        0% { top: 14px; }
         100% { top: 0px; }
       }
       @keyframes rbStageRiseB {
-        0% { top: 10px; }
+        0% { top: 14px; }
         100% { top: 0px; }
       }
 
       [data-rb-stage="right-a"] {
         position: relative;
-        animation: rbStageSlideRightA 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageSlideRightA 235ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       [data-rb-stage="right-b"] {
         position: relative;
-        animation: rbStageSlideRightB 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageSlideRightB 235ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       [data-rb-stage="left-a"] {
         position: relative;
-        animation: rbStageSlideLeftA 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageSlideLeftA 235ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       [data-rb-stage="left-b"] {
         position: relative;
-        animation: rbStageSlideLeftB 180ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageSlideLeftB 235ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       [data-rb-stage="up-a"] {
         position: relative;
-        animation: rbStageRiseA 165ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageRiseA 220ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       [data-rb-stage="up-b"] {
         position: relative;
-        animation: rbStageRiseB 165ms cubic-bezier(0.22, 1, 0.36, 1);
+        animation: rbStageRiseB 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      @keyframes rbCascadeIn {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 14px, 0) scale(0.935);
+        }
+        68% {
+          opacity: 1;
+          transform: translate3d(0, -2px, 0) scale(1.012);
+        }
+        100% {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      [data-rb-cascade="1"] {
+        animation: rbCascadeIn 295ms cubic-bezier(0.22, 1, 0.36, 1) var(--rb-cascade-delay, 0ms) backwards;
+      }
+
+      [data-rb-press="1"] {
+        transition: transform 165ms cubic-bezier(0.34, 1.45, 0.64, 1);
+      }
+      [data-rb-press="1"]:active {
+        transform: scale(0.972);
+      }
+
+      .rb-chevron-rot {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 290ms cubic-bezier(0.34, 1.4, 0.64, 1);
       }
 
       /* =====================================================================
@@ -955,6 +1001,7 @@ export function RubberSegment({
   height = 36,
   borderRadius = 12,
   fontSize = 11,
+  inset = 3,
   style
 }) {
   useEffect(() => {
@@ -983,7 +1030,8 @@ export function RubberSegment({
       ? '#DC2626'
       : '#0F172A';
   const pillBg = activeOpt.activeColor || defaultPillBg;
-  const innerRadius = Math.max(6, borderRadius - 3);
+  const pad = Math.max(1, Number(inset) || 3);
+  const innerRadius = Math.max(6, borderRadius - pad);
 
   return (
     <View
@@ -994,7 +1042,7 @@ export function RubberSegment({
           alignItems: 'center',
           height,
           borderRadius,
-          padding: 3,
+          padding: pad,
           opacity: disabled ? 0.58 : 1,
           backgroundColor: isDarkMode ? 'rgba(15, 23, 42, 0.72)' : 'rgba(15, 23, 42, 0.08)',
           borderWidth: 1,
@@ -1008,10 +1056,10 @@ export function RubberSegment({
           key={`pill-wrap`}
           style={{
             position: 'absolute',
-            top: 3,
-            bottom: 3,
-            left: `calc(${(activeIndex * 100) / count}% + 3px)`,
-            width: `calc(${100 / count}% - 6px)`,
+            top: pad,
+            bottom: pad,
+            left: `calc(${(activeIndex * 100) / count}% + ${pad}px)`,
+            width: `calc(${100 / count}% - ${pad * 2}px)`,
             transition: 'left 320ms cubic-bezier(0.34, 1.45, 0.64, 1)',
             pointerEvents: 'none'
           }}
@@ -1865,5 +1913,144 @@ export function AgentGateActions({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * SmoothCollapse — Acordeón / Expansión fluida de tarjetas (0fr <-> 1fr + fade + micro-slide)
+ * - Monta el contenido al abrir y lo desmonta automáticamente tras completar la transición de cierre,
+ *   evitando que nada aparezca o desaparezca de golpe y manteniendo el DOM ligero cuando está cerrado.
+ */
+export function SmoothCollapse({
+  open = false,
+  durationMs = 300,
+  unmountOnExit = true,
+  style,
+  innerStyle,
+  children
+}) {
+  const [mounted, setMounted] = useState(Boolean(open));
+  const [expanded, setExpanded] = useState(Boolean(open));
+  const [settled, setSettled] = useState(Boolean(open));
+  const nativeAnim = useRef(new Animated.Value(open ? 1 : 0)).current;
+
+  useEffect(() => {
+    ensureReactBitsRuntime();
+  }, []);
+
+  useEffect(() => {
+    let timerId = null;
+    let raf1 = null;
+    let raf2 = null;
+
+    if (open) {
+      setMounted(true);
+      setSettled(false);
+      if (IS_WEB) {
+        if (typeof requestAnimationFrame === 'function') {
+          raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => {
+              setExpanded(true);
+            });
+          });
+        } else {
+          setExpanded(true);
+        }
+        timerId = setTimeout(() => {
+          setSettled(true);
+        }, durationMs + 35);
+      } else {
+        setExpanded(true);
+        nativeAnim.stopAnimation();
+        Animated.timing(nativeAnim, {
+          toValue: 1,
+          duration: durationMs,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true
+        }).start(() => setSettled(true));
+      }
+    } else {
+      setSettled(false);
+      setExpanded(false);
+      if (IS_WEB) {
+        if (unmountOnExit) {
+          timerId = setTimeout(() => {
+            setMounted(false);
+          }, Math.max(180, Math.round(durationMs * 0.82)) + 25);
+        }
+      } else {
+        nativeAnim.stopAnimation();
+        Animated.timing(nativeAnim, {
+          toValue: 0,
+          duration: Math.max(170, Math.round(durationMs * 0.78)),
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: true
+        }).start(({ finished }) => {
+          if (finished && unmountOnExit) setMounted(false);
+        });
+      }
+    }
+
+    return () => {
+      if (timerId) clearTimeout(timerId);
+      if (raf1 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf1);
+      if (raf2 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf2);
+    };
+  }, [open, durationMs, unmountOnExit]);
+
+  if (!mounted && unmountOnExit) return null;
+
+  if (IS_WEB) {
+    const closeMs = Math.max(180, Math.round(durationMs * 0.8));
+    return (
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateRows: expanded ? '1fr' : '0fr',
+          opacity: expanded ? 1 : 0,
+          transition: expanded
+            ? `grid-template-rows ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1), opacity ${Math.round(durationMs * 0.86)}ms ease-out`
+            : `grid-template-rows ${closeMs}ms cubic-bezier(0.4, 0, 0.2, 1), opacity ${Math.round(closeMs * 0.82)}ms ease-in`,
+          pointerEvents: expanded ? 'auto' : 'none',
+          ...(style || {})
+        }}
+      >
+        <div
+          style={{
+            overflow: settled ? 'visible' : 'hidden',
+            minHeight: 0,
+            transform: settled ? 'none' : expanded ? 'translate3d(0, 0, 0)' : 'translate3d(0, -8px, 0)',
+            transition: expanded
+              ? `transform ${durationMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
+              : `transform ${closeMs}ms cubic-bezier(0.4, 0, 0.2, 1)`,
+            ...(innerStyle || {})
+          }}
+        >
+          {children}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <Animated.View
+      style={[
+        style,
+        innerStyle,
+        {
+          opacity: nativeAnim,
+          transform: [
+            {
+              translateY: nativeAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [-8, 0]
+              })
+            }
+          ]
+        }
+      ]}
+    >
+      {children}
+    </Animated.View>
   );
 }

@@ -28,8 +28,11 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 
 data class NavGpsFixData(
     val lat: Double,
@@ -69,6 +72,28 @@ class NavGpsTrackingService : Service(), LocationListener {
     private var lastWebViewGpsPushMs = 0L
     private var wasStationaryOnLastPush = false
     private var lastValidMovementHeading = 0f
+
+    // Grabador interno local de Ruta GPS + Velocidad por Salida (6-0 -> 6-8, $0 costo en nube hasta dar 6-8)
+    private val tripRecorderLock = Any()
+    private var activeTripSalidaId = ""
+    private var activeTripCarro = ""
+    private var activeTripServicioId = ""
+    private var activeTripClave = ""
+    private var activeTripLugar = ""
+    private var activeTripBaseEpochMs = 0L
+    private var activeTripHas60 = false
+    private val activeTripPoints = ArrayList<String>()
+    private var lastTripPtLat = 0.0
+    private var lastTripPtLng = 0.0
+    private var lastTripPtTimeMs = 0L
+    private var lastTripPtSpeedKmh = -1
+    private var lastTripPtHeading = 0f
+    private var activeTripMaxSpeedKmh = 0
+    private var activeTripMovingSpeedSum = 0L
+    private var activeTripMovingSpeedCount = 0
+    private var activeTripTotalMeters = 0.0
+    private var lastActiveTripDiskFlushMs = 0L
+    @Volatile private var isFlushingPendingTraces = false
 
     companion object {
         private const val NOTIFICATION_ID = 8844
@@ -153,10 +178,12 @@ class NavGpsTrackingService : Service(), LocationListener {
             return
         }
 
+        loadPersistedActiveTripFromDisk()
         startLocationUpdates()
         startNativeDispatchWakeWatcher()
         registerCellularAndWifiNetworkMonitor()
         startEdanMonitorBridge()
+        syncBgExecutor.execute { flushPendingTripTracesToFirestore() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -236,6 +263,7 @@ class NavGpsTrackingService : Service(), LocationListener {
                             MainActivity.notifyNavWebViewNetworkReconnected()
                         }
                         sendForceUpdate()
+                        syncBgExecutor.execute { flushPendingTripTracesToFirestore() }
                     }
                 }
 
@@ -510,9 +538,13 @@ class NavGpsTrackingService : Service(), LocationListener {
                             }
                         }
 
+                    val withDashUnit = unitId.replace(Regex("^([A-Z]+)(\\d+)$"), "$1-$2")
+                    val noDashUnit = unitId.replace("-", "").replace(" ", "")
+                    val carroVariants = listOf(unitId, withDashUnit, noDashUnit).distinct().filter { it.isNotEmpty() }
+
                     bitacoraWakeListener?.remove()
                     bitacoraWakeListener = firestore.collection("bitacora")
-                        .whereEqualTo("carro", unitId)
+                        .whereIn("carro", carroVariants)
                         .addSnapshotListener { snap, err ->
                             if (err != null || snap == null) return@addSnapshotListener
                             val docsSnapshot = snap.documents.map { Pair(it.id, it.data ?: emptyMap<String, Any?>()) }
@@ -520,14 +552,36 @@ class NavGpsTrackingService : Service(), LocationListener {
                                 try {
                                     val bitArr = JSONArray()
                                     var openSalidaId = ""
+                                    var openSalidaMetaTs = -1L
+                                    var openSalidaServId = ""
+                                    var openSalidaClave = ""
+                                    var openSalidaLugar = ""
+                                    var openSalidaHas60 = false
+                                    var openSalidaEpoch60 = 0L
+                                    val closedSalidaIds = HashSet<String>()
                                     val recentCutoffMs = System.currentTimeMillis() - 12L * 3600L * 1000L
                                     for ((docId, dataMap) in docsSnapshot) {
+                                        val sId = (dataMap["idSalida"]?.toString() ?: docId).trim()
                                         val tiemposMap = dataMap["tiempos"] as? Map<*, *>
+                                        val h60Str = (tiemposMap?.get("h60")?.toString() ?: dataMap["h60"]?.toString() ?: dataMap["hora60"]?.toString() ?: "").trim()
                                         val h68 = (tiemposMap?.get("h68")?.toString() ?: dataMap["h68"]?.toString() ?: dataMap["hora68"]?.toString() ?: "").trim()
+                                        val has60 = h60Str.isNotEmpty() && h60Str != "0" && !h60Str.equals("null", ignoreCase = true)
                                         val isOpen = h68.isEmpty() || h68 == "0" || h68.equals("null", ignoreCase = true)
                                         val metaTs = (dataMap["_metaTimestamp"] as? Number)?.toLong() ?: 0L
                                         if (isOpen) {
-                                            openSalidaId = (dataMap["idSalida"]?.toString() ?: docId).trim()
+                                            if (sId.isNotEmpty() && metaTs >= openSalidaMetaTs) {
+                                                openSalidaMetaTs = metaTs
+                                                openSalidaId = sId
+                                                openSalidaServId = (dataMap["idServicio"]?.toString() ?: "").trim()
+                                                openSalidaClave = (dataMap["clave"]?.toString() ?: "").trim().uppercase()
+                                                openSalidaLugar = (dataMap["direccion"]?.toString() ?: dataMap["lugar"]?.toString() ?: "").trim()
+                                                openSalidaHas60 = has60
+                                                openSalidaEpoch60 = (tiemposMap?.get("h60") as? Number)?.toLong()
+                                                    ?: (dataMap["h60"] as? Number)?.toLong()
+                                                    ?: 0L
+                                            }
+                                        } else if (sId.isNotEmpty()) {
+                                            closedSalidaIds.add(sId)
                                         }
                                         if (isOpen || metaTs >= recentCutoffMs) {
                                             val bJson = toSafeJsonElement(dataMap) as? JSONObject ?: JSONObject()
@@ -535,6 +589,18 @@ class NavGpsTrackingService : Service(), LocationListener {
                                             bitArr.put(bJson)
                                         }
                                     }
+
+                                    evaluateLocalTripRecorderLifecycle(
+                                        unitId = unitId,
+                                        openSalidaId = openSalidaId,
+                                        openServicioId = openSalidaServId,
+                                        openClave = openSalidaClave,
+                                        openLugar = openSalidaLugar,
+                                        openHas60 = openSalidaHas60,
+                                        openEpoch60 = openSalidaEpoch60,
+                                        closedSalidaIds = closedSalidaIds
+                                    )
+
                                     val syncMsg = JSONObject()
                                     syncMsg.put("type", "bitacora")
                                     syncMsg.put("docs", bitArr)
@@ -720,6 +786,13 @@ class NavGpsTrackingService : Service(), LocationListener {
                 lastWebViewGpsPushMs = now
                 try { onNativeGpsFixListener?.invoke(fixData) } catch (_: Exception) {}
             }
+            recordLocalTripSampleIfActive(
+                lat = stationaryAnchorLat,
+                lng = stationaryAnchorLng,
+                speedKmH = 0f,
+                heading = stableHeading,
+                nowMs = now
+            )
             if (now - lastRtdbSentTime >= 30000L) {
                 val anchorLoc = Location(location).apply {
                     latitude = stationaryAnchorLat
@@ -789,7 +862,411 @@ class NavGpsTrackingService : Service(), LocationListener {
             try { onNativeGpsFixListener?.invoke(fixData) } catch (_: Exception) {}
         }
 
+        recordLocalTripSampleIfActive(
+            lat = location.latitude,
+            lng = location.longitude,
+            speedKmH = currentSpeedKmH,
+            heading = filteredHeading,
+            nowMs = now
+        )
         sendLocationToFirebase(location, isForced = false)
+    }
+
+    // =========================================================================
+    // GRABADOR INTERNO LOCAL DE RUTA GPS Y VELOCIDAD POR SALIDA ($0 COSTO NUBE)
+    // Se registra 100% en memoria/disco de la tablet mientras la salida está activa
+    // y se sube en 1 única escritura (`bitacora/{idSalida}/traza/recorrido`) al dar 6-8.
+    // =========================================================================
+    private fun getActiveTripFile(): File = File(filesDir, "nav_active_trip.json")
+
+    private fun getPendingTracesDir(): File {
+        val dir = File(filesDir, "nav_pending_traces")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    private fun loadPersistedActiveTripFromDisk() {
+        synchronized(tripRecorderLock) {
+            try {
+                val f = getActiveTripFile()
+                if (!f.exists()) return
+                val raw = f.readText(Charsets.UTF_8)
+                if (raw.isBlank()) return
+                val obj = JSONObject(raw)
+                val sId = obj.optString("idSalida", "").trim()
+                if (sId.isEmpty()) return
+                activeTripSalidaId = sId
+                activeTripCarro = obj.optString("carro", "").trim().uppercase()
+                activeTripServicioId = obj.optString("idServicio", "").trim()
+                activeTripClave = obj.optString("clave", "").trim().uppercase()
+                activeTripLugar = obj.optString("lugar", "").trim()
+                activeTripBaseEpochMs = obj.optLong("baseEpochMs", System.currentTimeMillis())
+                activeTripHas60 = obj.optBoolean("has60", false)
+                activeTripMaxSpeedKmh = obj.optInt("velMaxKmh", 0)
+                activeTripMovingSpeedSum = obj.optLong("movingSpeedSum", 0L)
+                activeTripMovingSpeedCount = obj.optInt("movingSpeedCount", 0)
+                activeTripTotalMeters = obj.optDouble("totalMeters", 0.0)
+                lastTripPtLat = obj.optDouble("lastLat", 0.0)
+                lastTripPtLng = obj.optDouble("lastLng", 0.0)
+                lastTripPtTimeMs = obj.optLong("lastTimeMs", 0L)
+                lastTripPtSpeedKmh = obj.optInt("lastSpeedKmh", -1)
+                activeTripPoints.clear()
+                val compact = obj.optString("trazaCompacta", "").trim()
+                if (compact.isNotEmpty()) {
+                    compact.split(";").forEach { token ->
+                        val clean = token.trim()
+                        if (clean.isNotEmpty()) activeTripPoints.add(clean)
+                    }
+                }
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun persistActiveTripToDiskLocked(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastActiveTripDiskFlushMs < 12_000L) return
+        lastActiveTripDiskFlushMs = now
+        try {
+            val f = getActiveTripFile()
+            if (activeTripSalidaId.isEmpty()) {
+                if (f.exists()) f.delete()
+                return
+            }
+            val obj = JSONObject().apply {
+                put("idSalida", activeTripSalidaId)
+                put("carro", activeTripCarro)
+                put("idServicio", activeTripServicioId)
+                put("clave", activeTripClave)
+                put("lugar", activeTripLugar)
+                put("baseEpochMs", activeTripBaseEpochMs)
+                put("has60", activeTripHas60)
+                put("velMaxKmh", activeTripMaxSpeedKmh)
+                put("movingSpeedSum", activeTripMovingSpeedSum)
+                put("movingSpeedCount", activeTripMovingSpeedCount)
+                put("totalMeters", activeTripTotalMeters)
+                put("lastLat", lastTripPtLat)
+                put("lastLng", lastTripPtLng)
+                put("lastTimeMs", lastTripPtTimeMs)
+                put("lastSpeedKmh", lastTripPtSpeedKmh)
+                put("trazaCompacta", activeTripPoints.joinToString(";"))
+            }
+            f.writeText(obj.toString(), Charsets.UTF_8)
+        } catch (_: Throwable) {}
+    }
+
+    private fun clearActiveTripLocked() {
+        activeTripSalidaId = ""
+        activeTripCarro = ""
+        activeTripServicioId = ""
+        activeTripClave = ""
+        activeTripLugar = ""
+        activeTripBaseEpochMs = 0L
+        activeTripHas60 = false
+        activeTripPoints.clear()
+        lastTripPtLat = 0.0
+        lastTripPtLng = 0.0
+        lastTripPtTimeMs = 0L
+        lastTripPtSpeedKmh = -1
+        lastTripPtHeading = 0f
+        activeTripMaxSpeedKmh = 0
+        activeTripMovingSpeedSum = 0L
+        activeTripMovingSpeedCount = 0
+        activeTripTotalMeters = 0.0
+        try {
+            val f = getActiveTripFile()
+            if (f.exists()) f.delete()
+        } catch (_: Throwable) {}
+    }
+
+    private fun appendTripPointLocked(lat: Double, lng: Double, kmh: Int, heading: Float, nowMs: Long, distM: Float) {
+        if (activeTripBaseEpochMs <= 0L) activeTripBaseEpochMs = nowMs
+        val offsetSec = kotlin.math.max(0L, (nowMs - activeTripBaseEpochMs) / 1000L)
+        val latStr = String.format(Locale.US, "%.5f", lat)
+        val lngStr = String.format(Locale.US, "%.5f", lng)
+        activeTripPoints.add("$offsetSec,$latStr,$lngStr,$kmh")
+
+        if (distM > 0f && distM < 25_000f) {
+            activeTripTotalMeters += distM.toDouble()
+        }
+        if (kmh > activeTripMaxSpeedKmh) {
+            activeTripMaxSpeedKmh = kmh
+        }
+        if (kmh >= 3) {
+            activeTripMovingSpeedSum += kmh.toLong()
+            activeTripMovingSpeedCount += 1
+        }
+
+        lastTripPtLat = lat
+        lastTripPtLng = lng
+        lastTripPtTimeMs = nowMs
+        lastTripPtSpeedKmh = kmh
+        lastTripPtHeading = heading
+
+        // Si es un servicio forestal de varias horas (>3400 muestras), compactar puntos intermedios manteniendo inicio, peaks y fin (<45 KB)
+        if (activeTripPoints.size >= 3400) {
+            val compacted = ArrayList<String>(1800)
+            for (i in activeTripPoints.indices) {
+                if (i == 0 || i == activeTripPoints.lastIndex || i % 2 == 0) {
+                    compacted.add(activeTripPoints[i])
+                } else {
+                    val cols = activeTripPoints[i].split(",")
+                    val ptKmh = cols.getOrNull(3)?.toIntOrNull() ?: 0
+                    if (ptKmh >= activeTripMaxSpeedKmh && activeTripMaxSpeedKmh > 0) {
+                        compacted.add(activeTripPoints[i])
+                    }
+                }
+            }
+            activeTripPoints.clear()
+            activeTripPoints.addAll(compacted)
+        }
+    }
+
+    private fun recordLocalTripSampleIfActive(
+        lat: Double,
+        lng: Double,
+        speedKmH: Float,
+        heading: Float,
+        nowMs: Long
+    ) {
+        if (lat == 0.0 || lng == 0.0) return
+        synchronized(tripRecorderLock) {
+            if (activeTripSalidaId.isEmpty()) return
+            val kmh = kotlin.math.max(0, kotlin.math.round(speedKmH).toInt())
+
+            if (activeTripPoints.isEmpty() || lastTripPtLat == 0.0 || lastTripPtLng == 0.0) {
+                appendTripPointLocked(lat, lng, kmh, heading, nowMs, 0f)
+                persistActiveTripToDiskLocked(force = true)
+                return
+            }
+
+            val distArr = FloatArray(1)
+            Location.distanceBetween(lastTripPtLat, lastTripPtLng, lat, lng, distArr)
+            val distM = distArr[0]
+            val dtMs = nowMs - lastTripPtTimeMs
+            val dSpeed = kotlin.math.abs(kmh - lastTripPtSpeedKmh)
+            val rawHeadingDiff = kotlin.math.abs(heading - lastTripPtHeading) % 360f
+            val dHeading = if (rawHeadingDiff > 180f) 360f - rawHeadingDiff else rawHeadingDiff
+
+            val justStopped = lastTripPtSpeedKmh >= 4 && kmh == 0 && dtMs >= 1400L
+            val movedEnough = distM >= 11f
+            val movingDetailChange = kmh >= 3 && dtMs >= 2200L && (distM >= 5.5f || dSpeed >= 4 || dHeading >= 12f)
+
+            if (justStopped || movedEnough || movingDetailChange) {
+                appendTripPointLocked(lat, lng, kmh, heading, nowMs, distM)
+                persistActiveTripToDiskLocked(force = false)
+            }
+        }
+    }
+
+    private fun finalizeAndQueueActiveTripLocked(endedAtMs: Long) {
+        val sId = activeTripSalidaId.trim()
+        if (sId.isEmpty()) {
+            clearActiveTripLocked()
+            return
+        }
+        if (currentLat != 0.0 && currentLng != 0.0) {
+            val distArr = FloatArray(1)
+            if (lastTripPtLat != 0.0 && lastTripPtLng != 0.0) {
+                Location.distanceBetween(lastTripPtLat, lastTripPtLng, currentLat, currentLng, distArr)
+            }
+            if (activeTripPoints.isEmpty() || distArr[0] >= 4f || lastTripPtSpeedKmh > 0) {
+                appendTripPointLocked(currentLat, currentLng, 0, currentHeading, endedAtMs, distArr[0])
+            }
+        }
+
+        // Si fue un borrador cancelado antes del 6-0 sin movimiento real, descartar sin escribir en Firestore
+        if (activeTripPoints.size < 2 && !activeTripHas60 && activeTripTotalMeters < 20.0) {
+            clearActiveTripLocked()
+            return
+        }
+
+        if (activeTripPoints.size == 1 && currentLat != 0.0 && currentLng != 0.0) {
+            appendTripPointLocked(currentLat, currentLng, 0, currentHeading, endedAtMs, 0f)
+        }
+
+        if (activeTripPoints.size >= 2) {
+            try {
+                val avgKmh = if (activeTripMovingSpeedCount > 0) {
+                    kotlin.math.round(activeTripMovingSpeedSum.toDouble() / activeTripMovingSpeedCount.toDouble()).toInt()
+                } else 0
+                val distKm = kotlin.math.round((activeTripTotalMeters / 1000.0) * 100.0) / 100.0
+                val durSec = kotlin.math.max(0L, (endedAtMs - activeTripBaseEpochMs) / 1000L)
+
+                val outObj = JSONObject().apply {
+                    put("idSalida", sId)
+                    put("carro", activeTripCarro)
+                    put("idServicio", activeTripServicioId)
+                    put("clave", activeTripClave)
+                    put("lugar", activeTripLugar)
+                    put("baseEpochMs", activeTripBaseEpochMs)
+                    put("startedAt", activeTripBaseEpochMs)
+                    put("endedAt", endedAtMs)
+                    put("totalPuntos", activeTripPoints.size)
+                    put("velMaxKmh", activeTripMaxSpeedKmh)
+                    put("velPromedioKmh", avgKmh)
+                    put("distanciaKm", distKm)
+                    put("duracionSeg", durSec)
+                    put("trazaCompacta", activeTripPoints.joinToString(";"))
+                    put("_metaTimestamp", endedAtMs)
+                }
+                val safeFileName = sId.replace(Regex("[^A-Za-z0-9_\\-]"), "_") + ".json"
+                File(getPendingTracesDir(), safeFileName).writeText(outObj.toString(), Charsets.UTF_8)
+            } catch (_: Throwable) {}
+        }
+
+        clearActiveTripLocked()
+    }
+
+    private fun evaluateLocalTripRecorderLifecycle(
+        unitId: String,
+        openSalidaId: String,
+        openServicioId: String,
+        openClave: String,
+        openLugar: String,
+        openHas60: Boolean,
+        openEpoch60: Long,
+        closedSalidaIds: Set<String>
+    ) {
+        var shouldFlushPending = false
+        val now = System.currentTimeMillis()
+
+        synchronized(tripRecorderLock) {
+            if (activeTripSalidaId.isNotEmpty() && closedSalidaIds.contains(activeTripSalidaId)) {
+                // La salida activa acaba de recibir 6-8: empaquetar y encolar subida única
+                finalizeAndQueueActiveTripLocked(now)
+                shouldFlushPending = true
+            } else if (activeTripSalidaId.isNotEmpty() && openSalidaId.isEmpty()) {
+                // El documento abierto desapareció (ej. cancelado en pre-despacho antes de 6-0 o cerrado fuera de ventana)
+                if (activeTripHas60 || activeTripTotalMeters >= 35.0) {
+                    finalizeAndQueueActiveTripLocked(now)
+                    shouldFlushPending = true
+                } else {
+                    clearActiveTripLocked()
+                }
+            }
+
+            if (openSalidaId.isNotEmpty()) {
+                if (activeTripSalidaId != openSalidaId) {
+                    if (activeTripSalidaId.isNotEmpty() && (activeTripHas60 || activeTripTotalMeters >= 35.0)) {
+                        finalizeAndQueueActiveTripLocked(now)
+                        shouldFlushPending = true
+                    } else if (activeTripSalidaId.isNotEmpty()) {
+                        clearActiveTripLocked()
+                    }
+
+                    activeTripSalidaId = openSalidaId
+                    activeTripCarro = unitId
+                    activeTripServicioId = openServicioId
+                    activeTripClave = openClave
+                    activeTripLugar = openLugar
+                    activeTripHas60 = openHas60
+                    activeTripBaseEpochMs = if (openEpoch60 > 1_000_000_000_000L) openEpoch60 else now
+                    if (currentLat != 0.0 && currentLng != 0.0) {
+                        val initKmh = kotlin.math.max(0, kotlin.math.round(currentSpeedKmH).toInt())
+                        appendTripPointLocked(currentLat, currentLng, initKmh, currentHeading, now, 0f)
+                    }
+                    persistActiveTripToDiskLocked(force = true)
+                } else {
+                    if (openHas60 && !activeTripHas60) {
+                        activeTripHas60 = true
+                        // Si aún estaba estacionado en cuartel esperando el 6-0, alinear el inicio exacto al timestamp del 6-0
+                        if (activeTripTotalMeters < 15.0 && activeTripMaxSpeedKmh < 3) {
+                            activeTripPoints.clear()
+                            activeTripBaseEpochMs = if (openEpoch60 > 1_000_000_000_000L) openEpoch60 else now
+                            if (currentLat != 0.0 && currentLng != 0.0) {
+                                appendTripPointLocked(currentLat, currentLng, 0, currentHeading, now, 0f)
+                            }
+                        }
+                    }
+                    if (openServicioId.isNotEmpty()) activeTripServicioId = openServicioId
+                    if (openClave.isNotEmpty()) activeTripClave = openClave
+                    if (openLugar.isNotEmpty()) activeTripLugar = openLugar
+                }
+            }
+        }
+
+        if (shouldFlushPending || getPendingTracesDir().listFiles()?.isNotEmpty() == true) {
+            flushPendingTripTracesToFirestore()
+        }
+    }
+
+    private fun flushPendingTripTracesToFirestore() {
+        if (isFlushingPendingTraces) return
+        val files = getPendingTracesDir().listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: return
+        if (files.isEmpty()) return
+
+        isFlushingPendingTraces = true
+        ensureNavFirebaseAuthenticated {
+            syncBgExecutor.execute {
+                try {
+                    val firestore = MainActivity.getActiveFirestore(applicationContext)
+                    for (file in files) {
+                        try {
+                            val raw = file.readText(Charsets.UTF_8)
+                            if (raw.isBlank()) {
+                                file.delete()
+                                continue
+                            }
+                            val obj = JSONObject(raw)
+                            val sId = obj.optString("idSalida", "").trim()
+                            val compact = obj.optString("trazaCompacta", "").trim()
+                            if (sId.isEmpty() || compact.isEmpty()) {
+                                file.delete()
+                                continue
+                            }
+
+                            val nowMeta = System.currentTimeMillis()
+                            val velMax = obj.optInt("velMaxKmh", 0)
+                            val velProm = obj.optInt("velPromedioKmh", 0)
+                            val distKm = obj.optDouble("distanciaKm", 0.0)
+
+                            val traceMap = hashMapOf<String, Any>(
+                                "idSalida" to sId,
+                                "carro" to obj.optString("carro", ""),
+                                "idServicio" to obj.optString("idServicio", ""),
+                                "clave" to obj.optString("clave", ""),
+                                "lugar" to obj.optString("lugar", ""),
+                                "baseEpochMs" to obj.optLong("baseEpochMs", nowMeta),
+                                "startedAt" to obj.optLong("startedAt", nowMeta),
+                                "endedAt" to obj.optLong("endedAt", nowMeta),
+                                "totalPuntos" to obj.optInt("totalPuntos", 0),
+                                "velMaxKmh" to velMax,
+                                "velPromedioKmh" to velProm,
+                                "distanciaKm" to distKm,
+                                "duracionSeg" to obj.optLong("duracionSeg", 0L),
+                                "trazaCompacta" to compact,
+                                "_metaTimestamp" to nowMeta
+                            )
+
+                            val bitSummaryPatch = hashMapOf<String, Any>(
+                                "tieneTrazaGps" to true,
+                                "velMaxKmh" to velMax,
+                                "velPromedioKmh" to velProm,
+                                "distanciaGpsKm" to distKm,
+                                "_metaTimestamp" to nowMeta
+                            )
+
+                            firestore.collection("bitacora")
+                                .document(sId)
+                                .collection("traza")
+                                .document("recorrido")
+                                .set(traceMap)
+                                .addOnSuccessListener {
+                                    try { file.delete() } catch (_: Throwable) {}
+                                    try {
+                                        firestore.collection("bitacora")
+                                            .document(sId)
+                                            .set(bitSummaryPatch, SetOptions.merge())
+                                    } catch (_: Throwable) {}
+                                }
+                        } catch (_: Throwable) {}
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    isFlushingPendingTraces = false
+                }
+            }
+        }
     }
 
     private fun sendLocationToFirebase(location: Location, isForced: Boolean) {

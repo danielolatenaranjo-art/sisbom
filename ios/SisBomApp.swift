@@ -2450,10 +2450,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 ? stringFromAny(defaults.string(forKey: "USER_ID_REGISTRO"), fallback: stringFromAny(defaults.string(forKey: "USER_ID")))
                 : stringFromAny(customUserReg)
             let resolvedComp = customCompania ?? Int(stringFromAny(defaults.string(forKey: "USER_COMPANIA"), fallback: "1")) ?? 1
+            let logId = "SOL-\(nowMs)"
             let db = activeFirestore()
 
             db.collection("accesos").document("central").setData([
                 "puerta": true,
+                "idSolicitudPuerta": logId,
                 "timestampPuerta": nowMs,
                 "solicitantePuerta": resolvedUser,
                 "idRegistroPuerta": resolvedReg,
@@ -2463,6 +2465,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 
             db.collection("configuracion").document("porton").setData([
                 "comando": "ABRIR",
+                "idSolicitud": logId,
+                "idRegistro": resolvedReg,
+                "compania": resolvedComp,
                 "timestamp": nowMs,
                 "autorizadoPor": resolvedUser,
                 "_metaTimestamp": nowMs
@@ -2472,12 +2477,13 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             if !cleanReqId.isEmpty {
                 db.collection("solicitudes_puerta").document(cleanReqId).setData([
                     "estado": "APROBADA",
+                    "autorizadoPorId": resolvedReg,
+                    "autorizadoPorNombre": resolvedUser,
                     "autorizadoPor": resolvedUser,
                     "timestampRespuesta": nowMs,
                     "_metaTimestamp": nowMs
                 ], merge: true)
             } else {
-                let logId = "SOL-\(nowMs)"
                 db.collection("solicitudes_puerta").document(logId).setData([
                     "idSolicitud": logId,
                     "idRegistro": resolvedReg,
@@ -2489,22 +2495,24 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 ], merge: true)
             }
 
-            if let app = targetApp, let dbUrl = app.options.databaseURL, !dbUrl.isEmpty {
-                let rtdbRef = Database.database(app: app, url: dbUrl).reference().child("hardware/puerta")
-                rtdbRef.setValue([
-                    "trigger": true,
-                    "comando": "ABRIR",
-                    "timestamp": nowMs,
-                    "solicitante": resolvedUser
-                ])
-            }
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
-                let resetMs = Int64(Date().timeIntervalSince1970 * 1000) + (hasCalibratedServerClock ? cachedServerClockOffsetMs : 0)
-                activeFirestore().collection("accesos").document("central").setData([
-                    "puerta": false,
-                    "_metaTimestamp": resetMs
-                ], merge: true)
+            if let app = targetApp {
+                let rawDbUrl = (app.options.databaseURL ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackPid = (app.options.projectID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let effectiveDbUrl = !rawDbUrl.isEmpty
+                    ? rawDbUrl
+                    : (!fallbackPid.isEmpty ? "https://\(fallbackPid)-default-rtdb.firebaseio.com" : "")
+                if !effectiveDbUrl.isEmpty {
+                    let rtdbRef = Database.database(app: app, url: effectiveDbUrl).reference().child("telemetria/porton")
+                    rtdbRef.setValue([
+                        "trigger": true,
+                        "comando": "ABRIR",
+                        "idSolicitud": logId,
+                        "idRegistro": resolvedReg,
+                        "solicitante": resolvedUser,
+                        "compania": resolvedComp,
+                        "timestamp": nowMs
+                    ])
+                }
             }
         }
 
@@ -4565,6 +4573,9 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             let isLight = (dict["isLight"] as? Bool) ?? (AppDelegate.stringFromAny(dict["isLight"]).lowercased() == "true")
             DispatchQueue.main.async {
                 IOSStatusBarThemeStore.shared.isLightBackground = isLight
+                AppDelegate.sharedWebView?.backgroundColor = isLight
+                    ? UIColor(red: 248/255, green: 250/255, blue: 252/255, alpha: 1.0)
+                    : UIColor(red: 6/255, green: 9/255, blue: 17/255, alpha: 1.0)
                 for scene in UIApplication.shared.connectedScenes {
                     if let ws = scene as? UIWindowScene {
                         for win in ws.windows {
@@ -5160,10 +5171,54 @@ struct SentinelWebViewContainer: UIViewRepresentable {
         let userScript = WKUserScript(source: bootJs, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(userScript)
 
+        let hideScrollbarsJs = """
+        (function() {
+            try {
+                if (document && document.head && !document.getElementById('sentinel-global-no-scrollbars')) {
+                    var st = document.createElement('style');
+                    st.id = 'sentinel-global-no-scrollbars';
+                    st.textContent = '* { scrollbar-width: none !important; -ms-overflow-style: none !important; } *::-webkit-scrollbar { width: 0px !important; height: 0px !important; display: none !important; background: transparent !important; }';
+                    document.head.appendChild(st);
+                }
+            } catch (e) {}
+        })();
+        """
+        let noScrollbarsScript = WKUserScript(source: hideScrollbarsJs, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        config.userContentController.addUserScript(noScrollbarsScript)
+
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.navigationDelegate = bridge
         wv.isOpaque = false
-        wv.backgroundColor = UIColor(red: 6/255, green: 9/255, blue: 17/255, alpha: 1.0)
+        var initialIosBg = UIColor(red: 6/255, green: 9/255, blue: 17/255, alpha: 1.0)
+        var initialIosLight = false
+        let savedEcoForTheme = (UserDefaults.standard.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased()
+        if savedEcoForTheme == "ONE",
+           let sessStr = storageMap["@sentinel_one_v3_user_session"],
+           !sessStr.isEmpty,
+           let prefsRaw = storageMap["@sentinel_one_v3_user_prefs"],
+           let prefsData = prefsRaw.data(using: .utf8),
+           let prefsObj = (try? JSONSerialization.jsonObject(with: prefsData)) as? [String: Any] {
+            let isPink = (prefsObj["isPinkMode"] as? Bool) ?? false
+            let isDark = (prefsObj["isDarkMode"] as? Bool) ?? true
+            if isPink {
+                initialIosBg = UIColor(red: 29/255, green: 6/255, blue: 23/255, alpha: 1.0)
+            } else if !isDark {
+                initialIosBg = UIColor(red: 248/255, green: 250/255, blue: 252/255, alpha: 1.0)
+                initialIosLight = true
+            }
+        } else if savedEcoForTheme == "SOS",
+                  let sosSess = storageMap["sentinel_sos_v3_user_session"],
+                  !sosSess.isEmpty {
+            let sosTheme = (storageMap["sentinel_sos_theme_mode"] ?? "dark").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if sosTheme == "pink" {
+                initialIosBg = UIColor(red: 29/255, green: 6/255, blue: 23/255, alpha: 1.0)
+            } else if sosTheme == "light" {
+                initialIosBg = UIColor(red: 248/255, green: 250/255, blue: 252/255, alpha: 1.0)
+                initialIosLight = true
+            }
+        }
+        IOSStatusBarThemeStore.shared.isLightBackground = initialIosLight
+        wv.backgroundColor = initialIosBg
         wv.scrollView.bounces = false
         wv.scrollView.isScrollEnabled = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never

@@ -610,10 +610,34 @@ export function resolveCoreUnitStatusInfo(
 
   // 4. Respaldo canónico para salidas especiales activas ("6-14", "10-9", "6-13") en `bitacora`:
   // Si el carro aún tiene una salida especial del día abierta sin 6-8 (`!h68`, últimas 24h) pero `vehiculos.enServicio`
-  // llegó desfasado o quedó en "0", mantener la unidad como `EN {CLAVE}` hasta que se registre su 6-8 real.
+  // llegó desfasado o quedó en "0", mantener la unidad como `EN {CLAVE}` hasta que se registre su 6-8 real,
+  // SALVO que el vehículo ya haya sido liberado a `0-9` con un `_metaTimestamp` posterior ("Mayor Timestamp Gana", Ley #4)
+  // o ya posea una salida posterior cerrada para el mismo carro.
   if (bitacoraMapOrList && typeof bitacoraMapOrList.forEach === 'function') {
     const MAX_OPEN_SPECIAL_AGE_MS = 24 * 60 * 60 * 1000;
     const nowMs = Date.now();
+    const unitMetaTs = Number(unitObj?._metaTimestamp || 0) || 0;
+    let maxClosedTsForCarro = 0;
+
+    bitacoraMapOrList.forEach(b => {
+      if (!b || typeof b !== 'object') return;
+      const bCarro = String(b.carro || b.idCarro || '').replace(/-/g, '').trim().toUpperCase();
+      if (bCarro !== normUnitId) return;
+      const closedTs = Number(b.tiempos?.h68 || b.h68 || 0);
+      const rawH68Str = String(b.hora68 || b.time68 || '').trim();
+      const hasH68Str = Boolean(rawH68Str && rawH68Str !== '--:--' && rawH68Str !== '-');
+      if (closedTs > 0 || hasH68Str || String(b.unitStatus || b.status || '').trim() === '6-8') {
+        const candidateClosedTs = Math.max(
+          closedTs,
+          Number(b.tiempos?.h60 || b.h60 || 0),
+          Number(b._metaTimestamp || 0)
+        );
+        if (candidateClosedTs > maxClosedTsForCarro) {
+          maxClosedTsForCarro = candidateClosedTs;
+        }
+      }
+    });
+
     let newestOpenSpecialClave = '';
     let newestOpenSpecialTs = 0;
 
@@ -631,7 +655,19 @@ export function resolveCoreUnitStatusInfo(
       if (closedTs > 0 || hasH68Str || String(b.unitStatus || b.status || '').trim() === '6-8') return;
 
       const startTs = Number(b.tiempos?.h60 || b.h60 || b._metaTimestamp || 0);
+      const lastBitTs = Math.max(
+        startTs,
+        Number(b.tiempos?.h63 || b.h63 || 0) || 0,
+        Number(b.tiempos?.h69 || b.h69 || 0) || 0,
+        Number(b.tiempos?.h615 || b.h615 || 0) || 0,
+        Number(b._metaTimestamp || 0) || 0
+      );
       if (!startTs || (nowMs - startTs) > MAX_OPEN_SPECIAL_AGE_MS) return;
+
+      // Ley #4 ("Mayor Timestamp Gana"): si el carro ya figura disponible (`isFreeRaw`) con `_metaTimestamp` posterior
+      // a la última actividad de esta bitácora (o existe una bitácora cerrada más reciente del mismo carro), es huérfana.
+      if (isFreeRaw && unitMetaTs > 0 && lastBitTs > 0 && unitMetaTs > lastBitTs + 3000) return;
+      if (maxClosedTsForCarro > 0 && lastBitTs > 0 && maxClosedTsForCarro > lastBitTs) return;
 
       if (startTs >= newestOpenSpecialTs) {
         newestOpenSpecialTs = startTs;
@@ -667,6 +703,88 @@ export function resolveCoreUnitStatusInfo(
     activeServiceId: null,
     badgeLabel: '0-9 DISP'
   };
+}
+
+/**
+ * Determina si una bitácora sin `h68` (`tiempos.h68 == null`) quedó huérfana porque su vehículo
+ * ya fue liberado a `0-9 DISPONIBLE` (o `0-8`) con un `_metaTimestamp` posterior ("Mayor Timestamp Gana", Ley #4),
+ * o porque su despacho padre (`idServicio`) ya no se encuentra activo.
+ */
+export function isOpenBitacoraSupersededByVehicle(
+  bitacoraDoc,
+  vehicleOrList = null,
+  activeServicesList = null,
+  graceMs = 3000
+) {
+  if (!bitacoraDoc || typeof bitacoraDoc !== 'object') return true;
+  if (isBitacoraSalidaReturnedOrClosed(bitacoraDoc)) {
+    const has68 = Boolean(
+      Number(bitacoraDoc?.tiempos?.h68 || bitacoraDoc?.h68 || 0) > 0 ||
+      (bitacoraDoc?.hora68 && String(bitacoraDoc.hora68).trim() !== '--:--')
+    );
+    if (has68) return true;
+  }
+
+  const rawCarro = String(
+    bitacoraDoc.carro || bitacoraDoc.idCarro || bitacoraDoc.unidad || ''
+  )
+    .replace(/[-\s]/g, '')
+    .trim()
+    .toUpperCase();
+  if (!rawCarro) return false;
+
+  const rawSvcId = String(bitacoraDoc.idServicio || bitacoraDoc.idDespacho || '').trim();
+  if (rawSvcId && /^\d{4}-\d+$/.test(rawSvcId) && Array.isArray(activeServicesList)) {
+    const parentStillActive = activeServicesList.some((s) => {
+      if (!s || s.finalizadoAt) return false;
+      const st = String(s.estado || 'activa').trim().toLowerCase();
+      if (['finalizado', 'finalizada', 'cerrado', 'cerrada', 'cancelado', 'cancelada'].includes(st)) {
+        return false;
+      }
+      return String(s.idServicio || s.id || '').trim() === rawSvcId;
+    });
+    if (!parentStillActive) return true;
+  }
+
+  let vDoc = null;
+  if (Array.isArray(vehicleOrList)) {
+    vDoc =
+      vehicleOrList.find(
+        (v) =>
+          String(v?.idCarro || v?.nombre || v?.id || '')
+            .replace(/[-\s]/g, '')
+            .trim()
+            .toUpperCase() === rawCarro
+      ) || null;
+  } else if (vehicleOrList && typeof vehicleOrList === 'object') {
+    const vKey = String(vehicleOrList.idCarro || vehicleOrList.nombre || vehicleOrList.id || '')
+      .replace(/[-\s]/g, '')
+      .trim()
+      .toUpperCase();
+    if (!vKey || vKey === rawCarro) vDoc = vehicleOrList;
+  }
+
+  if (!vDoc) return false;
+
+  const vServ = String(vDoc.enServicio ?? '0').trim().toUpperCase();
+  const isVehFree = !vServ || vServ === '0' || vServ === '0-9' || vServ === '0-8' || vServ === 'FALSE';
+  if (!isVehFree) return false;
+
+  const vMetaTs = Number(vDoc._metaTimestamp || vDoc.updatedAt || 0) || 0;
+  const bitLastTs = Math.max(
+    Number(bitacoraDoc.tiempos?.h60 ?? bitacoraDoc.h60 ?? 0) || 0,
+    Number(bitacoraDoc.tiempos?.h63 ?? bitacoraDoc.h63 ?? 0) || 0,
+    Number(bitacoraDoc.tiempos?.h69 ?? bitacoraDoc.h69 ?? 0) || 0,
+    Number(bitacoraDoc.tiempos?.h610 ?? bitacoraDoc.h610 ?? 0) || 0,
+    Number(bitacoraDoc.tiempos?.h615 ?? bitacoraDoc.h615 ?? 0) || 0,
+    Number(bitacoraDoc._metaTimestamp ?? bitacoraDoc.timestamp ?? 0) || 0
+  );
+
+  if (vMetaTs > 0 && bitLastTs > 0 && vMetaTs > bitLastTs + Math.max(0, Number(graceMs) || 0)) {
+    return true;
+  }
+
+  return false;
 }
 
 // ============================================================================
@@ -1139,6 +1257,15 @@ export function normalizeBitacoraDoc(docId, raw = {}) {
         }
       : null;
 
+  const tieneTrazaGps = Boolean(raw.tieneTrazaGps === true || Number(raw.velMaxKmh) > 0);
+  const velMaxKmh = Number.isFinite(Number(raw.velMaxKmh)) ? Math.max(0, Math.round(Number(raw.velMaxKmh))) : 0;
+  const velPromedioKmh = Number.isFinite(Number(raw.velPromedioKmh))
+    ? Math.max(0, Math.round(Number(raw.velPromedioKmh)))
+    : 0;
+  const distanciaGpsKm = Number.isFinite(Number(raw.distanciaGpsKm))
+    ? Math.max(0, Math.round(Number(raw.distanciaGpsKm) * 100) / 100)
+    : 0;
+
   return {
     idSalida,
     idServicio,
@@ -1188,6 +1315,10 @@ export function normalizeBitacoraDoc(docId, raw = {}) {
     observacionComandancia,
     observadoPor,
     observadoAt,
+    tieneTrazaGps,
+    velMaxKmh,
+    velPromedioKmh,
+    distanciaGpsKm,
     _metaTimestamp: maxTs
   };
 }
@@ -1548,7 +1679,17 @@ export function buildCanonicalBitacoraPayload(svc = {}, unit = {}, vehicles = []
     ...(sourceUnit.aprobadoComandanciaAt !== undefined ? { aprobadoComandanciaAt: sourceUnit.aprobadoComandanciaAt ? Number(sourceUnit.aprobadoComandanciaAt) : null } : {}),
     ...(sourceUnit.observacionComandancia !== undefined ? { observacionComandancia: String(sourceUnit.observacionComandancia || '').trim() } : {}),
     ...(sourceUnit.observadoPor !== undefined ? { observadoPor: String(sourceUnit.observadoPor || '').trim().toUpperCase() } : {}),
-    ...(sourceUnit.observadoAt !== undefined ? { observadoAt: sourceUnit.observadoAt ? Number(sourceUnit.observadoAt) : null } : {})
+    ...(sourceUnit.observadoAt !== undefined ? { observadoAt: sourceUnit.observadoAt ? Number(sourceUnit.observadoAt) : null } : {}),
+    ...(sourceUnit.tieneTrazaGps !== undefined ? { tieneTrazaGps: Boolean(sourceUnit.tieneTrazaGps) } : {}),
+    ...(sourceUnit.velMaxKmh !== undefined && Number.isFinite(Number(sourceUnit.velMaxKmh))
+      ? { velMaxKmh: Math.max(0, Math.round(Number(sourceUnit.velMaxKmh))) }
+      : {}),
+    ...(sourceUnit.velPromedioKmh !== undefined && Number.isFinite(Number(sourceUnit.velPromedioKmh))
+      ? { velPromedioKmh: Math.max(0, Math.round(Number(sourceUnit.velPromedioKmh))) }
+      : {}),
+    ...(sourceUnit.distanciaGpsKm !== undefined && Number.isFinite(Number(sourceUnit.distanciaGpsKm))
+      ? { distanciaGpsKm: Math.max(0, Math.round(Number(sourceUnit.distanciaGpsKm) * 100) / 100) }
+      : {})
   };
 }
 
@@ -4254,15 +4395,41 @@ export function hasSciAccessFlag(personDoc = {}) {
 }
 
 /**
- * Evalúa si un bombero está autorizado para abrir el Puesto de Comando Táctico `SENTINEL SCI` desde `SENTINEL ONE` o tablet SCI
- * (Comandante `idRadial === "1"`, Ayudante General `idRadial === "24"` / Acceso Total, `modoAdmin: true` o `accesoSci: true`).
+ * Extrae el código radial numérico entero estricto de un documento de `personal`
+ * (`"1"` -> `1`, `"03"` -> `3`, `"41"` -> `41`, `"B-1"` -> `0`).
+ */
+export function extractNumericRadialCode(personDoc = {}) {
+  if (!personDoc || typeof personDoc !== 'object') return 0;
+  const rawRad = String(
+    personDoc.idRadial ??
+      personDoc.IDRADIAL ??
+      personDoc.codigoRadial ??
+      personDoc.numeroRadial ??
+      ''
+  ).trim();
+  if (!/^\d+$/.test(rawRad)) return 0;
+  const n = parseInt(rawRad, 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Evalúa si un bombero posee acceso permanente al botón `SENTINEL SCI` en `SENTINEL ONE` / Tablet SCI:
+ * - Comandantes: `idRadial` del `1` al `3`
+ * - Capitanes: `idRadial` del `41` al `49`
+ * - Modo Admin: `modoAdmin: true`
+ * - Permiso explícito: `accesoSci: true`
  */
 export function hasSciSystemAccess(personDoc = {}) {
-  return (
+  if (!personDoc || typeof personDoc !== 'object') return false;
+  const radNum = extractNumericRadialCode(personDoc);
+  const isCommander1To3 = radNum >= 1 && radNum <= 3;
+  const isCaptain41To49 = radNum >= 41 && radNum <= 49;
+  return Boolean(
     isCanonicalCommander(personDoc) ||
-    hasAdminModeFlag(personDoc) ||
-    isCoreFullAccessUser(personDoc) ||
-    hasSciAccessFlag(personDoc)
+      isCommander1To3 ||
+      isCaptain41To49 ||
+      hasAdminModeFlag(personDoc) ||
+      hasSciAccessFlag(personDoc)
   );
 }
 
@@ -6355,6 +6522,47 @@ export function buildCanonicalSosLicenseCode(comunaOrClient = '') {
 }
 
 /**
+ * Extrae el nombre limpio de la comuna sin prefijos institucionales
+ * ("CUERPO DE BOMBEROS DE ...", "ILUSTRE MUNICIPALIDAD DE ...", etc.)
+ * para mantener neutralidad institucional en SENTINEL SOS.
+ */
+export function extractCleanSosComunaName(rawName = '') {
+  const raw = String(rawName || '').trim();
+  if (!raw) return '';
+  return raw
+    .replace(/^cuerpo\s+de\s+bomberos\s+(de\s+)?/i, '')
+    .replace(/^cb\s+(de\s+)?/i, '')
+    .replace(/^(ilustre\s+)?municipalidad\s+(de\s+)?/i, '')
+    .replace(/^red\s+(comunitaria|de\s+emergencia[s]?)\s*(•|-|:|de)?\s*/i, '')
+    .replace(/^sos\s+/i, '')
+    .trim()
+    .toUpperCase();
+}
+
+/**
+ * Formatea el encabezado neutro oficial de SENTINEL SOS (sin mencionar Cuerpo de Bomberos ni Municipalidad):
+ * - En su comuna: "RED DE EMERGENCIA • PLACILLA"
+ * - En tránsito en otra comuna con SENTINEL: "RED DE EMERGENCIA • CHÉPICA (EN TRÁNSITO)"
+ * - Fuera de cobertura digital: "FUERA DE COBERTURA • RANCAGUA"
+ */
+export function formatNeutralSosComunaTitle(
+  rawComunaOrClient = '',
+  { isRoaming = false, isOutsideCoverage = false } = {}
+) {
+  const cleanComuna = extractCleanSosComunaName(rawComunaOrClient);
+  if (!cleanComuna || cleanComuna === 'SENTINEL' || cleanComuna === 'SENTINEL SOS') {
+    return 'RED DE EMERGENCIA SENTINEL';
+  }
+  if (isOutsideCoverage) {
+    return `FUERA DE COBERTURA • ${cleanComuna}`;
+  }
+  if (isRoaming) {
+    return `RED DE EMERGENCIA • ${cleanComuna} (EN TRÁNSITO)`;
+  }
+  return `RED DE EMERGENCIA • ${cleanComuna}`;
+}
+
+/**
  * Extrae el USUARIO canónico de SENTINEL SOS desde un RUT chileno:
  * RUT sin puntos ni dígito verificador (ej. "21.883.493-K" -> "21883493").
  */
@@ -6440,6 +6648,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Incendio Estructural',
     descripcionComunidad: 'Casa, edificio, local comercial o bodega en fuego o con humo',
     claveSugeridaCad: '10-0',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
     color: '#ef4444'
   },
@@ -6448,6 +6657,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Incendio Forestal',
     descripcionComunidad: 'Bosque, cerro o plantación con propagación rápida',
     claveSugeridaCad: 'ALARMA FORESTAL',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
     color: '#f97316'
   },
@@ -6456,6 +6666,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Incendio de Pastizal / Basura',
     descripcionComunidad: 'Pastizal, matorral, rastrojo o quema descontrolada',
     claveSugeridaCad: '10-2',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
     color: '#f59e0b'
   },
@@ -6464,6 +6675,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Accidente Vehicular',
     descripcionComunidad: 'Choque, colisión, volcamiento o atropello con posibles atrapados',
     claveSugeridaCad: '10-4',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
     color: '#ef4444'
   },
@@ -6472,6 +6684,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Rescate de Persona',
     descripcionComunidad: 'Persona atrapada, caída en altura, pozo o accidente grave',
     claveSugeridaCad: '10-3',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
     color: '#ec4899'
   },
@@ -6480,6 +6693,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Emanación de Gas',
     descripcionComunidad: 'Olor a gas, fuga de cilindro, cañería o sospecha de monóxido',
     claveSugeridaCad: '10-6',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
     color: '#eab308'
   },
@@ -6488,6 +6702,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Incendio de Vehículo',
     descripcionComunidad: 'Auto, camión, bus o maquinaria agrícola en llamas',
     claveSugeridaCad: '10-1',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
     color: '#f97316'
   },
@@ -6496,6 +6711,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Emergencia Eléctrica',
     descripcionComunidad: 'Cables cortados en vía pública, poste o transformador con chispas',
     claveSugeridaCad: '10-7',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'MEDIA',
     color: '#38bdf8'
   },
@@ -6504,18 +6720,240 @@ export const SOS_INCIDENT_CATEGORIES = [
     nombreComunidad: 'Derrame / Material Peligroso',
     descripcionComunidad: 'Derrame químico, combustible o sustancia tóxica o inflamable',
     claveSugeridaCad: '10-5',
+    destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
     color: '#a855f7'
   },
   {
     id: 'OTRA_EMERGENCIA',
     nombreComunidad: 'Otra Emergencia',
-    descripcionComunidad: 'Otra situación urgente que requiere apoyo de Bomberos',
+    descripcionComunidad: 'Otra situación urgente que requiere apoyo de unidades de emergencia',
     claveSugeridaCad: '10-8',
+    destinoEntidad: 'BOMBEROS',
+    enabledByDefault: true,
     prioridad: 'MEDIA',
     color: '#64748b'
+  },
+  {
+    id: 'SEGURIDAD_CIUDADANA',
+    nombreComunidad: 'Seguridad Ciudadana',
+    descripcionComunidad: 'Actividad sospechosa, delito en curso o emergencia de seguridad vecinal',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'ALTA',
+    color: '#0284c7'
+  },
+  {
+    id: 'ARBOL_RUTA_CORTADA',
+    nombreComunidad: 'Árbol / Ruta Cortada',
+    descripcionComunidad: 'Árbol caído, deslizamiento o camino bloqueado en la comuna',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'MEDIA',
+    color: '#d97706'
+  },
+  {
+    id: 'ANEGAMIENTO_INUNDACION',
+    nombreComunidad: 'Inundación / Anegamiento',
+    descripcionComunidad: 'Desborde de canal, anegamiento de vivienda o calle inundada',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'ALTA',
+    color: '#0ea5e9'
+  },
+  {
+    id: 'EMERGENCIA_SALUD_CESFAM',
+    nombreComunidad: 'Urgencia Salud / CESFAM',
+    descripcionComunidad: 'Solicitud de asistencia médica local o traslado de urgencia',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'CRITICA',
+    color: '#10b981'
+  },
+  {
+    id: 'ASISTENCIA_VECINAL',
+    nombreComunidad: 'Asistencia Vecinal / Social',
+    descripcionComunidad: 'Adulto mayor en riesgo, emergencia domiciliaria o apoyo municipal',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'ALTA',
+    color: '#ec4899'
+  },
+  {
+    id: 'RIESGO_VIA_PUBLICA',
+    nombreComunidad: 'Riesgo en Vía Pública',
+    descripcionComunidad: 'Poste inclinado, tapa abierta, semáforo o alumbrado peligroso',
+    claveSugeridaCad: '10-9',
+    destinoEntidad: 'MUNICIPALIDAD',
+    enabledByDefault: false,
+    prioridad: 'MEDIA',
+    color: '#6366f1'
   }
 ];
+
+export const DEFAULT_ENABLED_SOS_CATEGORY_IDS = SOS_INCIDENT_CATEGORIES.filter(
+  (c) => c.enabledByDefault !== false
+).map((c) => c.id);
+
+export const SOS_EMERGENCY_PHONE_ENTITIES = [
+  { id: 'BOMBEROS', label: 'Central Bomberos', defaultNumber: '132', badgeColor: 'red' },
+  { id: 'CARABINEROS', label: 'Carabineros / Retén Local', defaultNumber: '133', badgeColor: 'emerald' },
+  { id: 'SAMU', label: 'SAMU Ambulancia', defaultNumber: '131', badgeColor: 'sky' },
+  { id: 'CESFAM', label: 'CESFAM / Posta Salud Local', defaultNumber: '', badgeColor: 'teal' },
+  { id: 'MUNICIPALIDAD', label: 'Seguridad / Emergencia Municipal', defaultNumber: '', badgeColor: 'indigo' },
+  { id: 'FORESTAL', label: 'CONAF Incendios Forestales', defaultNumber: '130', badgeColor: 'amber' },
+  { id: 'PDI', label: 'PDI Investigaciones', defaultNumber: '134', badgeColor: 'slate' },
+  { id: 'OTRO', label: 'Otro Servicio de Emergencia', defaultNumber: '', badgeColor: 'sky' }
+];
+
+export function normalizeSosEmergencyPhoneItem(raw = {}, index = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawNum = String(raw.numero || raw.phone || '').trim();
+  const digits = rawNum.replace(/[^0-9*#]/g, '');
+  if (!digits) return null;
+
+  const rawEnt = String(raw.entidad || raw.categoria || raw.tipo || '').trim().toUpperCase();
+  let entidad = 'OTRO';
+  if (rawEnt.includes('CARAB')) entidad = 'CARABINEROS';
+  else if (rawEnt.includes('SAMU') || rawEnt === 'SALUD_131') entidad = 'SAMU';
+  else if (rawEnt.includes('CESFAM') || rawEnt.includes('POSTA') || rawEnt.includes('HOSPITAL') || rawEnt.includes('SAPU') || rawEnt.includes('SAR')) entidad = 'CESFAM';
+  else if (rawEnt.includes('MUNI') || rawEnt.includes('SEGURIDAD')) entidad = 'MUNICIPALIDAD';
+  else if (rawEnt.includes('CONAF') || rawEnt.includes('FOREST')) entidad = 'FORESTAL';
+  else if (rawEnt.includes('PDI')) entidad = 'PDI';
+  else if (rawEnt.includes('BOMB') || rawEnt.includes('132') || rawEnt === 'FIJO' || rawEnt === 'MOVIL') entidad = 'BOMBEROS';
+
+  let rawLabel = String(raw.etiqueta || raw.nombre || '').trim();
+  if (!rawLabel || /^CENTRAL\s*(FIJO|M[ÓO]VIL)$/i.test(rawLabel)) {
+    if (/FIJO/i.test(rawLabel)) rawLabel = 'Central Bomberos (Fijo)';
+    else if (/M[ÓO]VIL/i.test(rawLabel)) rawLabel = 'Central Bomberos (Móvil)';
+    else {
+      const entObj = SOS_EMERGENCY_PHONE_ENTITIES.find((e) => e.id === entidad);
+      rawLabel = entObj ? entObj.label : 'Central de Emergencias';
+    }
+  }
+
+  const isShort = digits.length <= 5 || digits.startsWith('*') || digits.startsWith('600') || digits.startsWith('800');
+  const displayNumber = isShort ? rawNum : (formatInstitutionPhoneDisplay(rawNum) || rawNum);
+  const telHref =
+    raw.telHref ||
+    (isShort
+      ? `tel:${digits}`
+      : `tel:+${digits.startsWith('56') ? digits : `56${digits}`}`);
+  const whatsapp = Boolean(raw.whatsapp);
+  const whatsappDigits = whatsapp
+    ? (raw.whatsappDigits || (digits.startsWith('56') ? digits : `56${digits}`))
+    : '';
+
+  const colorByEnt = {
+    BOMBEROS: 'red',
+    CARABINEROS: 'emerald',
+    SAMU: 'sky',
+    CESFAM: 'teal',
+    MUNICIPALIDAD: 'indigo',
+    FORESTAL: 'amber',
+    PDI: 'slate',
+    OTRO: 'sky'
+  };
+
+  return {
+    id: String(raw.id || `sos_tel_${entidad}_${digits}_${index}`).trim(),
+    entidad,
+    etiqueta: rawLabel,
+    numero: displayNumber,
+    digits,
+    telHref,
+    whatsapp,
+    whatsappDigits,
+    destacado: raw.destacado || colorByEnt[entidad] || 'sky'
+  };
+}
+
+export function buildCanonicalComunaSosConfigDoc(comunaSlugOrName = '', raw = {}) {
+  const nowMs = Date.now();
+  const cleanComunaNombre = extractCleanSosComunaName(
+    raw.comunaNombre || raw.comuna || comunaSlugOrName || ''
+  );
+  const comunaSlug = normalizeSosComunaSlug(raw.comunaSlug || cleanComunaNombre || comunaSlugOrName);
+
+  const validCatIds = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
+  const incomingBtns = Array.isArray(raw.botonesHabilitados)
+    ? raw.botonesHabilitados
+        .map((id) => String(id || '').trim().toUpperCase())
+        .filter((id) => validCatIds.has(id))
+    : null;
+  const botonesHabilitados =
+    incomingBtns && incomingBtns.length > 0
+      ? Array.from(new Set(incomingBtns))
+      : [...DEFAULT_ENABLED_SOS_CATEGORY_IDS];
+
+  const telefonosEmergencia = Array.isArray(raw.telefonosEmergencia)
+    ? raw.telefonosEmergencia
+        .map((item, idx) => normalizeSosEmergencyPhoneItem(item, idx))
+        .filter(Boolean)
+    : [];
+
+  return {
+    comunaSlug,
+    comunaNombre: cleanComunaNombre || comunaSlug,
+    botonesHabilitados,
+    telefonosEmergencia,
+    updatedBy: String(raw.updatedBy || 'SENTINEL CORE').trim().toUpperCase(),
+    updatedAt: Number(raw.updatedAt || nowMs),
+    _metaTimestamp: Number(raw._metaTimestamp || nowMs)
+  };
+}
+
+export function normalizeComunaSosConfigDoc(comunaSlugOrName = '', raw = {}) {
+  if (!raw || typeof raw !== 'object') {
+    return buildCanonicalComunaSosConfigDoc(comunaSlugOrName, {});
+  }
+  const built = buildCanonicalComunaSosConfigDoc(comunaSlugOrName, raw);
+  return {
+    ...built,
+    _metaTimestamp: getEntityMaxTimestamp(raw) || built._metaTimestamp || 0
+  };
+}
+
+export function resolveAllowedSosCategoriesForUser(userDoc = null, comunaConfigDoc = null) {
+  const validCatIds = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
+  let allowedIds = null;
+
+  if (
+    userDoc &&
+    userDoc.botonesPersonalizados === true &&
+    Array.isArray(userDoc.botonesPermitidos) &&
+    userDoc.botonesPermitidos.length > 0
+  ) {
+    allowedIds = userDoc.botonesPermitidos
+      .map((x) => String(x || '').trim().toUpperCase())
+      .filter((x) => validCatIds.has(x));
+  }
+
+  if (!allowedIds || allowedIds.length === 0) {
+    if (
+      comunaConfigDoc &&
+      Array.isArray(comunaConfigDoc.botonesHabilitados) &&
+      comunaConfigDoc.botonesHabilitados.length > 0
+    ) {
+      allowedIds = comunaConfigDoc.botonesHabilitados
+        .map((x) => String(x || '').trim().toUpperCase())
+        .filter((x) => validCatIds.has(x));
+    }
+  }
+
+  const finalSet = new Set(
+    allowedIds && allowedIds.length > 0 ? allowedIds : DEFAULT_ENABLED_SOS_CATEGORY_IDS
+  );
+  const filtered = SOS_INCIDENT_CATEGORIES.filter((c) => finalSet.has(c.id));
+  return filtered.length > 0
+    ? filtered
+    : SOS_INCIDENT_CATEGORIES.filter((c) => DEFAULT_ENABLED_SOS_CATEGORY_IDS.includes(c.id));
+}
 
 export function resolveSosIncidentCategory(categoryIdOrName = '') {
   const clean = String(categoryIdOrName || '').trim().toUpperCase();
@@ -6558,8 +6996,24 @@ export function buildCanonicalSosUserDoc(raw = {}) {
     ? Number(geoRaw.lng ?? geoRaw.long)
     : null;
 
+  const resolvedComuna = extractCleanSosComunaName(
+    dirRaw.comuna || raw.comuna || raw.comunaSlug || ''
+  );
+  const resolvedComunaSlug = normalizeSosComunaSlug(raw.comunaSlug || resolvedComuna);
+  const validCatSet = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
+  const botonesPermitidos = Array.isArray(raw.botonesPermitidos)
+    ? Array.from(
+        new Set(
+          raw.botonesPermitidos
+            .map((id) => String(id || '').trim().toUpperCase())
+            .filter((id) => validCatSet.has(id))
+        )
+      )
+    : [];
+
   return {
     idUsuarioSos,
+    comunaSlug: resolvedComunaSlug,
     rut: String(raw.rut || '').trim().toUpperCase(),
     nombreCompleto,
     nombres: String(raw.nombres || '').trim().toUpperCase(),
@@ -6571,7 +7025,7 @@ export function buildCanonicalSosUserDoc(raw = {}) {
     direccion: {
       calle: String(dirRaw.calle || (typeof raw.direccion === 'string' ? raw.direccion : '')).trim().toUpperCase(),
       numero: String(dirRaw.numero || '').trim().toUpperCase(),
-      comuna: String(dirRaw.comuna || raw.comuna || '').trim().toUpperCase(),
+      comuna: resolvedComuna,
       region: String(dirRaw.region || raw.region || '').trim().toUpperCase(),
       referenciaAcceso: String(dirRaw.referenciaAcceso || raw.referenciaAcceso || '').trim().toUpperCase()
     },
@@ -6588,8 +7042,11 @@ export function buildCanonicalSosUserDoc(raw = {}) {
       nombre: String(ceRaw.nombre || '').trim().toUpperCase(),
       telefono: formatChileanPhoneDisplay(ceRaw.telefono || '')
     },
+    botonesPersonalizados: Boolean(raw.botonesPersonalizados && botonesPermitidos.length > 0),
+    botonesPermitidos,
     activo: raw.activo !== undefined ? Boolean(raw.activo) : true,
     authUid: String(raw.authUid || '').trim(),
+    authUidCentral: String(raw.authUidCentral || '').trim(),
     deviceId: String(raw.deviceId || '').trim(),
     tokenFcm: String(raw.tokenFcm || '').trim(),
     tokensFcm: Array.from(
@@ -6706,6 +7163,13 @@ export function buildCanonicalSosReportDoc(raw = {}) {
   return {
     idReporte,
     origenSistema,
+    destinoEntidad: String(raw.destinoEntidad || cat.destinoEntidad || 'BOMBEROS').trim().toUpperCase(),
+    esRoaming: Boolean(raw.esRoaming),
+    licenciaDestino: String(raw.licenciaDestino || '').trim().toUpperCase(),
+    comunaIncidente: extractCleanSosComunaName(raw.comunaIncidente || ''),
+    comunaOrigenReportante: extractCleanSosComunaName(
+      raw.comunaOrigenReportante || repRaw.comunaOrigen || ''
+    ),
     estado: String(raw.estado || 'PENDIENTE').trim().toUpperCase(),
     tipoIncidenteId: cat.id,
     tipoIncidenteNombre: String(raw.tipoIncidenteNombre || cat.nombreComunidad).trim().toUpperCase(),
@@ -6762,7 +7226,7 @@ export function buildCanonicalSosReportDoc(raw = {}) {
     mensajeCentral: String(
       raw.mensajeCentral ||
         (raw.idServicioVinculado || String(raw.estado || '').trim().toUpperCase() === 'DESPACHADO'
-          ? 'Bomberos al lugar'
+          ? 'Unidades de emergencia al lugar'
           : '')
     ).trim(),
     motivoCierre: String(raw.motivoCierre || '').trim().toUpperCase(),
@@ -6818,7 +7282,8 @@ export function buildCanonicalCommunityAlertDoc(raw = {}) {
         }
       : null,
     idServicio: raw.idServicio ? String(raw.idServicio).trim() : null,
-    emitidoPor: String(raw.emitidoPor || 'CENTRAL DE ALARMAS').trim().toUpperCase(),
+    emisorTipo: String(raw.emisorTipo || 'BOMBEROS').trim().toUpperCase(), // 'BOMBEROS' | 'MUNICIPALIDAD'
+    emitidoPor: String(raw.emitidoPor || 'CENTRAL DE EMERGENCIAS').trim().toUpperCase(),
     activa: raw.activa !== undefined ? Boolean(raw.activa) : true,
     createdAt: nowMs,
     expiraAt: raw.expiraAt ? Number(raw.expiraAt) : null,
@@ -8517,6 +8982,24 @@ export function resolveRadioToneForDispatchKey(radioConfig = {}, rawClave = '', 
   const slotId = normalizeRadioToneSlotId(rawClave);
   if (!slotId && !cleanReqKey) return null;
 
+  // REGLA OFICIAL 10-12: 10-12 solo significa apoyo a otro Cuerpo; el tono radial DEBE ser siempre
+  // el de la clave final despachada después de la "X" (ej. "10-12 x 10-2" -> tono de "10-2").
+  const effectiveSupportSubKey = extractSupport1012SubKey(rawClave, claveApoyo);
+  if (
+    effectiveSupportSubKey &&
+    (cleanReqKey.startsWith('10-12') || slotId === '10-12')
+  ) {
+    const subTone = resolveRadioToneForDispatchKey(cfg, effectiveSupportSubKey, '');
+    if (subTone) {
+      return {
+        ...subTone,
+        requestedKey: cleanReqKey || `10-12 x ${effectiveSupportSubKey}`,
+        matchType: 'SUPPORT_FINAL_KEY',
+      };
+    }
+    return null;
+  }
+
   // 1. Prioridad máxima: Botón configurado en Consola de Despachos (botonesConsola)
   const consoleList = Array.isArray(cfg.botonesConsola) ? cfg.botonesConsola : [];
   if (consoleList.length > 0) {
@@ -8556,30 +9039,6 @@ export function resolveRadioToneForDispatchKey(radioConfig = {}, rawClave = '', 
           matchType: 'CONSOLE_LINKED_SLOT',
         };
       }
-      // Si el botón existe en Consola pero no tiene sonido propio ni tono individual para su clave, no usar tonos familiares
-      if (claveApoyo && baseLookup === '10-12') {
-        const apoyoBtn = consoleList.find(
-          (b) =>
-            b.tipoAccion === 'DESPACHO' &&
-            b.modoEmision !== 'SOLO_ONE' &&
-            normalizeRadioToneSlotId(b.clave) === normalizeRadioToneSlotId(claveApoyo)
-        );
-        if (apoyoBtn?.url) {
-          return {
-            slotId: `CONS_BTN__${apoyoBtn.id}`,
-            resolvedSlotId: `CONS_BTN__${apoyoBtn.id}`,
-            url: apoyoBtn.url,
-            storagePath: apoyoBtn.storagePath,
-            fileName: apoyoBtn.fileName || `${apoyoBtn.clave}.wav`,
-            mimeType: apoyoBtn.mimeType || 'audio/wav',
-            sizeBytes: apoyoBtn.sizeBytes || 0,
-            durationSec: apoyoBtn.durationSec || 0,
-            updatedAt: apoyoBtn.updatedAt || 0,
-            requestedKey: cleanReqKey || slotId,
-            matchType: 'SUPPORT_KEY',
-          };
-        }
-      }
       return null;
     }
   }
@@ -8594,18 +9053,6 @@ export function resolveRadioToneForDispatchKey(radioConfig = {}, rawClave = '', 
       requestedKey: String(rawClave || slotId).trim().toUpperCase(),
       matchType: 'EXACT',
     };
-  }
-
-  if (claveApoyo && slotId === '10-12') {
-    const apoyoSlot = normalizeRadioToneSlotId(claveApoyo);
-    if (apoyoSlot && tonos[apoyoSlot]?.url) {
-      return {
-        ...tonos[apoyoSlot],
-        resolvedSlotId: apoyoSlot,
-        requestedKey: String(rawClave || slotId).trim().toUpperCase(),
-        matchType: 'SUPPORT_KEY',
-      };
-    }
   }
 
   return null;
@@ -10465,6 +10912,1251 @@ export function buildCanonicalBrigadierHealthDoc(raw = {}) {
     timestamp: nowMs,
     _metaTimestamp: nowMs
   };
+}
+
+// ============================================================================
+// PERMISOS DINÁMICOS Y ASIGNACIONES DE TERRENO SENTINEL SCI <-> SENTINEL ONE
+// ============================================================================
+
+/**
+ * Extrae el código radial normalizado desde una etiqueta de oficial SCI
+ * (ej. `"[105] PEDRO SOTO"` -> `"105"`, `"02 - JUAN DIAZ"` -> `"2"`).
+ */
+export function extractRadialFromSciOfficerLabel(rawLabel = '') {
+  const clean = String(rawLabel ?? '').trim();
+  if (!clean) return '';
+  const bracketMatch = clean.match(/^\[\s*([A-Za-z0-9-]+)\s*\]/);
+  const candidate = bracketMatch
+    ? bracketMatch[1]
+    : clean.match(/^(\d{1,4})(?:\s*[-·•:]|\s+$)/)?.[1] || (/^\d{1,4}$/.test(clean) ? clean : '');
+  if (!candidate) return '';
+  const trimmed = String(candidate).trim().toUpperCase();
+  if (/^\d+$/.test(trimmed)) {
+    const asInt = parseInt(trimmed, 10);
+    return Number.isFinite(asInt) && asInt > 0 ? String(asInt) : '';
+  }
+  return trimmed;
+}
+
+/**
+ * Verifica si un documento de `personal` coincide con un rol SCI activo (`CI` u `Oficial de Seguridad`)
+ * comparando `idRegistro`, `idRadial` o etiqueta `[idRadial] NOMBRE`.
+ */
+export function matchesPersonToSciOfficerRole(
+  personDoc = {},
+  { label = '', radial = '', idRegistro = '' } = {}
+) {
+  if (!personDoc || typeof personDoc !== 'object') return false;
+
+  const myReg = String(personDoc.idRegistro ?? personDoc.id ?? '').trim().toUpperCase();
+  const targetReg = String(idRegistro ?? '').trim().toUpperCase();
+  if (myReg && targetReg && myReg === targetReg) {
+    return true;
+  }
+
+  const rawMyRad = String(
+    personDoc.idRadial ?? personDoc.IDRADIAL ?? personDoc.codigoRadial ?? personDoc.numeroRadial ?? ''
+  )
+    .trim()
+    .toUpperCase();
+  const normMyRad = /^\d+$/.test(rawMyRad) ? String(parseInt(rawMyRad, 10) || '') : rawMyRad;
+
+  const explicitTargetRad = String(radial ?? '').trim().toUpperCase();
+  const normExplicitRad = /^\d+$/.test(explicitTargetRad)
+    ? String(parseInt(explicitTargetRad, 10) || '')
+    : explicitTargetRad;
+  const parsedLabelRad = extractRadialFromSciOfficerLabel(label);
+  const effectiveTargetRad = normExplicitRad || parsedLabelRad;
+
+  if (normMyRad && effectiveTargetRad) {
+    return normMyRad === effectiveTargetRad;
+  }
+
+  const cleanLabel = String(label ?? '')
+    .replace(/^\[[^\]]+\]\s*/, '')
+    .trim()
+    .toUpperCase();
+  if (!cleanLabel || cleanLabel === 'COMANDANTE INCIDENTE' || cleanLabel === 'OFICIAL SCI') {
+    return false;
+  }
+  const myFull = String(personDoc.nombreBombero || personDoc.nombre || '').trim().toUpperCase();
+  const myShort = formatShortPersonName(myFull).trim().toUpperCase();
+  return Boolean((myShort && cleanLabel === myShort) || (myFull && cleanLabel === myFull));
+}
+
+/**
+ * Evalúa si un bombero es actualmente el Comandante del Incidente (`CI`) o parte del `Staff SCI`
+ * (`Oficial de Seguridad`, `Jefe de Operaciones`, `Oficial de Enlace`, `Información Pública`,
+ * `Planificación`, `Logística`, `Administración`) en un documento activo `sci_incidentes/{idServicio}`
+ * (reconocido desde `SCI en NAV`, `SCI en ONE` o `SCI Desktop`).
+ */
+export function isPersonActiveSciCommanderOrOfficer(
+  personDoc = {},
+  sciDoc = null,
+  { includeSafetyOfficer = true, includeStaff = true } = {}
+) {
+  const empty = {
+    isAuthorized: false,
+    isCi: false,
+    isSafetyOfficer: false,
+    isStaff: false,
+    roleLabel: '',
+    serviceId: '',
+    ciLabel: '',
+    safetyOfficerLabel: ''
+  };
+  if (!personDoc || !sciDoc || typeof sciDoc !== 'object') return empty;
+  if (sciDoc.activo === false) return empty;
+
+  const serviceId = String(sciDoc.idServicio || sciDoc.id || '').trim();
+  const cmdStruct =
+    sciDoc.commandStructure && typeof sciDoc.commandStructure === 'object'
+      ? sciDoc.commandStructure
+      : {};
+
+  const ciLabel = String(sciDoc.comandanteIncidente || cmdStruct.comandanteIncidente || '').trim();
+  const ciRadial = String(sciDoc.comandanteIncidenteRadial || '').trim();
+  const ciIdRegistro = String(sciDoc.comandanteIncidenteIdRegistro || '').trim();
+
+  const isCi = Boolean(
+    (ciLabel || ciRadial || ciIdRegistro) &&
+      matchesPersonToSciOfficerRole(personDoc, {
+        label: ciLabel,
+        radial: ciRadial,
+        idRegistro: ciIdRegistro
+      })
+  );
+
+  const safetyOfficerLabel = String(
+    sciDoc.oficialSeguridad || cmdStruct.oficialSeguridad || ''
+  ).trim();
+  const safetyRadial = String(sciDoc.oficialSeguridadRadial || '').trim();
+  const safetyIdRegistro = String(sciDoc.oficialSeguridadIdRegistro || '').trim();
+
+  const isSafetyOfficer = Boolean(
+    (includeSafetyOfficer || includeStaff) &&
+      (safetyOfficerLabel || safetyRadial || safetyIdRegistro) &&
+      matchesPersonToSciOfficerRole(personDoc, {
+        label: safetyOfficerLabel,
+        radial: safetyRadial,
+        idRegistro: safetyIdRegistro
+      })
+  );
+
+  const staffRolesToCheck = [
+    {
+      key: 'jefeOperaciones',
+      title: 'JEFE DE OPERACIONES'
+    },
+    {
+      key: 'oficialEnlace',
+      title: 'OFICIAL DE ENLACE'
+    },
+    {
+      key: 'oficialInfoPublica',
+      title: 'OFICIAL DE INFORMACIÓN PÚBLICA'
+    },
+    {
+      key: 'jefePlanificacion',
+      title: 'JEFE DE PLANIFICACIÓN'
+    },
+    {
+      key: 'jefeLogistica',
+      title: 'JEFE DE LOGÍSTICA'
+    },
+    {
+      key: 'jefeAdministracion',
+      title: 'JEFE DE ADMINISTRACIÓN'
+    }
+  ];
+
+  let matchedExtraStaffTitle = '';
+  if (includeStaff) {
+    for (let i = 0; i < staffRolesToCheck.length; i += 1) {
+      const r = staffRolesToCheck[i];
+      const lbl = String(sciDoc[r.key] || cmdStruct[r.key] || '').trim();
+      const rad = String(sciDoc[`${r.key}Radial`] || '').trim();
+      const idReg = String(sciDoc[`${r.key}IdRegistro`] || '').trim();
+      if (
+        (lbl || rad || idReg) &&
+        matchesPersonToSciOfficerRole(personDoc, {
+          label: lbl,
+          radial: rad,
+          idRegistro: idReg
+        })
+      ) {
+        matchedExtraStaffTitle = r.title;
+        break;
+      }
+    }
+  }
+
+  const isStaff = Boolean(isSafetyOfficer || matchedExtraStaffTitle);
+  const roleLabel = isCi
+    ? 'COMANDANTE DEL INCIDENTE (CI)'
+    : isSafetyOfficer
+      ? 'OFICIAL DE SEGURIDAD'
+      : matchedExtraStaffTitle || '';
+
+  return {
+    isAuthorized: Boolean(isCi || isStaff),
+    isCi,
+    isSafetyOfficer,
+    isStaff,
+    roleLabel,
+    serviceId,
+    ciLabel,
+    safetyOfficerLabel
+  };
+}
+
+/**
+ * Resuelve en tiempo real si un bombero puede abrir `SENTINEL SCI` en `SENTINEL ONE`:
+ * 1) Permanente (activar/ingresar desde el encabezado de cada tarjeta de despacho activo):
+ *    Comandantes (`idRadial` `1..3`), Capitanes (`idRadial` `41..49`), `modoAdmin: true` o `accesoSci: true`.
+ * 2) Temporal Dinámico (botón `SENTINEL SCI` dentro de `Despachos`, debajo de los teléfonos de la Central):
+ *    Cualquier bombero al que se le otorgue el privilegio identificándolo como `CI` o cualquier rol de `Staff`
+ *    en `SCI` (`NAV`, `ONE` o `SCI`) durante un despacho activo; desaparece automáticamente al quitarle el rol o cerrar el despacho/SCI.
+ */
+export function resolvePersonDynamicSciAccess(
+  personDoc = {},
+  localSciIncidentsMap = {},
+  activeDispatchesList = null
+) {
+  const hasPermanentAccess = hasSciSystemAccess(personDoc);
+
+  const hasDispatchFilter = Array.isArray(activeDispatchesList);
+  const activeDispatchById = new Map();
+  if (hasDispatchFilter) {
+    for (let i = 0; i < activeDispatchesList.length; i += 1) {
+      const d = activeDispatchesList[i];
+      if (!d || d.finalizadoAt) continue;
+      const st = String(d.estado ?? 'activa').trim().toLowerCase();
+      if (st === 'finalizado' || st === 'finalizada' || st === 'cerrado' || st === 'cancelado') {
+        continue;
+      }
+      const sId = String(d.idServicio || d.id || '').trim();
+      if (!sId) continue;
+      const cl = String(d.clave || '').trim().toUpperCase();
+      const isSpecialAdmin = ['10-9', '6-13', '6-14', '6-15'].includes(cl);
+      if (isSpecialAdmin && localSciIncidentsMap?.[sId]?.activo !== true) {
+        continue;
+      }
+      activeDispatchById.set(sId, d);
+    }
+  }
+
+  let isActiveCi = false;
+  let isActiveSafetyOfficer = false;
+  let isActiveStaff = false;
+  const authorizedDispatches = [];
+
+  const entries = Object.entries(localSciIncidentsMap || {});
+  for (let i = 0; i < entries.length; i += 1) {
+    const [docKey, sciDoc] = entries[i];
+    if (!sciDoc || sciDoc.activo !== true) continue;
+    const svcId = String(sciDoc.idServicio || sciDoc.id || docKey || '').trim();
+    if (!svcId) continue;
+    if (hasDispatchFilter && !activeDispatchById.has(svcId)) continue;
+
+    const match = isPersonActiveSciCommanderOrOfficer(personDoc, sciDoc, {
+      includeSafetyOfficer: true,
+      includeStaff: true
+    });
+    if (!match.isAuthorized) continue;
+
+    if (match.isCi) isActiveCi = true;
+    if (match.isSafetyOfficer) isActiveSafetyOfficer = true;
+    if (match.isStaff) isActiveStaff = true;
+
+    const dispDoc = activeDispatchById.get(svcId) || null;
+    authorizedDispatches.push({
+      serviceId: svcId,
+      clave: String(dispDoc?.clave || sciDoc.claveEmergencia || '').trim().toUpperCase(),
+      isCi: match.isCi,
+      isStaff: match.isStaff,
+      roleLabel: match.roleLabel || (match.isCi ? 'COMANDANTE DEL INCIDENTE (CI)' : 'STAFF SCI'),
+      createdAt: Number(dispDoc?.createdAt || sciDoc?.activatedAt || 0)
+    });
+  }
+
+  authorizedDispatches.sort((a, b) => {
+    if (a.isCi !== b.isCi) return a.isCi ? -1 : 1;
+    return b.createdAt - a.createdAt;
+  });
+
+  const primaryAuth = authorizedDispatches[0] || null;
+  const hasTemporaryRoleAccess = authorizedDispatches.length > 0;
+  return {
+    hasAccess: Boolean(hasPermanentAccess || hasTemporaryRoleAccess),
+    hasPermanentAccess,
+    hasTemporaryRoleAccess,
+    isActiveCi,
+    isActiveSafetyOfficer,
+    isActiveStaff,
+    activeServiceId: primaryAuth?.serviceId || '',
+    activeRoleLabel: primaryAuth?.roleLabel || '',
+    activeDispatchClave: primaryAuth?.clave || '',
+    authorizedDispatches
+  };
+}
+
+/**
+ * Resuelve la asignación táctica SCI (CI actual, Sector asignado al bombero, orden de su unidad,
+ * cronómetro ERA activo y estado Mayday) para mostrarla limpiamente en su tarjeta de `Despachos` en `SENTINEL ONE`.
+ */
+export function resolveFirefighterSciAssignmentForDispatch(
+  personDoc = {},
+  dispatchDoc = null,
+  sciDoc = null,
+  openBitacorasList = []
+) {
+  if (!sciDoc || typeof sciDoc !== 'object' || sciDoc.activo === false) {
+    return null;
+  }
+  const hasAnySciActivity = Boolean(
+    sciDoc.pcConfigured ||
+      sciDoc.comandanteIncidente ||
+      sciDoc.pcCoords?.lat ||
+      sciDoc.maydayState?.active ||
+      Object.keys(sciDoc.personnelSectors || {}).length > 0 ||
+      Object.keys(sciDoc.unitTacticalOrders || {}).length > 0 ||
+      Object.keys(sciDoc.eraTrackers || {}).length > 0
+  );
+  if (!hasAnySciActivity) return null;
+
+  const svcId = String(dispatchDoc?.idServicio || dispatchDoc?.id || sciDoc.idServicio || '').trim();
+  const myReg = String(personDoc?.idRegistro ?? personDoc?.id ?? '').trim();
+  const myRadRaw = String(personDoc?.idRadial ?? personDoc?.IDRADIAL ?? '').trim().toUpperCase();
+  const myRadNorm = /^\d+$/.test(myRadRaw) ? String(parseInt(myRadRaw, 10) || '') : myRadRaw;
+
+  let mySector = '';
+  const pSectors = sciDoc.personnelSectors || {};
+  if (myReg && pSectors[myReg]?.sector) {
+    mySector = String(pSectors[myReg].sector).trim().toUpperCase();
+  } else if (myRadNorm) {
+    const foundSec = Object.values(pSectors).find((entry) => {
+      if (!entry?.sector) return false;
+      const eRad = extractRadialFromSciOfficerLabel(entry.label || entry.personId || '');
+      return Boolean(eRad && eRad === myRadNorm);
+    });
+    if (foundSec?.sector) mySector = String(foundSec.sector).trim().toUpperCase();
+  }
+
+  let myEra = null;
+  const eraMap = sciDoc.eraTrackers || {};
+  if (myReg && eraMap[myReg]?.endsAt) {
+    myEra = eraMap[myReg];
+  } else if (myRadNorm) {
+    const foundEra = Object.values(eraMap).find((entry) => {
+      if (!entry?.endsAt) return false;
+      const eRad = extractRadialFromSciOfficerLabel(entry.label || entry.personId || '');
+      return Boolean(eRad && eRad === myRadNorm);
+    });
+    if (foundEra) myEra = foundEra;
+  }
+
+  let myUnitId = '';
+  let myUnitSide = '';
+  let myUnitInstruction = '';
+  const matchingBits = (Array.isArray(openBitacorasList) ? openBitacorasList : []).filter(
+    (b) => b && String(b.idServicio || '') === svcId && !isBitacoraSalidaReturnedOrClosed(b)
+  );
+  for (let i = 0; i < matchingBits.length; i += 1) {
+    const bDoc = matchingBits[i];
+    if (isFirefighterIdentifiedInOpenSalida(personDoc, bDoc)) {
+      myUnitId = String(bDoc.carro || '').trim().toUpperCase();
+      break;
+    }
+  }
+  if (myUnitId) {
+    const normU = myUnitId.replace(/[^A-Z0-9]/g, '');
+    const orders = sciDoc.unitTacticalOrders || {};
+    const ord =
+      orders[myUnitId] ||
+      Object.entries(orders).find(
+        ([k]) => String(k || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === normU
+      )?.[1] ||
+      null;
+    if (ord) {
+      myUnitSide = String(ord.sectorAsignado || '').trim().toUpperCase();
+      myUnitInstruction = String(ord.instruccionTactica || '').trim();
+    }
+  }
+
+  const roleMatch = isPersonActiveSciCommanderOrOfficer(personDoc, sciDoc, {
+    includeSafetyOfficer: true
+  });
+
+  return {
+    sciActive: true,
+    ciLabel: String(sciDoc.comandanteIncidente || '').trim(),
+    safetyOfficerLabel: String(sciDoc.oficialSeguridad || '').trim(),
+    operationsChiefLabel: String(sciDoc.jefeOperaciones || '').trim(),
+    isMeCi: roleMatch.isCi,
+    isMeSafetyOfficer: roleMatch.isSafetyOfficer,
+    mySector,
+    myUnitId,
+    myUnitSide,
+    myUnitInstruction,
+    myEra,
+    maydayActive: Boolean(sciDoc.maydayState?.active),
+    maydayState: sciDoc.maydayState?.active ? sciDoc.maydayState : null
+  };
+}
+
+// ============================================================================
+// 23. HISTORIAL ULTRACOMPACTO DE RUTA GPS Y VELOCIDAD POR SALIDA ($0 COSTO)
+//     Grabación local en tablet `SENTINEL NAV` (6-0 -> 6-8) y subida única al 6-8
+//     hacia `bitacora/{idSalida}/traza/recorrido`
+// ============================================================================
+
+function formatEpochToHHMMSSLocal(epochMs) {
+  const n = Number(epochMs);
+  if (!Number.isFinite(n) || n <= 0) return '--:--:--';
+  const d = new Date(n);
+  if (isNaN(d.getTime())) return '--:--:--';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+/**
+ * Codifica un arreglo de muestras `{ ts, lat, lng, kmh }` en un string ultracompacto
+ * `"offsetSeg,lat5,lng5,kmh;..."` (~24 bytes por punto, 1.500 puntos = ~35 KB).
+ */
+export function encodeCompactGpsSpeedTrack(points = [], explicitBaseEpochMs = 0) {
+  if (!Array.isArray(points) || points.length === 0) {
+    return { baseEpochMs: 0, trazaCompacta: '', totalPuntos: 0 };
+  }
+  const valid = points
+    .map((p) => {
+      if (Array.isArray(p)) {
+        return {
+          ts: Number(p[0] || 0),
+          lat: Number(p[1]),
+          lng: Number(p[2]),
+          kmh: Math.max(0, Math.round(Number(p[3] || 0)))
+        };
+      }
+      return {
+        ts: Number(p?.ts ?? p?.timestamp ?? 0),
+        lat: Number(p?.lat ?? p?.latitude),
+        lng: Number(p?.lng ?? p?.long ?? p?.longitude),
+        kmh: Math.max(0, Math.round(Number(p?.kmh ?? p?.speed ?? p?.speedKmh ?? 0)))
+      };
+    })
+    .filter(
+      (p) =>
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lng) &&
+        Math.abs(p.lat) > 0.01 &&
+        Math.abs(p.lng) > 0.01
+    );
+
+  if (valid.length === 0) {
+    return { baseEpochMs: 0, trazaCompacta: '', totalPuntos: 0 };
+  }
+
+  const baseEpochMs =
+    Number(explicitBaseEpochMs) > 1000000000000
+      ? Math.round(Number(explicitBaseEpochMs))
+      : valid[0].ts > 1000000000000
+        ? Math.round(valid[0].ts)
+        : Date.now();
+
+  const segments = valid.map((p) => {
+    const offsetSec =
+      p.ts > 1000000000000 ? Math.max(0, Math.round((p.ts - baseEpochMs) / 1000)) : Math.max(0, Math.round(p.ts));
+    return `${offsetSec},${p.lat.toFixed(5)},${p.lng.toFixed(5)},${p.kmh}`;
+  });
+
+  return {
+    baseEpochMs,
+    trazaCompacta: segments.join(';'),
+    totalPuntos: segments.length
+  };
+}
+
+/**
+ * Construye el documento canónico único `bitacora/{idSalida}/traza/recorrido` al marcar `6-8`.
+ */
+export function buildCanonicalBitacoraGpsTraceDoc({
+  idSalida = '',
+  idCarro = '',
+  idServicio = '',
+  clave = '',
+  lugar = '',
+  startedAt = 0,
+  endedAt = 0,
+  points = [],
+  trazaCompacta = '',
+  baseEpochMs = 0
+} = {}) {
+  const now = Date.now();
+  let finalBaseMs = Number(baseEpochMs || startedAt || 0);
+  let finalCompact = String(trazaCompacta || '').trim();
+
+  if (!finalCompact && Array.isArray(points) && points.length > 0) {
+    const encoded = encodeCompactGpsSpeedTrack(points, finalBaseMs);
+    finalBaseMs = encoded.baseEpochMs;
+    finalCompact = encoded.trazaCompacta;
+  }
+
+  const decoded = decodeCompactGpsSpeedTrack({
+    idSalida,
+    idCarro,
+    baseEpochMs: finalBaseMs,
+    startedAt: finalBaseMs,
+    endedAt: endedAt || now,
+    trazaCompacta: finalCompact
+  });
+
+  return {
+    idSalida: String(idSalida || '').trim(),
+    carro: String(idCarro || '').trim().toUpperCase(),
+    idServicio: String(idServicio || '').trim(),
+    clave: String(clave || '').trim().toUpperCase(),
+    lugar: String(lugar || '').trim(),
+    baseEpochMs: finalBaseMs || now,
+    startedAt: finalBaseMs || now,
+    endedAt: Number(endedAt || decoded.endedAt || now),
+    totalPuntos: decoded.points.length,
+    velMaxKmh: decoded.velMaxKmh,
+    velMaxAt: decoded.maxSpeedPoint?.ts || null,
+    velMaxCoords: decoded.maxSpeedPoint
+      ? { lat: decoded.maxSpeedPoint.lat, lng: decoded.maxSpeedPoint.lng }
+      : null,
+    velPromedioKmh: decoded.velPromedioKmh,
+    distanciaKm: decoded.distanciaKm,
+    duracionSeg: decoded.duracionSeg,
+    trazaCompacta: finalCompact,
+    _metaTimestamp: now
+  };
+}
+
+/**
+ * Decodifica `bitacora/{idSalida}/traza/recorrido` (Dual-Read: `trazaCompacta` o arreglo `puntos`)
+ * calculando velocidad en cada punto, hora exacta `HH:MM:SS`, distancia acumulada y fase (`6-0 -> 6-3 -> 6-9 -> 6-8`).
+ */
+export function decodeCompactGpsSpeedTrack(traceDoc = null, bitacoraDoc = null) {
+  const empty = {
+    hasTrack: false,
+    points: [],
+    velMaxKmh: 0,
+    velPromedioKmh: 0,
+    distanciaKm: 0,
+    duracionSeg: 0,
+    startedAt: 0,
+    endedAt: 0,
+    maxSpeedPoint: null
+  };
+  if (!traceDoc || typeof traceDoc !== 'object') return empty;
+
+  const baseMs = Number(
+    traceDoc.baseEpochMs ||
+      traceDoc.startedAt ||
+      bitacoraDoc?.h60 ||
+      bitacoraDoc?.tiempos?.h60 ||
+      bitacoraDoc?.timestamp60 ||
+      0
+  );
+  const h63 = Number(bitacoraDoc?.h63 || bitacoraDoc?.tiempos?.h63 || 0);
+  const h69 = Number(bitacoraDoc?.h69 || bitacoraDoc?.tiempos?.h69 || 0);
+
+  const rawEntries = [];
+  const compactStr = String(traceDoc.trazaCompacta || '').trim();
+  if (compactStr) {
+    const chunks = compactStr.split(';');
+    for (let i = 0; i < chunks.length; i += 1) {
+      const part = chunks[i].trim();
+      if (!part) continue;
+      const cols = part.split(',');
+      if (cols.length < 3) continue;
+      const dtSec = Number(cols[0] || 0);
+      const lat = Number(cols[1]);
+      const lng = Number(cols[2]);
+      const kmh = Math.max(0, Math.round(Number(cols[3] || 0)));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) < 0.01 || Math.abs(lng) < 0.01) {
+        continue;
+      }
+      const ts = baseMs > 0 ? baseMs + Math.max(0, dtSec) * 1000 : 0;
+      rawEntries.push({ ts, offsetSec: Math.max(0, dtSec), lat, lng, kmh });
+    }
+  } else if (Array.isArray(traceDoc.puntos)) {
+    for (let i = 0; i < traceDoc.puntos.length; i += 1) {
+      const p = traceDoc.puntos[i];
+      const lat = Number(Array.isArray(p) ? p[1] : p?.lat);
+      const lng = Number(Array.isArray(p) ? p[2] : p?.lng);
+      const kmh = Math.max(0, Math.round(Number(Array.isArray(p) ? p[3] : p?.kmh ?? p?.speed ?? 0)));
+      const rawT = Number(Array.isArray(p) ? p[0] : p?.ts ?? 0);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) < 0.01 || Math.abs(lng) < 0.01) {
+        continue;
+      }
+      const ts = rawT > 1000000000000 ? rawT : baseMs > 0 ? baseMs + Math.max(0, rawT) * 1000 : 0;
+      const offsetSec = baseMs > 0 && ts >= baseMs ? Math.round((ts - baseMs) / 1000) : Math.max(0, rawT);
+      rawEntries.push({ ts, offsetSec, lat, lng, kmh });
+    }
+  }
+
+  if (rawEntries.length === 0) return empty;
+
+  let totalMeters = 0;
+  let velMaxKmh = 0;
+  let maxSpeedPoint = null;
+  let movingSpeedSum = 0;
+  let movingSpeedCount = 0;
+
+  const points = rawEntries.map((item, idx) => {
+    if (idx > 0) {
+      const prev = rawEntries[idx - 1];
+      const segM = calculateHaversineDistanceMeters(prev.lat, prev.lng, item.lat, item.lng);
+      if (Number.isFinite(segM) && segM < 50000) {
+        totalMeters += segM;
+      }
+    }
+
+    let phase = 'EN RECORRIDO';
+    if (item.ts > 0 && (h63 > 0 || h69 > 0)) {
+      if (h63 > 0 && item.ts < h63) {
+        phase = 'IDA AL LUGAR (6-0 → 6-3)';
+      } else if (h69 > 0 && item.ts >= h69) {
+        phase = 'REGRESO A CUARTEL (6-9 → 6-8)';
+      } else if (h63 > 0) {
+        phase = 'EN EL LUGAR (6-3)';
+      }
+    }
+
+    const enriched = {
+      index: idx,
+      ts: item.ts,
+      offsetSec: item.offsetSec,
+      timeStr: item.ts > 0 ? formatEpochToHHMMSSLocal(item.ts) : `+${item.offsetSec}s`,
+      lat: item.lat,
+      lng: item.lng,
+      kmh: item.kmh,
+      cumDistKm: Math.round((totalMeters / 1000) * 100) / 100,
+      phase
+    };
+
+    if (enriched.kmh >= velMaxKmh) {
+      velMaxKmh = enriched.kmh;
+      maxSpeedPoint = enriched;
+    }
+    if (enriched.kmh >= 3) {
+      movingSpeedSum += enriched.kmh;
+      movingSpeedCount += 1;
+    }
+    return enriched;
+  });
+
+  const velPromedioKmh =
+    movingSpeedCount > 0
+      ? Math.round(movingSpeedSum / movingSpeedCount)
+      : Number(traceDoc.velPromedioKmh || 0) || 0;
+  const distanciaKm = Math.round((totalMeters / 1000) * 100) / 100;
+  const startedAt = points[0].ts || baseMs || 0;
+  const endedAt =
+    points[points.length - 1].ts ||
+    Number(traceDoc.endedAt || 0) ||
+    (baseMs > 0 ? baseMs + points[points.length - 1].offsetSec * 1000 : 0);
+  const duracionSeg =
+    startedAt > 0 && endedAt >= startedAt
+      ? Math.round((endedAt - startedAt) / 1000)
+      : points[points.length - 1].offsetSec;
+
+  return {
+    hasTrack: points.length >= 2,
+    points,
+    velMaxKmh,
+    velPromedioKmh,
+    distanciaKm,
+    duracionSeg,
+    startedAt,
+    endedAt,
+    maxSpeedPoint
+  };
+}
+
+// ============================================================================
+// DIRECTORIO OFICIAL DE LAS 346 COMUNAS DE CHILE + DETECCIÓN COMUNAL GPS Y
+// DIRECTORIO TELEFÓNICO DE EMERGENCIAS IDENTIFICADO POR SERVICIO
+// ============================================================================
+
+export const CHILE_REGIONS_NAMES = {
+  AP: 'Arica y Parinacota',
+  TA: 'Tarapacá',
+  AN: 'Antofagasta',
+  AT: 'Atacama',
+  CO: 'Coquimbo',
+  VA: 'Valparaíso',
+  RM: 'Metropolitana',
+  OH: "O'Higgins",
+  MA: 'Maule',
+  NB: 'Ñuble',
+  BI: 'Biobío',
+  AR: 'La Araucanía',
+  LR: 'Los Ríos',
+  LL: 'Los Lagos',
+  AI: 'Aysén',
+  MG: 'Magallanes'
+};
+
+export const CHILE_COMUNAS_DIRECTORY = [
+  { r: "AP", n: "ARICA", s: "ARICA", lat: -18.4783, lng: -70.3126 },
+  { r: "AP", n: "CAMARONES", s: "CAMARONES", lat: -19.0167, lng: -69.8667 },
+  { r: "AP", n: "PUTRE", s: "PUTRE", lat: -18.1964, lng: -69.5592 },
+  { r: "AP", n: "GENERAL LAGOS", s: "GENERALLAGOS", lat: -17.6556, lng: -69.6347 },
+  { r: "TA", n: "IQUIQUE", s: "IQUIQUE", lat: -20.2141, lng: -70.1524 },
+  { r: "TA", n: "ALTO HOSPICIO", s: "ALTOHOSPICIO", lat: -20.2697, lng: -70.1042 },
+  { r: "TA", n: "POZO ALMONTE", s: "POZOALMONTE", lat: -20.2597, lng: -69.7861 },
+  { r: "TA", n: "CAMIÑA", s: "CAMIÑA", lat: -19.3125, lng: -69.4264 },
+  { r: "TA", n: "COLCHANE", s: "COLCHANE", lat: -19.2761, lng: -68.6381 },
+  { r: "TA", n: "HUARA", s: "HUARA", lat: -19.9961, lng: -69.7708 },
+  { r: "TA", n: "PICA", s: "PICA", lat: -20.4897, lng: -69.3294 },
+  { r: "AN", n: "ANTOFAGASTA", s: "ANTOFAGASTA", lat: -23.6509, lng: -70.3975 },
+  { r: "AN", n: "MEJILLONES", s: "MEJILLONES", lat: -23.1, lng: -70.45 },
+  { r: "AN", n: "SIERRA GORDA", s: "SIERRAGORDA", lat: -22.8833, lng: -69.3167 },
+  { r: "AN", n: "TALTAL", s: "TALTAL", lat: -25.4058, lng: -70.4853 },
+  { r: "AN", n: "CALAMA", s: "CALAMA", lat: -22.4544, lng: -68.9294 },
+  { r: "AN", n: "OLLAGÜE", s: "OLLAGUE", lat: -21.225, lng: -68.2531 },
+  { r: "AN", n: "SAN PEDRO DE ATACAMA", s: "SANPEDRODEATACAMA", lat: -22.9087, lng: -68.1997 },
+  { r: "AN", n: "TOCOPILLA", s: "TOCOPILLA", lat: -22.092, lng: -70.1979 },
+  { r: "AN", n: "MARÍA ELENA", s: "MARIAELENA", lat: -22.3458, lng: -69.6611 },
+  { r: "AT", n: "COPIAPÓ", s: "COPIAPO", lat: -27.3668, lng: -70.3322 },
+  { r: "AT", n: "CALDERA", s: "CALDERA", lat: -27.0681, lng: -70.8236 },
+  { r: "AT", n: "TIERRA AMARILLA", s: "TIERRAAMARILLA", lat: -27.4722, lng: -70.2653 },
+  { r: "AT", n: "CHAÑARAL", s: "CHAÑARAL", lat: -26.3478, lng: -70.6225 },
+  { r: "AT", n: "DIEGO DE ALMAGRO", s: "DIEGODEALMAGRO", lat: -26.3911, lng: -70.0458 },
+  { r: "AT", n: "VALLENAR", s: "VALLENAR", lat: -28.5762, lng: -70.7592 },
+  { r: "AT", n: "ALTO DEL CARMEN", s: "ALTODELCARMEN", lat: -28.7597, lng: -70.4864 },
+  { r: "AT", n: "FREIRINA", s: "FREIRINA", lat: -28.5083, lng: -71.0792 },
+  { r: "AT", n: "HUASCO", s: "HUASCO", lat: -28.4664, lng: -71.2192 },
+  { r: "CO", n: "LA SERENA", s: "LASERENA", lat: -29.9027, lng: -71.2519, m: "1457" },
+  { r: "CO", n: "COQUIMBO", s: "COQUIMBO", lat: -29.9533, lng: -71.3436, m: "1420" },
+  { r: "CO", n: "ANDACOLLO", s: "ANDACOLLO", lat: -30.2314, lng: -71.0853 },
+  { r: "CO", n: "LA HIGUERA", s: "LAHIGUERA", lat: -29.5089, lng: -71.2019 },
+  { r: "CO", n: "PAIHUANO", s: "PAIHUANO", lat: -30.0294, lng: -70.5175 },
+  { r: "CO", n: "VICUÑA", s: "VICUÑA", lat: -30.0336, lng: -70.7081 },
+  { r: "CO", n: "ILLAPEL", s: "ILLAPEL", lat: -31.6328, lng: -71.1683 },
+  { r: "CO", n: "CANELA", s: "CANELA", lat: -31.3983, lng: -71.4567 },
+  { r: "CO", n: "LOS VILOS", s: "LOSVILOS", lat: -31.9083, lng: -71.5133 },
+  { r: "CO", n: "SALAMANCA", s: "SALAMANCA", lat: -31.7792, lng: -70.9639 },
+  { r: "CO", n: "OVALLE", s: "OVALLE", lat: -30.6011, lng: -71.1994 },
+  { r: "CO", n: "COMBARBALÁ", s: "COMBARBALA", lat: -31.1783, lng: -71.0039 },
+  { r: "CO", n: "MONTE PATRIA", s: "MONTEPATRIA", lat: -30.6947, lng: -70.9575 },
+  { r: "CO", n: "PUNITAQUI", s: "PUNITAQUI", lat: -30.8358, lng: -71.2575 },
+  { r: "CO", n: "RÍO HURTADO", s: "RIOHURTADO", lat: -30.3917, lng: -70.675 },
+  { r: "VA", n: "VALPARAÍSO", s: "VALPARAISO", lat: -33.0472, lng: -71.6127 },
+  { r: "VA", n: "CASABLANCA", s: "CASABLANCA", lat: -33.3197, lng: -71.4078 },
+  { r: "VA", n: "CONCÓN", s: "CONCON", lat: -32.9253, lng: -71.5228, m: "1436" },
+  { r: "VA", n: "JUAN FERNÁNDEZ", s: "JUANFERNANDEZ", lat: -33.6369, lng: -78.8314 },
+  { r: "VA", n: "PUCHUNCAVÍ", s: "PUCHUNCAVI", lat: -32.7289, lng: -71.415 },
+  { r: "VA", n: "QUINTERO", s: "QUINTERO", lat: -32.7833, lng: -71.5333 },
+  { r: "VA", n: "VIÑA DEL MAR", s: "VIÑADELMAR", lat: -33.0245, lng: -71.5518, m: "1408" },
+  { r: "VA", n: "ISLA DE PASCUA", s: "ISLADEPASCUA", lat: -27.15, lng: -109.425 },
+  { r: "VA", n: "LOS ANDES", s: "LOSANDES", lat: -32.8337, lng: -70.5982 },
+  { r: "VA", n: "CALLE LARGA", s: "CALLELARGA", lat: -32.8586, lng: -70.6256 },
+  { r: "VA", n: "RINCONADA", s: "RINCONADA", lat: -32.8394, lng: -70.6869 },
+  { r: "VA", n: "SAN ESTEBAN", s: "SANESTEBAN", lat: -32.7992, lng: -70.5808 },
+  { r: "VA", n: "LA LIGUA", s: "LALIGUA", lat: -32.4494, lng: -71.2317 },
+  { r: "VA", n: "CABILDO", s: "CABILDO", lat: -32.4267, lng: -71.0669 },
+  { r: "VA", n: "PAPUDO", s: "PAPUDO", lat: -32.5078, lng: -71.4444 },
+  { r: "VA", n: "PETORCA", s: "PETORCA", lat: -32.2514, lng: -70.9314 },
+  { r: "VA", n: "ZAPALLAR", s: "ZAPALLAR", lat: -32.5539, lng: -71.4578, m: "1407" },
+  { r: "VA", n: "QUILLOTA", s: "QUILLOTA", lat: -32.8833, lng: -71.2489 },
+  { r: "VA", n: "LA CALERA", s: "LACALERA", lat: -32.7872, lng: -71.1969 },
+  { r: "VA", n: "HIJUELAS", s: "HIJUELAS", lat: -32.7989, lng: -71.1439 },
+  { r: "VA", n: "LA CRUZ", s: "LACRUZ", lat: -32.8272, lng: -71.2269 },
+  { r: "VA", n: "NOGALES", s: "NOGALES", lat: -32.7353, lng: -71.2025 },
+  { r: "VA", n: "SAN ANTONIO", s: "SANANTONIO", lat: -33.5933, lng: -71.6075 },
+  { r: "VA", n: "ALGARROBO", s: "ALGARROBO", lat: -33.3686, lng: -71.6681 },
+  { r: "VA", n: "CARTAGENA", s: "CARTAGENA", lat: -33.5539, lng: -71.6022 },
+  { r: "VA", n: "EL QUISCO", s: "ELQUISCO", lat: -33.3956, lng: -71.6961 },
+  { r: "VA", n: "EL TABO", s: "ELTABO", lat: -33.4556, lng: -71.6669 },
+  { r: "VA", n: "SANTO DOMINGO", s: "SANTODOMINGO", lat: -33.6369, lng: -71.6283 },
+  { r: "VA", n: "SAN FELIPE", s: "SANFELIPE", lat: -32.7508, lng: -70.7253 },
+  { r: "VA", n: "CATEMU", s: "CATEMU", lat: -32.78, lng: -70.9642 },
+  { r: "VA", n: "LLAILLAY", s: "LLAILLAY", lat: -32.8417, lng: -70.9539 },
+  { r: "VA", n: "PANQUEHUE", s: "PANQUEHUE", lat: -32.7711, lng: -70.8358 },
+  { r: "VA", n: "PUTAENDO", s: "PUTAENDO", lat: -32.6278, lng: -70.7169 },
+  { r: "VA", n: "SANTA MARÍA", s: "SANTAMARIA", lat: -32.7475, lng: -70.6583 },
+  { r: "VA", n: "QUILPUÉ", s: "QUILPUE", lat: -33.0478, lng: -71.4425 },
+  { r: "VA", n: "LIMACHE", s: "LIMACHE", lat: -33.0167, lng: -71.2667 },
+  { r: "VA", n: "OLMUÉ", s: "OLMUE", lat: -32.9958, lng: -71.1856 },
+  { r: "VA", n: "VILLA ALEMANA", s: "VILLAALEMANA", lat: -33.0428, lng: -71.3744 },
+  { r: "RM", n: "SANTIAGO", s: "SANTIAGO", lat: -33.4489, lng: -70.6693, m: "1402" },
+  { r: "RM", n: "CERRILLOS", s: "CERRILLOS", lat: -33.4975, lng: -70.7106, m: "1465" },
+  { r: "RM", n: "CERRO NAVIA", s: "CERRONAVIA", lat: -33.4222, lng: -70.735, m: "1460" },
+  { r: "RM", n: "CONCHALÍ", s: "CONCHALI", lat: -33.385, lng: -70.675, m: "1423" },
+  { r: "RM", n: "EL BOSQUE", s: "ELBOSQUE", lat: -33.5622, lng: -70.6758, m: "1430" },
+  { r: "RM", n: "ESTACIÓN CENTRAL", s: "ESTACIONCENTRAL", lat: -33.4622, lng: -70.6989, m: "1411" },
+  { r: "RM", n: "HUECHURABA", s: "HUECHURABA", lat: -33.3742, lng: -70.6369, m: "1451" },
+  { r: "RM", n: "INDEPENDENCIA", s: "INDEPENDENCIA", lat: -33.415, lng: -70.6633, m: "1469" },
+  { r: "RM", n: "LA CISTERNA", s: "LACISTERNA", lat: -33.535, lng: -70.6628, m: "1424" },
+  { r: "RM", n: "LA FLORIDA", s: "LAFLORIDA", lat: -33.5228, lng: -70.5983, m: "1416" },
+  { r: "RM", n: "LA GRANJA", s: "LAGRANJA", lat: -33.5364, lng: -70.6214 },
+  { r: "RM", n: "LA PINTANA", s: "LAPINTANA", lat: -33.5833, lng: -70.6333, m: "1481" },
+  { r: "RM", n: "LA REINA", s: "LAREINA", lat: -33.4439, lng: -70.5536, m: "1409" },
+  { r: "RM", n: "LAS CONDES", s: "LASCONDES", lat: -33.4117, lng: -70.5803, m: "1405" },
+  { r: "RM", n: "LO BARNECHEA", s: "LOBARNECHEA", lat: -33.3522, lng: -70.5181, m: "1405" },
+  { r: "RM", n: "LO ESPEJO", s: "LOESPEJO", lat: -33.5225, lng: -70.6908 },
+  { r: "RM", n: "LO PRADO", s: "LOPRADO", lat: -33.4447, lng: -70.7256 },
+  { r: "RM", n: "MACUL", s: "MACUL", lat: -33.4889, lng: -70.5986, m: "1444" },
+  { r: "RM", n: "MAIPÚ", s: "MAIPU", lat: -33.5111, lng: -70.7581, m: "1418" },
+  { r: "RM", n: "ÑUÑOA", s: "ÑUÑOA", lat: -33.4569, lng: -70.5978, m: "1445" },
+  { r: "RM", n: "PEDRO AGUIRRE CERDA", s: "PEDROAGUIRRECERDA", lat: -33.4919, lng: -70.6756 },
+  { r: "RM", n: "PEÑALOLÉN", s: "PEÑALOLEN", lat: -33.4861, lng: -70.5333, m: "1461" },
+  { r: "RM", n: "PROVIDENCIA", s: "PROVIDENCIA", lat: -33.4314, lng: -70.6093, m: "1414" },
+  { r: "RM", n: "PUDAHUEL", s: "PUDAHUEL", lat: -33.4414, lng: -70.7689, m: "1454" },
+  { r: "RM", n: "QUILICURA", s: "QUILICURA", lat: -33.36, lng: -70.7292, m: "1466" },
+  { r: "RM", n: "QUINTA NORMAL", s: "QUINTANORMAL", lat: -33.4308, lng: -70.6989 },
+  { r: "RM", n: "RECOLETA", s: "RECOLETA", lat: -33.4061, lng: -70.6425, m: "1452" },
+  { r: "RM", n: "RENCA", s: "RENCA", lat: -33.4044, lng: -70.7278, m: "1453" },
+  { r: "RM", n: "SAN JOAQUÍN", s: "SANJOAQUIN", lat: -33.4978, lng: -70.6283, m: "1467" },
+  { r: "RM", n: "SAN MIGUEL", s: "SANMIGUEL", lat: -33.4986, lng: -70.6514, m: "1456" },
+  { r: "RM", n: "SAN RAMÓN", s: "SANRAMON", lat: -33.5417, lng: -70.6422 },
+  { r: "RM", n: "VITACURA", s: "VITACURA", lat: -33.3861, lng: -70.5731, m: "1403" },
+  { r: "RM", n: "PUENTE ALTO", s: "PUENTEALTO", lat: -33.6117, lng: -70.5758 },
+  { r: "RM", n: "PIRQUE", s: "PIRQUE", lat: -33.6386, lng: -70.5567, m: "1459" },
+  { r: "RM", n: "SAN JOSÉ DE MAIPO", s: "SANJOSEDEMAIPO", lat: -33.6425, lng: -70.3528 },
+  { r: "RM", n: "COLINA", s: "COLINA", lat: -33.2022, lng: -70.6747, m: "1468" },
+  { r: "RM", n: "LAMPA", s: "LAMPA", lat: -33.2856, lng: -70.8739 },
+  { r: "RM", n: "TILTIL", s: "TILTIL", lat: -33.0847, lng: -70.9258 },
+  { r: "RM", n: "SAN BERNARDO", s: "SANBERNARDO", lat: -33.5922, lng: -70.6997, m: "1472" },
+  { r: "RM", n: "BUIN", s: "BUIN", lat: -33.7325, lng: -70.7428, m: "1442" },
+  { r: "RM", n: "CALERA DE TANGO", s: "CALERADETANGO", lat: -33.6328, lng: -70.7819 },
+  { r: "RM", n: "PAINE", s: "PAINE", lat: -33.8094, lng: -70.7417 },
+  { r: "RM", n: "MELIPILLA", s: "MELIPILLA", lat: -33.6869, lng: -71.2147, m: "1447" },
+  { r: "RM", n: "ALHUÉ", s: "ALHUE", lat: -34.0322, lng: -71.0989 },
+  { r: "RM", n: "CURACAVÍ", s: "CURACAVI", lat: -33.4053, lng: -71.1328 },
+  { r: "RM", n: "MARÍA PINTO", s: "MARIAPINTO", lat: -33.515, lng: -71.12 },
+  { r: "RM", n: "SAN PEDRO", s: "SANPEDRO", lat: -33.8964, lng: -71.4586 },
+  { r: "RM", n: "TALAGANTE", s: "TALAGANTE", lat: -33.6639, lng: -70.9283 },
+  { r: "RM", n: "EL MONTE", s: "ELMONTE", lat: -33.6811, lng: -70.985 },
+  { r: "RM", n: "ISLA DE MAIPO", s: "ISLADEMAIPO", lat: -33.7511, lng: -70.8997, m: "1421" },
+  { r: "RM", n: "PADRE HURTADO", s: "PADREHURTADO", lat: -33.5719, lng: -70.8194, m: "1440" },
+  { r: "RM", n: "PEÑAFLOR", s: "PEÑAFLOR", lat: -33.6061, lng: -70.8781, m: "1410" },
+  { r: "OH", n: "RANCAGUA", s: "RANCAGUA", lat: -34.1708, lng: -70.7444, m: "1470" },
+  { r: "OH", n: "CODEGUA", s: "CODEGUA", lat: -34.0378, lng: -70.6675 },
+  { r: "OH", n: "COINCO", s: "COINCO", lat: -34.2697, lng: -70.9486 },
+  { r: "OH", n: "COLTAUCO", s: "COLTAUCO", lat: -34.2908, lng: -71.0844 },
+  { r: "OH", n: "DOÑIHUE", s: "DOÑIHUE", lat: -34.2256, lng: -70.9639 },
+  { r: "OH", n: "GRANEROS", s: "GRANEROS", lat: -34.0686, lng: -70.7278 },
+  { r: "OH", n: "LAS CABRAS", s: "LASCABRAS", lat: -34.2908, lng: -71.3075 },
+  { r: "OH", n: "MACHALÍ", s: "MACHALI", lat: -34.1817, lng: -70.6514, m: "1417" },
+  { r: "OH", n: "MALLOA", s: "MALLOA", lat: -34.4447, lng: -70.9453 },
+  { r: "OH", n: "MOSTAZAL", s: "MOSTAZAL", lat: -33.9814, lng: -70.7031 },
+  { r: "OH", n: "OLIVAR", s: "OLIVAR", lat: -34.2094, lng: -70.8031 },
+  { r: "OH", n: "PEUMO", s: "PEUMO", lat: -34.3956, lng: -71.1694 },
+  { r: "OH", n: "PICHIDEGUA", s: "PICHIDEGUA", lat: -34.3586, lng: -71.2775 },
+  { r: "OH", n: "QUINTA DE TILCOCO", s: "QUINTADETILCOCO", lat: -34.3556, lng: -70.9658 },
+  { r: "OH", n: "RENGO", s: "RENGO", lat: -34.4064, lng: -70.8631 },
+  { r: "OH", n: "REQUÍNOA", s: "REQUINOA", lat: -34.2839, lng: -70.8117 },
+  { r: "OH", n: "SAN VICENTE", s: "SANVICENTE", lat: -34.4375, lng: -71.0769 },
+  { r: "OH", n: "PICHILEMU", s: "PICHILEMU", lat: -34.3878, lng: -72.0044, m: "1484" },
+  { r: "OH", n: "LA ESTRELLA", s: "LAESTRELLA", lat: -34.2056, lng: -71.6542 },
+  { r: "OH", n: "LITUECHE", s: "LITUECHE", lat: -34.1156, lng: -71.7289 },
+  { r: "OH", n: "MARCHIHUE", s: "MARCHIHUE", lat: -34.3989, lng: -71.6208 },
+  { r: "OH", n: "NAVIDAD", s: "NAVIDAD", lat: -33.9542, lng: -71.8314 },
+  { r: "OH", n: "PAREDONES", s: "PAREDONES", lat: -34.6514, lng: -71.8994 },
+  { r: "OH", n: "SAN FERNANDO", s: "SANFERNANDO", lat: -34.5839, lng: -70.9891, m: "1482" },
+  { r: "OH", n: "CHÉPICA", s: "CHEPICA", lat: -34.7289, lng: -71.2747 },
+  { r: "OH", n: "CHIMBARONGO", s: "CHIMBARONGO", lat: -34.7097, lng: -71.0433 },
+  { r: "OH", n: "LOLOL", s: "LOLOL", lat: -34.7289, lng: -71.6447 },
+  { r: "OH", n: "NANCAGUA", s: "NANCAGUA", lat: -34.651, lng: -71.2056 },
+  { r: "OH", n: "PALMILLA", s: "PALMILLA", lat: -34.5989, lng: -71.3636 },
+  { r: "OH", n: "PERALILLO", s: "PERALILLO", lat: -34.4775, lng: -71.4778 },
+  { r: "OH", n: "PLACILLA", s: "PLACILLA", lat: -34.6367, lng: -71.1203 },
+  { r: "OH", n: "PUMANQUE", s: "PUMANQUE", lat: -34.6033, lng: -71.655 },
+  { r: "OH", n: "SANTA CRUZ", s: "SANTACRUZ", lat: -34.6389, lng: -71.3658, m: "1478" },
+  { r: "MA", n: "TALCA", s: "TALCA", lat: -35.4264, lng: -71.6554 },
+  { r: "MA", n: "CONSTITUCIÓN", s: "CONSTITUCION", lat: -35.3333, lng: -72.4167 },
+  { r: "MA", n: "CUREPTO", s: "CUREPTO", lat: -35.0933, lng: -72.0197 },
+  { r: "MA", n: "EMPEDRADO", s: "EMPEDRADO", lat: -35.5919, lng: -72.2856 },
+  { r: "MA", n: "MAULE", s: "MAULE", lat: -35.5247, lng: -71.6936 },
+  { r: "MA", n: "PELARCO", s: "PELARCO", lat: -35.3808, lng: -71.4447 },
+  { r: "MA", n: "PENCAHUE", s: "PENCAHUE", lat: -35.3917, lng: -71.8083 },
+  { r: "MA", n: "RÍO CLARO", s: "RIOCLARO", lat: -35.2833, lng: -71.2667 },
+  { r: "MA", n: "SAN CLEMENTE", s: "SANCLEMENTE", lat: -35.5378, lng: -71.4875 },
+  { r: "MA", n: "SAN RAFAEL", s: "SANRAFAEL", lat: -35.3086, lng: -71.515 },
+  { r: "MA", n: "CAUQUENES", s: "CAUQUENES", lat: -35.9672, lng: -72.3153 },
+  { r: "MA", n: "CHANCO", s: "CHANCO", lat: -35.7339, lng: -72.5333 },
+  { r: "MA", n: "PELLUHUE", s: "PELLUHUE", lat: -35.8142, lng: -72.5728 },
+  { r: "MA", n: "CURICÓ", s: "CURICO", lat: -34.9828, lng: -71.2394, m: "1483" },
+  { r: "MA", n: "HUALAÑÉ", s: "HUALAÑE", lat: -34.9767, lng: -71.8047 },
+  { r: "MA", n: "LICANTÉN", s: "LICANTEN", lat: -34.9839, lng: -72.0067 },
+  { r: "MA", n: "MOLINA", s: "MOLINA", lat: -35.1144, lng: -71.2825 },
+  { r: "MA", n: "RAUCO", s: "RAUCO", lat: -34.9253, lng: -71.3169 },
+  { r: "MA", n: "ROMERAL", s: "ROMERAL", lat: -34.9589, lng: -71.1322 },
+  { r: "MA", n: "SAGRADA FAMILIA", s: "SAGRADAFAMILIA", lat: -35.0006, lng: -71.3831 },
+  { r: "MA", n: "TENO", s: "TENO", lat: -34.8706, lng: -71.1628 },
+  { r: "MA", n: "VICHUQUÉN", s: "VICHUQUEN", lat: -34.8839, lng: -71.9967 },
+  { r: "MA", n: "LINARES", s: "LINARES", lat: -35.8467, lng: -71.5931, m: "1480" },
+  { r: "MA", n: "COLBÚN", s: "COLBUN", lat: -35.6961, lng: -71.4072 },
+  { r: "MA", n: "LONGAVÍ", s: "LONGAVI", lat: -35.965, lng: -71.6836 },
+  { r: "MA", n: "PARRAL", s: "PARRAL", lat: -36.1431, lng: -71.8261 },
+  { r: "MA", n: "RETIRO", s: "RETIRO", lat: -36.0503, lng: -71.7606 },
+  { r: "MA", n: "SAN JAVIER", s: "SANJAVIER", lat: -35.5953, lng: -71.7347 },
+  { r: "MA", n: "VILLA ALEGRE", s: "VILLAALEGRE", lat: -35.6744, lng: -71.7419 },
+  { r: "MA", n: "YERBAS BUENAS", s: "YERBASBUENAS", lat: -35.7486, lng: -71.5778 },
+  { r: "NB", n: "CHILLÁN", s: "CHILLAN", lat: -36.6063, lng: -72.1034 },
+  { r: "NB", n: "BULNES", s: "BULNES", lat: -36.7422, lng: -72.2983 },
+  { r: "NB", n: "CHILLÁN VIEJO", s: "CHILLANVIEJO", lat: -36.6228, lng: -72.1317 },
+  { r: "NB", n: "EL CARMEN", s: "ELCARMEN", lat: -36.8981, lng: -72.0258 },
+  { r: "NB", n: "PEMUCO", s: "PEMUCO", lat: -36.9742, lng: -72.0969 },
+  { r: "NB", n: "PINTO", s: "PINTO", lat: -36.6997, lng: -71.8925 },
+  { r: "NB", n: "QUILLÓN", s: "QUILLON", lat: -36.7397, lng: -72.4697 },
+  { r: "NB", n: "SAN IGNACIO", s: "SANIGNACIO", lat: -36.8011, lng: -72.0322 },
+  { r: "NB", n: "YUNGAY", s: "YUNGAY", lat: -37.1219, lng: -72.0156 },
+  { r: "NB", n: "QUIRIHUE", s: "QUIRIHUE", lat: -36.2831, lng: -72.5414 },
+  { r: "NB", n: "COBQUECURA", s: "COBQUECURA", lat: -36.1322, lng: -72.7928 },
+  { r: "NB", n: "COELEMU", s: "COELEMU", lat: -36.4878, lng: -72.7022 },
+  { r: "NB", n: "NINHUE", s: "NINHUE", lat: -36.3989, lng: -72.3986 },
+  { r: "NB", n: "PORTEZUELO", s: "PORTEZUELO", lat: -36.5308, lng: -72.4339 },
+  { r: "NB", n: "RÁNQUIL", s: "RANQUIL", lat: -36.6186, lng: -72.5411 },
+  { r: "NB", n: "TREGUACO", s: "TREGUACO", lat: -36.4322, lng: -72.6656 },
+  { r: "NB", n: "SAN CARLOS", s: "SANCARLOS", lat: -36.4247, lng: -71.9581 },
+  { r: "NB", n: "COIHUECO", s: "COIHUECO", lat: -36.6267, lng: -71.8317 },
+  { r: "NB", n: "ÑIQUÉN", s: "ÑIQUEN", lat: -36.2917, lng: -71.9014 },
+  { r: "NB", n: "SAN FABIÁN", s: "SANFABIAN", lat: -36.5567, lng: -71.5494 },
+  { r: "NB", n: "SAN NICOLÁS", s: "SANNICOLAS", lat: -36.5036, lng: -72.2128 },
+  { r: "BI", n: "CONCEPCIÓN", s: "CONCEPCION", lat: -36.827, lng: -73.0498 },
+  { r: "BI", n: "CORONEL", s: "CORONEL", lat: -37.0167, lng: -73.15 },
+  { r: "BI", n: "CHIGUAYANTE", s: "CHIGUAYANTE", lat: -36.9219, lng: -73.0258 },
+  { r: "BI", n: "FLORIDA", s: "FLORIDA", lat: -36.8228, lng: -72.6611 },
+  { r: "BI", n: "HUALQUI", s: "HUALQUI", lat: -36.9758, lng: -72.9383 },
+  { r: "BI", n: "LOTA", s: "LOTA", lat: -37.0897, lng: -73.1567 },
+  { r: "BI", n: "PENCO", s: "PENCO", lat: -36.7406, lng: -72.9953 },
+  { r: "BI", n: "SAN PEDRO DE LA PAZ", s: "SANPEDRODELAPAZ", lat: -36.8419, lng: -73.1047 },
+  { r: "BI", n: "SANTA JUANA", s: "SANTAJUANA", lat: -37.1744, lng: -72.9383 },
+  { r: "BI", n: "TALCAHUANO", s: "TALCAHUANO", lat: -36.7249, lng: -73.1168 },
+  { r: "BI", n: "TOMÉ", s: "TOME", lat: -36.6175, lng: -72.9561 },
+  { r: "BI", n: "HUALPÉN", s: "HUALPEN", lat: -36.7869, lng: -73.1147 },
+  { r: "BI", n: "LEBU", s: "LEBU", lat: -37.6083, lng: -73.6533 },
+  { r: "BI", n: "ARAUCO", s: "ARAUCO", lat: -37.2464, lng: -73.3175 },
+  { r: "BI", n: "CAÑETE", s: "CAÑETE", lat: -37.8014, lng: -73.3961 },
+  { r: "BI", n: "CONTULMO", s: "CONTULMO", lat: -38.0136, lng: -73.2275 },
+  { r: "BI", n: "CURANILAHUE", s: "CURANILAHUE", lat: -37.4778, lng: -73.3444 },
+  { r: "BI", n: "LOS ÁLAMOS", s: "LOSALAMOS", lat: -37.6272, lng: -73.4619 },
+  { r: "BI", n: "TIRÚA", s: "TIRUA", lat: -38.3414, lng: -73.4908 },
+  { r: "BI", n: "LOS ÁNGELES", s: "LOSANGELES", lat: -37.4697, lng: -72.3537 },
+  { r: "BI", n: "ANTUCO", s: "ANTUCO", lat: -37.3333, lng: -71.6833 },
+  { r: "BI", n: "CABRERO", s: "CABRERO", lat: -37.0339, lng: -72.4044 },
+  { r: "BI", n: "LAJA", s: "LAJA", lat: -37.2697, lng: -72.7108 },
+  { r: "BI", n: "MULCHÉN", s: "MULCHEN", lat: -37.7189, lng: -72.2411 },
+  { r: "BI", n: "NACIMIENTO", s: "NACIMIENTO", lat: -37.5025, lng: -72.6731 },
+  { r: "BI", n: "NEGRETE", s: "NEGRETE", lat: -37.5861, lng: -72.5297 },
+  { r: "BI", n: "QUILACO", s: "QUILACO", lat: -37.6844, lng: -72.0056 },
+  { r: "BI", n: "QUILLECO", s: "QUILLECO", lat: -37.4667, lng: -71.9667 },
+  { r: "BI", n: "SAN ROSENDO", s: "SANROSENDO", lat: -37.265, lng: -72.7219 },
+  { r: "BI", n: "SANTA BÁRBARA", s: "SANTABARBARA", lat: -37.6683, lng: -72.0219 },
+  { r: "BI", n: "TUCAPEL", s: "TUCAPEL", lat: -37.2914, lng: -71.9478 },
+  { r: "BI", n: "YUMBEL", s: "YUMBEL", lat: -37.0975, lng: -72.5664 },
+  { r: "BI", n: "ALTO BIOBÍO", s: "ALTOBIOBIO", lat: -37.88, lng: -71.63 },
+  { r: "AR", n: "TEMUCO", s: "TEMUCO", lat: -38.7359, lng: -72.5904, m: "1409" },
+  { r: "AR", n: "CARAHUE", s: "CARAHUE", lat: -38.7114, lng: -73.1619 },
+  { r: "AR", n: "CUNCO", s: "CUNCO", lat: -38.9317, lng: -72.0319 },
+  { r: "AR", n: "CURARREHUE", s: "CURARREHUE", lat: -39.3569, lng: -71.5858 },
+  { r: "AR", n: "FREIRE", s: "FREIRE", lat: -38.9525, lng: -72.6264 },
+  { r: "AR", n: "GALVARINO", s: "GALVARINO", lat: -38.4094, lng: -72.7836 },
+  { r: "AR", n: "GORBEA", s: "GORBEA", lat: -39.1011, lng: -72.6778 },
+  { r: "AR", n: "LAUTARO", s: "LAUTARO", lat: -38.5306, lng: -72.4367 },
+  { r: "AR", n: "LONCOCHE", s: "LONCOCHE", lat: -39.3672, lng: -72.6308 },
+  { r: "AR", n: "MELIPEUCO", s: "MELIPEUCO", lat: -38.8539, lng: -71.6939 },
+  { r: "AR", n: "NUEVA IMPERIAL", s: "NUEVAIMPERIAL", lat: -38.7447, lng: -72.9503 },
+  { r: "AR", n: "PADRE LAS CASAS", s: "PADRELASCASAS", lat: -38.7667, lng: -72.5972 },
+  { r: "AR", n: "PERQUENCO", s: "PERQUENCO", lat: -38.4219, lng: -72.3769 },
+  { r: "AR", n: "PITRUFQUÉN", s: "PITRUFQUEN", lat: -38.9864, lng: -72.6392 },
+  { r: "AR", n: "PUCÓN", s: "PUCON", lat: -39.2822, lng: -71.9542, m: "1448" },
+  { r: "AR", n: "SAAVEDRA", s: "SAAVEDRA", lat: -38.7831, lng: -73.3975 },
+  { r: "AR", n: "TEODORO SCHMIDT", s: "TEODOROSCHMIDT", lat: -38.9958, lng: -73.0922 },
+  { r: "AR", n: "TOLTÉN", s: "TOLTEN", lat: -39.1778, lng: -73.1647 },
+  { r: "AR", n: "VILCÚN", s: "VILCUN", lat: -38.6689, lng: -72.2256 },
+  { r: "AR", n: "VILLARRICA", s: "VILLARRICA", lat: -39.2856, lng: -72.2278 },
+  { r: "AR", n: "CHOLCHOL", s: "CHOLCHOL", lat: -38.6011, lng: -72.8489 },
+  { r: "AR", n: "ANGOL", s: "ANGOL", lat: -37.7989, lng: -72.7086 },
+  { r: "AR", n: "COLLIPULLI", s: "COLLIPULLI", lat: -37.9553, lng: -72.4342 },
+  { r: "AR", n: "CURACAUTÍN", s: "CURACAUTIN", lat: -38.4383, lng: -71.8886 },
+  { r: "AR", n: "ERCILLA", s: "ERCILLA", lat: -38.0594, lng: -72.3758 },
+  { r: "AR", n: "LONQUIMAY", s: "LONQUIMAY", lat: -38.4567, lng: -71.3683 },
+  { r: "AR", n: "LOS SAUCES", s: "LOSSAUCES", lat: -37.9819, lng: -72.8317 },
+  { r: "AR", n: "LUMACO", s: "LUMACO", lat: -38.1656, lng: -72.9056 },
+  { r: "AR", n: "PURÉN", s: "PUREN", lat: -38.0289, lng: -73.0694 },
+  { r: "AR", n: "RENAICO", s: "RENAICO", lat: -37.6694, lng: -72.5819 },
+  { r: "AR", n: "TRAIGUÉN", s: "TRAIGUEN", lat: -38.25, lng: -72.6667 },
+  { r: "AR", n: "VICTORIA", s: "VICTORIA", lat: -38.2328, lng: -72.3328 },
+  { r: "LR", n: "VALDIVIA", s: "VALDIVIA", lat: -39.8142, lng: -73.2459 },
+  { r: "LR", n: "CORRAL", s: "CORRAL", lat: -39.8872, lng: -73.4294 },
+  { r: "LR", n: "LANCO", s: "LANCO", lat: -39.4525, lng: -72.7753 },
+  { r: "LR", n: "LOS LAGOS", s: "LOSLAGOS", lat: -39.8597, lng: -72.8286 },
+  { r: "LR", n: "MÁFIL", s: "MAFIL", lat: -39.6656, lng: -72.9508 },
+  { r: "LR", n: "MARIQUINA", s: "MARIQUINA", lat: -39.5378, lng: -72.9633 },
+  { r: "LR", n: "PAILLACO", s: "PAILLACO", lat: -40.0694, lng: -72.8739 },
+  { r: "LR", n: "PANGUIPULLI", s: "PANGUIPULLI", lat: -39.6436, lng: -72.3328 },
+  { r: "LR", n: "LA UNIÓN", s: "LAUNION", lat: -40.2931, lng: -73.0817 },
+  { r: "LR", n: "FUTRONO", s: "FUTRONO", lat: -40.1306, lng: -72.3919 },
+  { r: "LR", n: "LAGO RANCO", s: "LAGORANCO", lat: -40.3219, lng: -72.4789 },
+  { r: "LR", n: "RÍO BUENO", s: "RIOBUENO", lat: -40.3347, lng: -72.9556 },
+  { r: "LL", n: "PUERTO MONTT", s: "PUERTOMONTT", lat: -41.4693, lng: -72.9424 },
+  { r: "LL", n: "CALBUCO", s: "CALBUCO", lat: -41.7731, lng: -73.1303 },
+  { r: "LL", n: "COCHAMÓ", s: "COCHAMO", lat: -41.495, lng: -72.3075 },
+  { r: "LL", n: "FRESIA", s: "FRESIA", lat: -41.1539, lng: -73.4219 },
+  { r: "LL", n: "FRUTILLAR", s: "FRUTILLAR", lat: -41.1258, lng: -73.0594 },
+  { r: "LL", n: "LOS MUERMOS", s: "LOSMUERMOS", lat: -41.3969, lng: -73.4675 },
+  { r: "LL", n: "LLANQUIHUE", s: "LLANQUIHUE", lat: -41.2581, lng: -73.0036 },
+  { r: "LL", n: "MAULLÍN", s: "MAULLIN", lat: -41.6169, lng: -73.5969 },
+  { r: "LL", n: "PUERTO VARAS", s: "PUERTOVARAS", lat: -41.3195, lng: -72.9854 },
+  { r: "LL", n: "CASTRO", s: "CASTRO", lat: -42.4801, lng: -73.7624 },
+  { r: "LL", n: "ANCUD", s: "ANCUD", lat: -41.8697, lng: -73.8203 },
+  { r: "LL", n: "CHONCHI", s: "CHONCHI", lat: -42.6239, lng: -73.7728 },
+  { r: "LL", n: "CURACO DE VÉLEZ", s: "CURACODEVELEZ", lat: -42.4394, lng: -73.6022 },
+  { r: "LL", n: "DALCAHUE", s: "DALCAHUE", lat: -42.3792, lng: -73.6472 },
+  { r: "LL", n: "PUQUELDÓN", s: "PUQUELDON", lat: -42.6019, lng: -73.6736 },
+  { r: "LL", n: "QUEILÉN", s: "QUEILEN", lat: -42.8878, lng: -73.475 },
+  { r: "LL", n: "QUELLÓN", s: "QUELLON", lat: -43.1181, lng: -73.6161 },
+  { r: "LL", n: "QUEMCHI", s: "QUEMCHI", lat: -42.1436, lng: -73.4756 },
+  { r: "LL", n: "QUINCHAO", s: "QUINCHAO", lat: -42.4733, lng: -73.4922 },
+  { r: "LL", n: "OSORNO", s: "OSORNO", lat: -40.5739, lng: -73.1335 },
+  { r: "LL", n: "PUERTO OCTAY", s: "PUERTOOCTAY", lat: -40.9744, lng: -72.8839 },
+  { r: "LL", n: "PURRANQUE", s: "PURRANQUE", lat: -40.9169, lng: -73.1592 },
+  { r: "LL", n: "PUYEHUE", s: "PUYEHUE", lat: -40.6694, lng: -72.6075 },
+  { r: "LL", n: "RÍO NEGRO", s: "RIONEGRO", lat: -40.7961, lng: -73.2161 },
+  { r: "LL", n: "SAN JUAN DE LA COSTA", s: "SANJUANDELACOSTA", lat: -40.5167, lng: -73.4 },
+  { r: "LL", n: "SAN PABLO", s: "SANPABLO", lat: -40.4111, lng: -73.0114 },
+  { r: "LL", n: "CHAITÉN", s: "CHAITEN", lat: -42.9189, lng: -72.7086 },
+  { r: "LL", n: "FUTALEUFÚ", s: "FUTALEUFU", lat: -43.1847, lng: -71.8661 },
+  { r: "LL", n: "HUALAIHUÉ", s: "HUALAIHUE", lat: -42.0206, lng: -72.6819 },
+  { r: "LL", n: "PALENA", s: "PALENA", lat: -43.6186, lng: -71.8053 },
+  { r: "AI", n: "COYHAIQUE", s: "COYHAIQUE", lat: -45.5752, lng: -72.0662 },
+  { r: "AI", n: "LAGO VERDE", s: "LAGOVERDE", lat: -44.2403, lng: -71.8492 },
+  { r: "AI", n: "AYSÉN", s: "AYSEN", lat: -45.403, lng: -72.6918 },
+  { r: "AI", n: "CISNES", s: "CISNES", lat: -44.7481, lng: -72.6969 },
+  { r: "AI", n: "GUAITECAS", s: "GUAITECAS", lat: -43.8975, lng: -73.7436 },
+  { r: "AI", n: "COCHRANE", s: "COCHRANE", lat: -47.2553, lng: -72.5697 },
+  { r: "AI", n: "O'HIGGINS", s: "OHIGGINS", lat: -48.4686, lng: -72.5608 },
+  { r: "AI", n: "TORTEL", s: "TORTEL", lat: -47.7967, lng: -73.5322 },
+  { r: "AI", n: "CHILE CHICO", s: "CHILECHICO", lat: -46.5408, lng: -71.7258 },
+  { r: "AI", n: "RÍO IBÁÑEZ", s: "RIOIBAÑEZ", lat: -46.2925, lng: -71.9378 },
+  { r: "MG", n: "PUNTA ARENAS", s: "PUNTAARENAS", lat: -53.1638, lng: -70.9171 },
+  { r: "MG", n: "LAGUNA BLANCA", s: "LAGUNABLANCA", lat: -52.26, lng: -71.18 },
+  { r: "MG", n: "RÍO VERDE", s: "RIOVERDE", lat: -52.63, lng: -71.49 },
+  { r: "MG", n: "SAN GREGORIO", s: "SANGREGORIO", lat: -52.57, lng: -69.73 },
+  { r: "MG", n: "CABO DE HORNOS", s: "CABODEHORNOS", lat: -54.9333, lng: -67.6167 },
+  { r: "MG", n: "ANTÁRTICA", s: "ANTARTICA", lat: -62.2, lng: -58.9667 },
+  { r: "MG", n: "PORVENIR", s: "PORVENIR", lat: -53.2956, lng: -70.3686 },
+  { r: "MG", n: "PRIMAVERA", s: "PRIMAVERA", lat: -52.7333, lng: -69.25 },
+  { r: "MG", n: "TIMAUKEL", s: "TIMAUKEL", lat: -53.9833, lng: -68.8833 },
+  { r: "MG", n: "NATALES", s: "NATALES", lat: -51.7236, lng: -72.5064 },
+  { r: "MG", n: "TORRES DEL PAINE", s: "TORRESDELPAINE", lat: -51.2592, lng: -72.3453 }
+];
+
+const CHILE_COMUNA_BY_SLUG = new Map(CHILE_COMUNAS_DIRECTORY.map((c) => [c.s, c]));
+
+const CHILE_COMUNA_SLUG_ALIASES = {
+  MARCHIGUE: 'MARCHIHUE',
+  SANVICENTEDETAGUATAGUA: 'SANVICENTE',
+  PAIGUANO: 'PAIHUANO',
+  LLAYLLAY: 'LLAILLAY',
+  CALERA: 'LACALERA',
+  PUERTONATALES: 'NATALES',
+  PUERTOWILLIAMS: 'CABODEHORNOS',
+  PUERTOAYSEN: 'AYSEN',
+  AISEN: 'AYSEN',
+  COIHAIQUE: 'COYHAIQUE',
+  RAPANUI: 'ISLADEPASCUA',
+  SANPEDRODEMELIPILLA: 'SANPEDRO',
+  SANFRANCISCODEMOSTAZAL: 'MOSTAZAL',
+  TREHUACO: 'TREGUACO',
+  PUERTOSAAVEDRA: 'SAAVEDRA',
+  CALETATORTEL: 'TORTEL',
+  VILLAOHIGGINS: 'OHIGGINS'
+};
+
+const CHILE_GEO_CELL_CACHE = new Map();
+
+export function findChileComunaBySlugOrName(rawNameOrSlug = '', refCoords = null) {
+  const cleanRaw = String(rawNameOrSlug || '')
+    .trim()
+    .replace(/^(comuna\s+de\s+|municipalidad\s+de\s+|ilustre\s+municipalidad\s+de\s+)/i, '');
+  const rawSlug = normalizeSosComunaSlug(cleanRaw);
+  if (!rawSlug) return null;
+  const resolvedSlug = CHILE_COMUNA_SLUG_ALIASES[rawSlug] || rawSlug;
+  const found = CHILE_COMUNA_BY_SLUG.get(resolvedSlug) || null;
+  if (!found) return null;
+
+  if (refCoords && Number.isFinite(Number(refCoords.lat)) && Number.isFinite(Number(refCoords.lng))) {
+    const distMeters = calculateHaversineDistanceMeters(
+      Number(refCoords.lat),
+      Number(refCoords.lng),
+      found.lat,
+      found.lng
+    );
+    if (distMeters !== null && distMeters > 95_000) {
+      return null;
+    }
+  }
+  return found;
+}
+
+export function findNearestChileComunaOffline(lat, lng) {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return null;
+
+  let best = null;
+  let bestDist = Infinity;
+  for (const item of CHILE_COMUNAS_DIRECTORY) {
+    const d = calculateHaversineDistanceMeters(numLat, numLng, item.lat, item.lng);
+    if (d !== null && d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best ? { ...best, distanceMeters: Math.round(bestDist), source: 'OFFLINE_CENTROID' } : null;
+}
+
+export async function resolveChileComunaFromCoords(lat, lng, { timeoutMs = 2400 } = {}) {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng) || (Math.abs(numLat) < 0.01 && Math.abs(numLng) < 0.01)) {
+    return null;
+  }
+
+  const cellKey = `${(Math.round(numLat * 250) / 250).toFixed(3)},${(Math.round(numLng * 250) / 250).toFixed(3)}`;
+  const cachedSlug = CHILE_GEO_CELL_CACHE.get(cellKey);
+  if (cachedSlug && CHILE_COMUNA_BY_SLUG.has(cachedSlug)) {
+    const hit = CHILE_COMUNA_BY_SLUG.get(cachedSlug);
+    return { ...hit, regionNombre: CHILE_REGIONS_NAMES[hit.r] || hit.r, source: 'CACHE' };
+  }
+
+  let timer = null;
+  try {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (ctrl) {
+      timer = setTimeout(() => {
+        try { ctrl.abort(); } catch {}
+      }, timeoutMs);
+    }
+    const url = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${numLat}&longitude=${numLng}&localityLanguage=es`;
+    const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (res.ok) {
+      const data = await res.json();
+      const adminList = Array.isArray(data?.localityInfo?.administrative)
+        ? [...data.localityInfo.administrative].sort(
+            (a, b) => Number(b?.adminLevel || 0) - Number(a?.adminLevel || 0)
+          )
+        : [];
+
+      for (const adm of adminList) {
+        if (Number(adm?.adminLevel || 0) >= 7 && adm?.name) {
+          const matched = findChileComunaBySlugOrName(adm.name, { lat: numLat, lng: numLng });
+          if (matched) {
+            CHILE_GEO_CELL_CACHE.set(cellKey, matched.s);
+            return {
+              ...matched,
+              regionNombre: CHILE_REGIONS_NAMES[matched.r] || matched.r,
+              source: 'ADMIN_BOUNDARY'
+            };
+          }
+        }
+      }
+
+      for (const candidateName of [data?.city, data?.locality]) {
+        if (candidateName) {
+          const matched = findChileComunaBySlugOrName(candidateName, { lat: numLat, lng: numLng });
+          if (matched) {
+            CHILE_GEO_CELL_CACHE.set(cellKey, matched.s);
+            return {
+              ...matched,
+              regionNombre: CHILE_REGIONS_NAMES[matched.r] || matched.r,
+              source: 'LOCALITY_MATCH'
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Fallback offline sobre las 346 comunas
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const offline = findNearestChileComunaOffline(numLat, numLng);
+  if (offline) {
+    return {
+      ...offline,
+      regionNombre: CHILE_REGIONS_NAMES[offline.r] || offline.r
+    };
+  }
+  return null;
+}
+
+export const NATIONAL_EMERGENCY_PHONES = [
+  { id: 'NAC_132', entidad: 'BOMBEROS', etiqueta: 'Bomberos Emergencias', numero: '132', telHref: 'tel:132', destacado: 'red' },
+  { id: 'NAC_131', entidad: 'SAMU', etiqueta: 'SAMU Ambulancia', numero: '131', telHref: 'tel:131', destacado: 'sky' },
+  { id: 'NAC_133', entidad: 'CARABINEROS', etiqueta: 'Carabineros Emergencias', numero: '133', telHref: 'tel:133', destacado: 'emerald' },
+  { id: 'NAC_CESFAM_600', entidad: 'CESFAM', etiqueta: 'Salud Responde / CESFAM', numero: '600 360 7777', telHref: 'tel:6003607777', destacado: 'teal' },
+  { id: 'NAC_130', entidad: 'FORESTAL', etiqueta: 'CONAF Incendios Forestales', numero: '130', telHref: 'tel:130', destacado: 'amber' },
+  { id: 'NAC_134', entidad: 'PDI', etiqueta: 'PDI Investigaciones', numero: '134', telHref: 'tel:134', destacado: 'slate' }
+];
+
+/**
+ * Construye el directorio telefónico completo e identificado ("A quién corresponde" + número)
+ * para cualquier comuna de Chile:
+ * 1) Teléfonos locales configurados en BD Central (`comunidades_sos/{COMUNA}.telefonosEmergencia` desde CORE).
+ * 2) Teléfonos de Central registrados en `saas_clientes/{licencia}.telefonosContacto` (etiquetados claramente).
+ * 3) Número corto de Seguridad/Emergencia Municipal de la comuna si existe en el catálogo de 346 comunas.
+ * 4) Servicios esenciales garantizados (Bomberos 132, SAMU 131, Carabineros 133, CESFAM / Salud, CONAF 130, PDI 134).
+ */
+export function buildEmergencyPhonesForComuna(
+  comunaEntry = null,
+  cloudOverridePhones = [],
+  tenantContactPhones = []
+) {
+  const out = [];
+  const seenDigits = new Set();
+  let hasLocalCesfam = false;
+
+  const addEntry = (rawItem, idx = 0) => {
+    const norm = normalizeSosEmergencyPhoneItem(rawItem, idx);
+    if (!norm || !norm.digits || seenDigits.has(norm.digits)) return;
+    seenDigits.add(norm.digits);
+    if (norm.entidad === 'CESFAM' && norm.digits !== '6003607777') {
+      hasLocalCesfam = true;
+    }
+    out.push(norm);
+  };
+
+  if (Array.isArray(cloudOverridePhones)) {
+    cloudOverridePhones.forEach((p, i) => addEntry(p, i));
+  }
+
+  if (Array.isArray(tenantContactPhones)) {
+    tenantContactPhones.forEach((p, i) => addEntry(p, 100 + i));
+  }
+
+  if (comunaEntry?.m) {
+    addEntry(
+      {
+        id: `MUNI_${comunaEntry.s}`,
+        entidad: 'MUNICIPALIDAD',
+        etiqueta: `Seguridad Municipal ${comunaEntry.n}`,
+        numero: comunaEntry.m,
+        destacado: 'indigo'
+      },
+      200
+    );
+  }
+
+  NATIONAL_EMERGENCY_PHONES.forEach((nat, i) => {
+    // Si la comuna ya registró su teléfono directo del CESFAM local en CORE, no duplicar con 600 360 7777
+    if (nat.id === 'NAC_CESFAM_600' && hasLocalCesfam) return;
+    addEntry(nat, 300 + i);
+  });
+
+  return out;
 }
 
 

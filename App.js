@@ -359,9 +359,21 @@ function SentinelOneAppContent() {
     setTimeout(() => setBgStage('login'), 650);
   };
 
-  const isLightStatusBarActive = Boolean(
-    !showInstitutionalLoader && authorized && isAuthenticated && !isDarkMode && !isPinkMode
+  const chosenUserTheme = isPinkMode ? 'pink' : isDarkMode ? 'dark' : 'light';
+  const hasActiveOrRestoringSession = Boolean(
+    isAuthenticated ||
+      (isBooting &&
+        typeof window !== 'undefined' &&
+        window.localStorage?.getItem('@sentinel_one_v3_user_session'))
   );
+  const activeVisualTheme = hasActiveOrRestoringSession ? chosenUserTheme : 'dark';
+  const activeVisualBgColor =
+    activeVisualTheme === 'light'
+      ? '#F8FAFC'
+      : activeVisualTheme === 'pink'
+        ? '#1D0617'
+        : '#060911';
+  const isLightStatusBarActive = activeVisualTheme === 'light';
 
   useEffect(() => {
     try {
@@ -379,7 +391,7 @@ function SentinelOneAppContent() {
   }, [isLightStatusBarActive]);
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: activeVisualBgColor }]}>
       <StatusBar
         style={isLightStatusBarActive ? 'dark' : 'light'}
         translucent
@@ -388,15 +400,7 @@ function SentinelOneAppContent() {
 
       <SentinelBackground
         stage={bgStage}
-        theme={
-          !showInstitutionalLoader && authorized && isAuthenticated
-            ? isPinkMode
-              ? 'pink'
-              : isDarkMode
-                ? 'dark'
-                : 'light'
-            : 'dark'
-        }
+        theme={activeVisualTheme}
       >
         {!authorized ? (
           isBooting ? null : (
@@ -432,14 +436,20 @@ function SentinelOneAppContent() {
         )}
       </SentinelBackground>
 
-      {/* Loader de inicio con fondo de cenizas, logo del Cuerpo de Bomberos arriba, el circulito centrado y abajo el logo de SENTINEL ONE */}
+      {/* Loader de inicio con fondo de cenizas conforme al modo elegido por cada bombero, logo del Cuerpo de Bomberos arriba, circulito centrado y abajo logo SENTINEL ONE */}
       {showInstitutionalLoader ? (
         <Animated.View
-          style={[styles.bootLoaderOverlay, { opacity: isAwaitingPostLoginData ? 1 : bootFadeAnim }]}
+          style={[
+            styles.bootLoaderOverlay,
+            {
+              backgroundColor: activeVisualBgColor,
+              opacity: isAwaitingPostLoginData ? 1 : bootFadeAnim
+            }
+          ]}
           pointerEvents="auto"
         >
           {suppressBootSpinner && isBooting && !authorized ? null : (
-          <SentinelBackground stage="login" theme="dark">
+          <SentinelBackground stage="login" theme={activeVisualTheme}>
             <View style={styles.bootLoaderContainer}>
               {/* Zona Superior: Logo del Cuerpo de Bomberos más arriba */}
               <View style={styles.bootTopZone}>
@@ -461,10 +471,14 @@ function SentinelOneAppContent() {
                 />
               </View>
 
-              {/* Zona Inferior: Logo SENTINEL ONE más abajo */}
+              {/* Zona Inferior: Logo SENTINEL ONE más abajo (adaptado a modo claro u oscuro/rosado) */}
               <View style={styles.bootBottomZone}>
                 <Image
-                  source={require('./assets/LOGO_SENTINEL_LOADER.png')}
+                  source={
+                    activeVisualTheme === 'light'
+                      ? require('./assets/SENTINEL_ONE_LIGHT.png')
+                      : require('./assets/LOGO_SENTINEL_LOADER.png')
+                  }
                   style={styles.bootSentinelOneBottomLogo}
                   resizeMode="contain"
                 />

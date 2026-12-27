@@ -157,7 +157,7 @@ function injectMobileScreenLockIntoHtml(htmlFilePath) {
         overflow: hidden !important;
         overscroll-behavior: none !important;
         touch-action: pan-y !important;
-        background-color: #060911 !important;
+        background-color: var(--sentinel-boot-bg, #060911) !important;
       }
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
@@ -180,6 +180,18 @@ function injectMobileScreenLockIntoHtml(htmlFilePath) {
          Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
+      try {
+        var p = String((window.location && window.location.pathname) || '');
+        if (!/\/(nav|med|crew|sos)\//i.test(p) && window.localStorage) {
+          var uSess = window.localStorage.getItem('@sentinel_one_v3_user_session');
+          var uPrefs = window.localStorage.getItem('@sentinel_one_v3_user_prefs');
+          if (uSess && uPrefs) {
+            var pr = JSON.parse(uPrefs);
+            var bg = pr && pr.isPinkMode ? '#1D0617' : (pr && pr.isDarkMode === false ? '#F8FAFC' : '#060911');
+            document.documentElement.style.setProperty('--sentinel-boot-bg', bg);
+          }
+        }
+      } catch (e) {}
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
       document.addEventListener('selectstart', function(e) {
         var tag = e.target && e.target.tagName;
@@ -225,7 +237,7 @@ function copyOfficialRootLogos(targetRootDir) {
 
 try {
   console.log('====================================================');
-  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.13');
+  console.log(' EMPACANDO APK UNIFICADO: SENTINEL V.3.3.14');
   console.log(' (ONE + MED Integrado + Modos Android NAV/MED/CREW/SOS)');
   console.log('====================================================');
 

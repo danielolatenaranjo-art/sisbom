@@ -19,7 +19,7 @@ function ensureModalKeyframes() {
     styleEl.id = 'sentinel-blur-modal-keyframes';
     styleEl.textContent = `
       @keyframes sentinelModalBackdropIn {
-        0% { opacity: 0.62; }
+        0% { opacity: 0; }
         100% { opacity: 1; }
       }
       @keyframes sentinelModalBackdropOut {
@@ -27,36 +27,45 @@ function ensureModalKeyframes() {
         100% { opacity: 0; }
       }
       @keyframes sentinelModalGpuScaleIn {
-        0% { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.96); }
+        0% { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.90); }
+        68% { opacity: 1; transform: translate3d(0, -3px, 0) scale(1.015); }
         100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
       }
       @keyframes sentinelModalGpuSlideIn {
-        0% { opacity: 0; transform: translate3d(0, 26px, 0); }
-        100% { opacity: 1; transform: translate3d(0, 0, 0); }
+        0% { opacity: 0; transform: translate3d(0, 56px, 0) scale(0.975); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
       }
       @keyframes sentinelModalGpuFadeIn {
-        0% { opacity: 0; transform: translate3d(0, 8px, 0); }
-        100% { opacity: 1; transform: translate3d(0, 0, 0); }
+        0% { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.945); }
+        100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
       }
       @keyframes sentinelModalGpuOut {
         0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-        100% { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.975); }
+        100% { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.94); }
+      }
+      [data-sentinel-modal="in-scale"] > *,
+      [data-sentinel-modal="in-slide"] > *,
+      [data-sentinel-modal="in-fade"] > *,
+      [data-sentinel-modal="out"] > * {
+        box-sizing: border-box;
+        max-width: 100%;
+        max-height: 100%;
       }
       [data-sentinel-modal="in-scale"] > * {
         pointer-events: auto;
-        animation: sentinelModalGpuScaleIn 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: sentinelModalGpuScaleIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       [data-sentinel-modal="in-slide"] > * {
         pointer-events: auto;
-        animation: sentinelModalGpuSlideIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: sentinelModalGpuSlideIn 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       [data-sentinel-modal="in-fade"] > * {
         pointer-events: auto;
-        animation: sentinelModalGpuFadeIn 155ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: sentinelModalGpuFadeIn 295ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       [data-sentinel-modal="out"] > * {
         pointer-events: none;
-        animation: sentinelModalGpuOut 145ms ease both;
+        animation: sentinelModalGpuOut 215ms cubic-bezier(0.4, 0, 0.2, 1) both;
       }
     `;
     document.head.appendChild(styleEl);
@@ -79,8 +88,8 @@ export const AnimatedBlurModal = ({
   contentContainerStyle,
   animationVariant = 'scale', // 'scale' | 'slide' | 'fade'
   dismissOnBackdropPress = false,
-  enterDurationMs = 165,
-  exitDurationMs = 145,
+  enterDurationMs = 300,
+  exitDurationMs = 215,
   children
 }) => {
   const isWeb = Platform.OS === 'web' || typeof document !== 'undefined';
@@ -183,7 +192,7 @@ export const AnimatedBlurModal = ({
       WebkitBackdropFilter: `blur(${safeBlurPx}px) saturate(${safeSatPct}%)`,
       transform: 'none',
       animation: visible
-        ? 'sentinelModalBackdropIn 120ms cubic-bezier(0.22, 1, 0.36, 1) both'
+        ? 'sentinelModalBackdropIn 230ms cubic-bezier(0.22, 1, 0.36, 1) both'
         : `sentinelModalBackdropOut ${exitDurationMs}ms ease both`,
       pointerEvents: visible ? 'auto' : 'none',
       cursor: dismissOnBackdropPress ? 'pointer' : 'default'

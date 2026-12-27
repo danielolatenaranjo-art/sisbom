@@ -224,7 +224,12 @@ export const ChatModal = ({ visible, onClose }) => {
   const [isInputFocused, setIsInputFocused] = useState(false);
   const scrollRef = useRef(null);
 
-  const currentChat = activeChatAlert || chatAlert;
+  const liveChat = activeChatAlert || chatAlert;
+  const lastChatRef = useRef(liveChat);
+  if (liveChat) {
+    lastChatRef.current = liveChat;
+  }
+  const currentChat = liveChat || lastChatRef.current;
   const isSciChat = Boolean(
     currentChat?.isSciChat ||
       currentChat?.isSciCentralChat ||
@@ -302,7 +307,7 @@ export const ChatModal = ({ visible, onClose }) => {
     }
   };
 
-  if (!visible) return null;
+  if (!currentChat && !visible) return null;
 
   const ownCorpShort = comuna || nombreMostrar || clientName || '';
   const recipientsLabel = isSciChat

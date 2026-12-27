@@ -22,7 +22,8 @@ import {
   CheckCircle2,
   Bell,
   MapPin,
-  Zap
+  Zap,
+  Menu
 } from 'lucide-react-native';
 import {
   GUIDED_TOUR_SEEN_KEY,
@@ -102,10 +103,10 @@ export const SentinelSpotlightTour = ({
 
   const steps = useMemo(() => {
     const extraDrawerFeatures = canOpenMed
-      ? ', abrir SENTINEL MED'
-      : '';
+      ? ', cambiar tu clave y abrir SENTINEL MED'
+      : ' y cambiar tu clave';
     const extraTabs = isCommanderOrAdmin
-      ? ' Además, con tu perfil tienes habilitada la vista de Disponibles y GPS de Unidades.'
+      ? ' Además, con tu perfil tienes habilitada la pestaña de Recursos (GPS de Unidades y Personal).'
       : '';
 
     return [
@@ -113,12 +114,12 @@ export const SentinelSpotlightTour = ({
         key: 'profile',
         targetKey: 'profile',
         pad: 7,
-        radius: 16,
+        radius: 14,
         allowPassThrough: false,
-        icon: UserCheck,
-        badge: 'TU PERFIL Y MENÚ LATERAL',
+        icon: Menu,
+        badge: 'MENÚ LATERAL IZQUIERDO',
         title: 'Configuración y Accesos Rápidos',
-        description: `Toca tu foto o nombre para abrir la barra lateral. Desde ahí puedes alternar entre Modo Oscuro y Claro, activar Silencio Total, cambiar tu clave${extraDrawerFeatures} o repetir esta guía cuando quieras.`
+        description: `Toca el botón de las 3 líneas arriba a la izquierda para abrir la barra lateral. Desde ahí puedes alternar entre Modo Oscuro y Claro, activar Silencio Total${extraDrawerFeatures}.`
       },
       {
         key: 'status',

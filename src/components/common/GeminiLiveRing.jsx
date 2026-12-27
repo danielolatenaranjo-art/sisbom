@@ -96,12 +96,60 @@ function ensureGeminiCssInjected() {
       );
       animation: sentinelOneGeminiOrbit 3.8s linear infinite;
     }
+    /* Variante exclusiva de Despacho Activo: Rojo intenso giratorio visible + halo que mancha todo el contorno (incluyendo el título SCI) */
+    .sentinel-one-gemini-ring--dispatch-red {
+      inset: -1.5px !important;
+      z-index: 32 !important;
+      overflow: visible !important;
+    }
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-ambient {
+      display: block;
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      box-shadow:
+        0 0 18px 2px rgba(220, 38, 38, 0.32),
+        inset 0 0 16px 2px rgba(220, 38, 38, 0.26);
+    }
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-halo {
+      inset: -8px !important;
+      border-radius: 28px !important;
+      filter: blur(10px) !important;
+      opacity: 0.94 !important;
+    }
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-halo > i {
+      padding: 15px !important;
+      border-radius: 28px !important;
+    }
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-line {
+      padding: 2.6px !important;
+    }
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-halo > i::before,
+    .sentinel-one-gemini-ring--dispatch-red > .sgr-line::before {
+      background: conic-gradient(
+        from 0deg,
+        rgba(185, 28, 28, 0.14) 0deg,
+        rgba(220, 38, 38, 0.32) 44deg,
+        #dc2626 92deg,
+        #ef4444 128deg,
+        #ff1a1a 156deg,
+        #ff7b7b 173deg,
+        #ff1a1a 186deg,
+        rgba(185, 28, 28, 0.14) 214deg,
+        rgba(185, 28, 28, 0.13) 256deg,
+        rgba(220, 38, 38, 0.56) 294deg,
+        #ef4444 324deg,
+        rgba(185, 28, 28, 0.14) 360deg
+      ) !important;
+      animation: sentinelOneGeminiOrbit 2.35s linear infinite !important;
+    }
   `;
   document.head.appendChild(styleEl);
 }
 
 export const GeminiLiveRing = ({
-  variant = 'telemetry', // 'telemetry' | 'emergency'
+  variant = 'telemetry', // 'telemetry' | 'emergency' | 'dispatch-red'
   borderRadius = 20,
   flushInside = false,
 }) => {
@@ -120,9 +168,10 @@ export const GeminiLiveRing = ({
           right: 0,
           bottom: 0,
           borderRadius,
-          borderWidth: 1.5,
-          borderColor: variant === 'emergency' ? '#EA4335' : '#4285F4',
-          zIndex: 15,
+          borderWidth: variant === 'dispatch-red' ? 2.4 : 1.5,
+          borderColor:
+            variant === 'dispatch-red' || variant === 'emergency' ? '#EF4444' : '#4285F4',
+          zIndex: variant === 'dispatch-red' ? 32 : 15,
         }}
       />
     );
@@ -130,14 +179,22 @@ export const GeminiLiveRing = ({
 
   ensureGeminiCssInjected();
 
+  const variantClass =
+    variant === 'dispatch-red'
+      ? 'sentinel-one-gemini-ring--dispatch-red'
+      : variant === 'emergency'
+        ? 'sentinel-one-gemini-ring--emergency'
+        : '';
+
   return (
     <div
       aria-hidden="true"
-      className={`sentinel-one-gemini-ring ${
-        variant === 'emergency' ? 'sentinel-one-gemini-ring--emergency' : ''
-      } ${flushInside ? 'sentinel-one-gemini-ring--flush' : ''}`}
+      className={`sentinel-one-gemini-ring ${variantClass} ${
+        flushInside && variant !== 'dispatch-red' ? 'sentinel-one-gemini-ring--flush' : ''
+      }`}
       style={{ borderRadius: `${borderRadius}px` }}
     >
+      {variant === 'dispatch-red' ? <span className="sgr-ambient" /> : null}
       <span className="sgr-halo">
         <i />
       </span>

@@ -26,7 +26,6 @@ import {
   AlertCircle,
   HeartPulse,
   Crosshair,
-  Compass,
   Sparkles,
   Smartphone
 } from 'lucide-react-native';
@@ -40,7 +39,6 @@ import { useDispatchStore } from '../../store/useDispatchStore';
 import {
   hasCommanderPrivileges,
   hasMedSystemAccess,
-  hasSciSystemAccess,
   isUserActiveCentralOperator,
   formatCanonicalInstitutionTitle
 } from '../../shared/sentinelCore';
@@ -57,7 +55,7 @@ function ensureDrawerKeyframes() {
     styleEl.id = 'sentinel-profile-drawer-keyframes';
     styleEl.textContent = `
       @keyframes sentinelDrawerBackdropIn {
-        0% { opacity: 0.62; }
+        0% { opacity: 0; }
         100% { opacity: 1; }
       }
       @keyframes sentinelDrawerBackdropOut {
@@ -65,27 +63,52 @@ function ensureDrawerKeyframes() {
         100% { opacity: 0; }
       }
       @keyframes sentinelDrawerSlideIn {
-        0% { transform: translate3d(-100%, 0, 0); }
-        100% { transform: translate3d(0, 0, 0); }
+        0% { transform: translate3d(-104%, 0, 0); opacity: 0.85; }
+        100% { transform: translate3d(0, 0, 0); opacity: 1; }
       }
       @keyframes sentinelDrawerSlideOut {
-        0% { transform: translate3d(0, 0, 0); }
-        100% { transform: translate3d(-100%, 0, 0); }
+        0% { transform: translate3d(0, 0, 0); opacity: 1; }
+        100% { transform: translate3d(-104%, 0, 0); opacity: 0.85; }
       }
       [data-sentinel-drawer="in"] {
         pointer-events: auto;
-        animation: sentinelDrawerSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: sentinelDrawerSlideIn 285ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       [data-sentinel-drawer="out"] {
         pointer-events: none;
-        animation: sentinelDrawerSlideOut 175ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: sentinelDrawerSlideOut 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
       }
     `;
     document.head.appendChild(styleEl);
   } catch (_) {}
 }
 
-export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSentinelSci, onStartGuidedTour }) => {
+function readAndroidQuickTilesAddedStateSync() {
+  try {
+    if (typeof window === 'undefined') {
+      return { statusTileAdded: false, gateTileAdded: false };
+    }
+    if (typeof window.AndroidApp?.getQuickTilesAddedStateJson === 'function') {
+      const raw = window.AndroidApp.getQuickTilesAddedStateJson();
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          statusTileAdded: Boolean(parsed?.statusTileAdded),
+          gateTileAdded: Boolean(parsed?.gateTileAdded)
+        };
+      }
+    }
+    if (window.__SENTINEL_QUICK_TILES_STATE__) {
+      return {
+        statusTileAdded: Boolean(window.__SENTINEL_QUICK_TILES_STATE__.statusTileAdded),
+        gateTileAdded: Boolean(window.__SENTINEL_QUICK_TILES_STATE__.gateTileAdded)
+      };
+    }
+  } catch (_) {}
+  return { statusTileAdded: false, gateTileAdded: false };
+}
+
+export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
   const { 
     user, 
     isDarkMode, 
@@ -131,6 +154,9 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
   const [passError, setPassError] = useState('');
   const [passSuccess, setPassSuccess] = useState('');
   const [isDoorOpening, setIsDoorOpening] = useState(false);
+  const [quickTilesAdded, setQuickTilesAdded] = useState(() =>
+    readAndroidQuickTilesAddedStateSync()
+  );
   const pinkHoldTimerRef = useRef(null);
   const pinkHoldTriggeredRef = useRef(false);
   const lastThemePressEvtRef = useRef(null);
@@ -147,6 +173,39 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const syncTilesState = (evt) => {
+      if (evt?.detail && typeof evt.detail === 'object') {
+        setQuickTilesAdded({
+          statusTileAdded: Boolean(evt.detail.statusTileAdded),
+          gateTileAdded: Boolean(evt.detail.gateTileAdded)
+        });
+        return;
+      }
+      setQuickTilesAdded(readAndroidQuickTilesAddedStateSync());
+    };
+
+    syncTilesState();
+    const delayedRefresh = visible ? setTimeout(() => syncTilesState(), 350) : null;
+
+    window.addEventListener('sentinelQuickTilesState', syncTilesState);
+    window.addEventListener('focus', syncTilesState);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', syncTilesState);
+    }
+
+    return () => {
+      if (delayedRefresh) clearTimeout(delayedRefresh);
+      window.removeEventListener('sentinelQuickTilesState', syncTilesState);
+      window.removeEventListener('focus', syncTilesState);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', syncTilesState);
+      }
+    };
+  }, [visible]);
 
   useEffect(() => {
     if (closeTimerRef.current) {
@@ -285,14 +344,24 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
     triggerHaptic('success');
     setIsDoorOpening(true);
     const startedAt = Date.now();
+    let ok = false;
     try {
-      await Promise.race([
+      const res = await Promise.race([
         openDoorIoT(),
-        new Promise((resolve) => setTimeout(resolve, 3000))
+        new Promise((resolve) => setTimeout(() => resolve({ success: false, timeout: true }), 4200))
       ]);
+      ok = Boolean(res?.success);
     } catch (_) {
+      ok = false;
     } finally {
-      const remaining = Math.max(0, 2800 - (Date.now() - startedAt));
+      if (!ok) {
+        try {
+          if (typeof window !== 'undefined' && typeof window.AndroidApp?.showToast === 'function') {
+            window.AndroidApp.showToast('Sin conexión para enviar apertura de portón.');
+          }
+        } catch (_) {}
+      }
+      const remaining = Math.max(0, (ok ? 1750 : 600) - (Date.now() - startedAt));
       setTimeout(() => {
         setIsDoorOpening(false);
       }, remaining);
@@ -381,8 +450,16 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
     typeof window !== 'undefined' &&
       typeof window.AndroidApp?.requestAddStatusQuickTile === 'function'
   );
+  const showAddStatusTileBtn = Boolean(
+    hasAndroidQuickTilesBridge && !quickTilesAdded.statusTileAdded
+  );
+  const showAddGateTileBtn = Boolean(
+    hasAndroidQuickTilesBridge && canOpenDoor && !quickTilesAdded.gateTileAdded
+  );
+  const showAndroidQuickTilesSection = Boolean(
+    showAddStatusTileBtn || showAddGateTileBtn
+  );
   const canOpenMed = Boolean(hasMedSystemAccess(liveUser) || hasMedSystemAccess(user));
-  const canOpenSci = Boolean(hasSciSystemAccess(liveUser) || hasSciSystemAccess(user));
   const canCloseOp = Boolean(centralOperatorName) && (isComandante || isMyCentralTurn || displayCargo.toUpperCase().includes('OPERADOR'));
 
   const photoUri = formatProfilePhotoUrl(liveUser?.foto || user?.foto);
@@ -727,144 +804,91 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed, onOpenSenti
                 </View>
               )}
 
-              {/* SECCIÓN 4: ACCESOS CON LOGOS OFICIALES DE SENTINEL SCI Y SENTINEL MED */}
-              {canOpenMed || canOpenSci ? (
+              {/* SECCIÓN 4: ACCESOS (SOLO SENTINEL MED; SENTINEL SCI SOLO SE ACTIVA CUANDO HAY DESPACHO) */}
+              {canOpenMed ? (
                 <>
                   <Text style={styles.sectionTitle}>ACCESOS</Text>
-                  {canOpenSci ? (
-                    <TouchableOpacity
-                      style={[
-                        styles.unifiedBtn,
-                        styles.moduleLogoBtn,
-                        unifiedBtnSurface
-                      ]}
-                      onPress={() => {
-                        triggerHaptic('medium');
-                        runAnimatedCloseWithCallback(() => {
-                          if (onOpenSentinelSci) onOpenSentinelSci();
-                        });
-                      }}
-                      accessibilityLabel="Abrir SENTINEL SCI"
-                      activeOpacity={0.82}
-                    >
-                      <Image
-                        source={
-                          isDarkMode
-                            ? require('../../../assets/SENTINEL_SCI.png')
-                            : require('../../../assets/SENTINEL_SCI_LIGHT.png')
-                        }
-                        style={styles.moduleBtnLogoImage}
-                        resizeMode="contain"
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-
-                  {canOpenMed ? (
-                    <TouchableOpacity
-                      style={[
-                        styles.unifiedBtn,
-                        styles.moduleLogoBtn,
-                        unifiedBtnSurface,
-                        canOpenSci && { marginTop: 8 }
-                      ]}
-                      onPress={() => {
-                        triggerHaptic('medium');
-                        runAnimatedCloseWithCallback(() => {
-                          if (onOpenSentinelMed) onOpenSentinelMed();
-                        });
-                      }}
-                      accessibilityLabel="Abrir SENTINEL MED"
-                      activeOpacity={0.82}
-                    >
-                      <Image
-                        source={
-                          isDarkMode
-                            ? require('../../../assets/SENTINEL_MED.png')
-                            : require('../../../assets/SENTINEL_MED_LIGHT.png')
-                        }
-                        style={styles.moduleBtnLogoImage}
-                        resizeMode="contain"
-                      />
-                    </TouchableOpacity>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* SECCIÓN 5: GUÍA DE USO + APERTURA DE PUERTA DESLIZANTE DEBAJO DE RECORRIDO INTERACTIVO */}
-              {onStartGuidedTour || canOpenDoor ? (
-                <>
-                  {onStartGuidedTour ? (
-                    <>
-                      <Text style={styles.sectionTitle}>GUÍA DE USO</Text>
-                      <TouchableOpacity
-                        style={[styles.unifiedBtn, unifiedBtnSurface]}
-                        onPress={() => {
-                          triggerHaptic('medium');
-                          runAnimatedCloseWithCallback(() => {
-                            onStartGuidedTour();
-                          });
-                        }}
-                        activeOpacity={0.82}
-                      >
-                        <Compass
-                          size={16}
-                          color={isDarkMode ? '#FB923C' : '#EA580C'}
-                          style={styles.btnIconLeft}
-                        />
-                        <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
-                          RECORRIDO INTERACTIVO
-                        </Text>
-                      </TouchableOpacity>
-                    </>
-                  ) : (
-                    <Text style={styles.sectionTitle}>APERTURA DE CUARTEL</Text>
-                  )}
-
-                  {canOpenDoor ? (
-                    <View style={{ marginTop: onStartGuidedTour ? 10 : 0 }}>
-                      <SentinelSlideButton
-                        label="DESLIZAR PARA ABRIR PUERTA"
-                        activeLabel="ABRIENDO PUERTA..."
-                        variant="emerald"
-                        height={48}
-                        active={isDoorOpening}
-                        isDarkMode={isDarkMode}
-                        isPinkMode={isPinkMode}
-                        icon={<LockOpen size={18} color="#FFFFFF" />}
-                        onSlideComplete={handleOpenDoor}
-                      />
-                    </View>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* SECCIÓN 6: BOTONES RÁPIDOS EN CENTRO DE CONTROL DE ANDROID */}
-              {hasAndroidQuickTilesBridge ? (
-                <>
-                  <Text style={styles.sectionTitle}>CENTRO DE CONTROL ANDROID</Text>
                   <TouchableOpacity
-                    style={[styles.unifiedBtn, unifiedBtnSurface]}
+                    style={[
+                      styles.unifiedBtn,
+                      styles.moduleLogoBtn,
+                      unifiedBtnSurface
+                    ]}
                     onPress={() => {
                       triggerHaptic('medium');
-                      try {
-                        window.AndroidApp?.requestAddStatusQuickTile?.();
-                      } catch (_) {}
+                      runAnimatedCloseWithCallback(() => {
+                        if (onOpenSentinelMed) onOpenSentinelMed();
+                      });
                     }}
+                    accessibilityLabel="Abrir SENTINEL MED"
                     activeOpacity={0.82}
                   >
-                    <Smartphone
-                      size={16}
-                      color={isDarkMode ? '#34D399' : '#059669'}
-                      style={styles.btnIconLeft}
+                    <Image
+                      source={
+                        isDarkMode
+                          ? require('../../../assets/SENTINEL_MED.png')
+                          : require('../../../assets/SENTINEL_MED_LIGHT.png')
+                      }
+                      style={styles.moduleBtnLogoImage}
+                      resizeMode="contain"
                     />
-                    <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
-                      AGREGAR BOTÓN 0-9 / 0-8
-                    </Text>
                   </TouchableOpacity>
+                </>
+              ) : null}
 
-                  {canOpenDoor ? (
+              {/* SECCIÓN 5: APERTURA DE PUERTA DESLIZANTE */}
+              {canOpenDoor ? (
+                <>
+                  <Text style={styles.sectionTitle}>APERTURA DE CUARTEL</Text>
+                  <View>
+                    <SentinelSlideButton
+                      label="DESLIZAR PARA ABRIR PUERTA"
+                      activeLabel="ABRIENDO PUERTA..."
+                      variant="emerald"
+                      height={48}
+                      active={isDoorOpening}
+                      isDarkMode={isDarkMode}
+                      isPinkMode={isPinkMode}
+                      icon={<LockOpen size={18} color="#FFFFFF" />}
+                      onSlideComplete={handleOpenDoor}
+                    />
+                  </View>
+                </>
+              ) : null}
+
+              {/* SECCIÓN 6: BOTONES RÁPIDOS EN CENTRO DE CONTROL DE ANDROID (SE OCULTAN AL QUEDAR AGREGADOS) */}
+              {showAndroidQuickTilesSection ? (
+                <>
+                  <Text style={styles.sectionTitle}>CENTRO DE CONTROL ANDROID</Text>
+                  {showAddStatusTileBtn ? (
                     <TouchableOpacity
-                      style={[styles.unifiedBtn, unifiedBtnSurface, { marginTop: 8 }]}
+                      style={[styles.unifiedBtn, unifiedBtnSurface]}
+                      onPress={() => {
+                        triggerHaptic('medium');
+                        try {
+                          window.AndroidApp?.requestAddStatusQuickTile?.();
+                        } catch (_) {}
+                      }}
+                      activeOpacity={0.82}
+                    >
+                      <Smartphone
+                        size={16}
+                        color={isDarkMode ? '#34D399' : '#059669'}
+                        style={styles.btnIconLeft}
+                      />
+                      <Text style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}>
+                        AGREGAR BOTÓN 0-9 / 0-8
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  {showAddGateTileBtn ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.unifiedBtn,
+                        unifiedBtnSurface,
+                        showAddStatusTileBtn && { marginTop: 8 }
+                      ]}
                       onPress={() => {
                         triggerHaptic('medium');
                         try {

@@ -103,11 +103,12 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
   const [isVisibleOnDom, setIsVisibleOnDom] = useState(false);
   const hideTimerRef = useRef(null);
 
+  const initialServiceIdRef = useRef(String(serviceId || '').trim());
   const sessionSignature = `${String(licenseKey || '').trim().toUpperCase()}:${String(
     user?.idRegistro || user?.id || ''
-  ).trim()}:${String(serviceId || '').trim()}`;
+  ).trim()}`;
 
-  const pushInsetsAndStateToIframe = (activeFlag) => {
+  const pushInsetsAndStateToIframe = (activeFlag, explicitServiceId = serviceId) => {
     try {
       const cw = iframeRef.current?.contentWindow;
       const cd = iframeRef.current?.contentDocument;
@@ -128,14 +129,23 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
           },
           '*'
         );
+        if (activeFlag) {
+          cw.postMessage(
+            {
+              type: 'SENTINEL_OPEN_SCI_SERVICE',
+              serviceId: String(explicitServiceId || '').trim()
+            },
+            '*'
+          );
+        }
       }
     } catch (_) {}
   };
 
   useEffect(() => {
     if (!hasMountedOnce) return;
-    pushInsetsAndStateToIframe(visible);
-  }, [resolvedTheme, isDarkMode, isPinkMode, hasMountedOnce]);
+    pushInsetsAndStateToIframe(visible, serviceId);
+  }, [resolvedTheme, isDarkMode, isPinkMode, hasMountedOnce, serviceId]);
 
   useEffect(() => {
     if (hideTimerRef.current) {
@@ -153,9 +163,10 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
       syncSciSessionBridge(liveUser || user);
       setIsVisibleOnDom(true);
       if (!hasMountedOnce) {
+        initialServiceIdRef.current = String(serviceId || '').trim();
         setHasMountedOnce(true);
       } else {
-        pushInsetsAndStateToIframe(true);
+        pushInsetsAndStateToIframe(true, serviceId);
       }
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
@@ -190,6 +201,32 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
     const onMsg = (ev) => {
       const msg = ev?.data;
       if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'SENTINEL_SCI_ACTIVATED' && msg.serviceId) {
+        const svcKey = String(msg.serviceId).trim();
+        if (svcKey) {
+          useDispatchStore.setState((s) => ({
+            localSciIncidentsMap: {
+              ...(s.localSciIncidentsMap || {}),
+              [svcKey]: {
+                ...(s.localSciIncidentsMap?.[svcKey] || {}),
+                ...(msg.sciDoc && typeof msg.sciDoc === 'object' ? msg.sciDoc : {}),
+                idServicio: svcKey,
+                activo: true
+              }
+            }
+          }));
+        }
+      }
+      if (msg.type === 'SENTINEL_SCI_DEACTIVATED' && msg.serviceId) {
+        const svcKey = String(msg.serviceId).trim();
+        if (svcKey) {
+          useDispatchStore.setState((s) => {
+            const nextMap = { ...(s.localSciIncidentsMap || {}) };
+            delete nextMap[svcKey];
+            return { localSciIncidentsMap: nextMap };
+          });
+        }
+      }
       if (msg.type === 'SENTINEL_CLOSE_EMBEDDED_SCI') {
         if (onClose) onClose();
       }
@@ -212,8 +249,9 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
 
   if (!hasMountedOnce || Platform.OS !== 'web') return null;
 
+  const bootServiceId = initialServiceIdRef.current;
   const iframeSrc = `./nav/index.html?mode=sci&embedded=1&theme=${encodeURIComponent(resolvedTheme)}${
-    serviceId ? `&serviceId=${encodeURIComponent(serviceId)}` : ''
+    bootServiceId ? `&serviceId=${encodeURIComponent(bootServiceId)}` : ''
   }`;
 
   return (
@@ -239,7 +277,7 @@ export const SentinelSciEmbeddedModal = ({ visible, serviceId = '', onClose }) =
         ref={iframeRef}
         src={iframeSrc}
         title="SENTINEL SCI"
-        onLoad={() => pushInsetsAndStateToIframe(visible)}
+        onLoad={() => pushInsetsAndStateToIframe(visible, serviceId)}
         style={{
           width: '100%',
           height: '100%',

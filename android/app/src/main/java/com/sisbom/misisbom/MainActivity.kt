@@ -4035,6 +4035,20 @@ class MainActivity : ComponentActivity() {
         private var cachedNetworkClockOffsetMs: Long = 0L
         @Volatile
         private var hasCalibratedNetworkClock: Boolean = false
+        @Volatile
+        private var cachedNativeRestToken: String = ""
+        @Volatile
+        private var cachedNativeRestTokenApiKey: String = ""
+        @Volatile
+        private var cachedNativeRestTokenExpiresAtMs: Long = 0L
+
+        private fun updateClockCalibrationFromServerDate(srvDateMs: Long) {
+            if (srvDateMs > 1_700_000_000_000L) {
+                val diff = srvDateMs - System.currentTimeMillis()
+                cachedNetworkClockOffsetMs = if (kotlin.math.abs(diff) > 4000L) diff else 0L
+                hasCalibratedNetworkClock = true
+            }
+        }
 
         fun resolveAccurateEpochMsBlocking(): Long {
             if (!hasCalibratedNetworkClock) {
@@ -4048,14 +4062,149 @@ class MainActivity : ComponentActivity() {
                     conn.connect()
                     val srvDate = conn.date
                     conn.disconnect()
-                    if (srvDate > 1_700_000_000_000L) {
-                        val diff = srvDate - System.currentTimeMillis()
-                        cachedNetworkClockOffsetMs = if (kotlin.math.abs(diff) > 4000L) diff else 0L
-                        hasCalibratedNetworkClock = true
-                    }
+                    updateClockCalibrationFromServerDate(srvDate)
                 } catch (_: Throwable) {}
             }
             return System.currentTimeMillis() + (if (hasCalibratedNetworkClock) cachedNetworkClockOffsetMs else 0L)
+        }
+
+        private fun resolveTenantRestConfig(context: Context): Triple<String, String, String>? {
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val candidates = listOf(
+                prefs.getString("DYNAMIC_FIREBASE_CONFIG", null),
+                prefs.getString("saas_firebase_config", null),
+                prefs.getString("WEBSTORAGE_@sentinel_saas_client", null),
+                prefs.getString("WEBSTORAGE_@sentinel_one_v3_license_cache", null)
+            )
+            for (raw in candidates) {
+                if (raw.isNullOrBlank()) continue
+                try {
+                    val root = JSONObject(raw)
+                    val cfg = root.optJSONObject("firebaseConfig") ?: root
+                    val pid = cfg.optString("projectId", "").trim()
+                    val key = cfg.optString("apiKey", "").trim()
+                    val dbUrl = cfg.optString("databaseURL", "").trim()
+                        .ifEmpty { if (pid.isNotEmpty()) "https://$pid-default-rtdb.firebaseio.com" else "" }
+                        .trimEnd('/')
+                    if (pid.isNotEmpty() && key.isNotEmpty()) {
+                        return Triple(pid, key, dbUrl)
+                    }
+                } catch (_: Throwable) {}
+            }
+            return try {
+                initializeDynamicFirebase(appCtx)
+                val opts = ensureFallbackFirebaseApp(appCtx).options
+                val pid = (opts.projectId ?: "").trim()
+                val key = (opts.apiKey ?: "").trim()
+                val dbUrl = (opts.databaseUrl ?: "").trim()
+                    .ifEmpty { if (pid.isNotEmpty()) "https://$pid-default-rtdb.firebaseio.com" else "" }
+                    .trimEnd('/')
+                if (pid.isNotEmpty() && key.isNotEmpty()) Triple(pid, key, dbUrl) else null
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun resolveNativeRestIdTokenBlocking(context: Context, apiKey: String, forceRefresh: Boolean = false): String? {
+            if (apiKey.isBlank()) return null
+            val nowLocal = System.currentTimeMillis()
+            if (!forceRefresh &&
+                cachedNativeRestToken.isNotEmpty() &&
+                cachedNativeRestTokenApiKey == apiKey &&
+                nowLocal < cachedNativeRestTokenExpiresAtMs - 120_000L
+            ) {
+                return cachedNativeRestToken
+            }
+
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val savedId = (prefs.getString("WEBSTORAGE_authUserId", null) ?: prefs.getString("USER_ID", null) ?: "").trim()
+            val savedPass = (prefs.getString("WEBSTORAGE_authPasswordSecure", null) ?: "").trim()
+
+            val credentialAttempts = mutableListOf<Pair<String, String>>()
+            if (savedId.isNotEmpty() && savedPass.isNotEmpty()) {
+                val email = if (savedId.contains("@")) savedId else "$savedId@sisbom.com"
+                val secPass = if (savedPass.endsWith("_secure_sisbom")) savedPass else "${savedPass}_secure_sisbom"
+                credentialAttempts.add(email to secPass)
+            }
+            credentialAttempts.add("v304.app@sisbom.com" to "SentinelOne_V304_Auth!2026")
+
+            for ((email, password) in credentialAttempts) {
+                try {
+                    val conn = (URL("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$apiKey")
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 3200
+                        readTimeout = 3200
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    }
+                    val bodyJson = JSONObject()
+                        .put("email", email)
+                        .put("password", password)
+                        .put("returnSecureToken", true)
+                        .toString()
+                    conn.outputStream.use { it.write(bodyJson.toByteArray(Charsets.UTF_8)) }
+                    val code = conn.responseCode
+                    updateClockCalibrationFromServerDate(conn.date)
+                    if (code in 200..299) {
+                        val respText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        conn.disconnect()
+                        val respObj = JSONObject(respText)
+                        val tok = respObj.optString("idToken", "").trim()
+                        val expSec = respObj.optLong("expiresIn", 3600L)
+                        if (tok.isNotEmpty()) {
+                            cachedNativeRestToken = tok
+                            cachedNativeRestTokenApiKey = apiKey
+                            cachedNativeRestTokenExpiresAtMs = System.currentTimeMillis() + (expSec * 1000L)
+                            return tok
+                        }
+                    } else {
+                        conn.disconnect()
+                    }
+                } catch (_: Throwable) {}
+            }
+            return null
+        }
+
+        private fun sendJsonHttpBlocking(
+            urlStr: String,
+            method: String,
+            jsonBody: String,
+            bearerToken: String? = null,
+            timeoutMs: Int = 3200
+        ): Int {
+            var conn: HttpURLConnection? = null
+            return try {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = timeoutMs
+                    readTimeout = timeoutMs
+                    doOutput = true
+                    if (method == "PATCH") {
+                        requestMethod = "POST"
+                        setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                    } else {
+                        requestMethod = method
+                    }
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "application/json")
+                    if (!bearerToken.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer $bearerToken")
+                    }
+                }
+                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                val status = conn.responseCode
+                updateClockCalibrationFromServerDate(conn.date)
+                try {
+                    (if (status in 200..299) conn.inputStream else conn.errorStream)?.close()
+                } catch (_: Throwable) {}
+                status
+            } catch (_: Throwable) {
+                0
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
         }
 
         fun ensureAuthenticatedFirestore(context: Context, onReady: (FirebaseFirestore) -> Unit) {
@@ -4094,72 +4243,192 @@ class MainActivity : ComponentActivity() {
             doorLogIdRaw: String?,
             requestIdToApprove: String?,
             explicitAccurateTs: Long?
-        ) {
+        ): Boolean {
             val appCtx = context.applicationContext
-            val nowMs = if (explicitAccurateTs != null && explicitAccurateTs > 1_700_000_000_000L) {
-                explicitAccurateTs
-            } else {
-                resolveAccurateEpochMsBlocking()
-            }
             val callerName = (callerNameRaw ?: "SENTINEL ONE").trim().ifEmpty { "SENTINEL ONE" }.uppercase(Locale.ROOT)
             val callerReg = (callerRegRaw ?: "").trim()
             val compInt = callerCompRaw?.trim()?.toIntOrNull() ?: 1
+
+            val restCfg = resolveTenantRestConfig(appCtx)
+            var idToken: String? = null
+            if (restCfg != null) {
+                idToken = resolveNativeRestIdTokenBlocking(appCtx, restCfg.second, false)
+            }
+
+            val nowMs = if (explicitAccurateTs != null && explicitAccurateTs > 1_700_000_000_000L && hasCalibratedNetworkClock) {
+                explicitAccurateTs
+            } else if (hasCalibratedNetworkClock) {
+                System.currentTimeMillis() + cachedNetworkClockOffsetMs
+            } else {
+                resolveAccurateEpochMsBlocking()
+            }
             val logId = (doorLogIdRaw ?: "").trim().ifEmpty { "SOL-$nowMs" }
 
-            val latch = java.util.concurrent.CountDownLatch(1)
-            ensureAuthenticatedFirestore(appCtx) { db ->
-                try {
-                    getActiveRtdb(appCtx)?.getReference("hardware/puerta")?.setValue(
-                        mapOf(
-                            "trigger" to true,
-                            "comando" to "ABRIR",
-                            "timestamp" to nowMs,
-                            "solicitante" to callerName
-                        )
-                    )
-                } catch (_: Throwable) {}
+            val anyDelivered = java.util.concurrent.atomic.AtomicBoolean(false)
 
+            // 1. Disparo por WebSocket RTDB si la conexión nativa ya está activa (<35ms)
+            try {
+                initializeDynamicFirebase(appCtx)
+                getActiveRtdb(appCtx)?.getReference("telemetria/porton")?.setValue(
+                    mapOf(
+                        "trigger" to true,
+                        "comando" to "ABRIR",
+                        "idSolicitud" to logId,
+                        "idRegistro" to callerReg,
+                        "solicitante" to callerName,
+                        "compania" to compInt,
+                        "timestamp" to nowMs
+                    )
+                )
+            } catch (_: Throwable) {}
+
+            // 2. Disparo paralelo por HTTPS REST directo (sin cola offline diferida que abra minutos después)
+            if (restCfg != null && !idToken.isNullOrBlank()) {
+                val (projectId, apiKey, rtdbUrl) = restCfg
+                val latch = java.util.concurrent.CountDownLatch(4)
+                val tokenRef = java.util.concurrent.atomic.AtomicReference(idToken)
+
+                val runWith401Retry = { buildReq: (String) -> Int ->
+                    var st = buildReq(tokenRef.get() ?: "")
+                    if (st == 401 || st == 403) {
+                        val fresh = resolveNativeRestIdTokenBlocking(appCtx, apiKey, true)
+                        if (!fresh.isNullOrBlank()) {
+                            tokenRef.set(fresh)
+                            st = buildReq(fresh)
+                        }
+                    }
+                    if (st in 200..299) {
+                        anyDelivered.set(true)
+                    }
+                }
+
+                // Canal 1 REST: RTDB `telemetria/porton`
+                Thread {
+                    try {
+                        if (rtdbUrl.isNotEmpty()) {
+                            val rtdbBody = JSONObject()
+                                .put("trigger", true)
+                                .put("comando", "ABRIR")
+                                .put("idSolicitud", logId)
+                                .put("idRegistro", callerReg)
+                                .put("solicitante", callerName)
+                                .put("compania", compInt)
+                                .put("timestamp", nowMs)
+                                .toString()
+                            runWith401Retry { tok ->
+                                sendJsonHttpBlocking("$rtdbUrl/telemetria/porton.json?auth=$tok", "PUT", rtdbBody, null, 3000)
+                            }
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }.start()
+
+                // Canal 2 REST: Firestore `configuracion/porton`
+                Thread {
+                    try {
+                        val portonUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/(default)/documents/configuracion/porton?updateMask.fieldPaths=comando&updateMask.fieldPaths=idSolicitud&updateMask.fieldPaths=idRegistro&updateMask.fieldPaths=compania&updateMask.fieldPaths=timestamp&updateMask.fieldPaths=autorizadoPor&updateMask.fieldPaths=_metaTimestamp"
+                        val fields = JSONObject()
+                            .put("comando", JSONObject().put("stringValue", "ABRIR"))
+                            .put("idSolicitud", JSONObject().put("stringValue", logId))
+                            .put("idRegistro", JSONObject().put("stringValue", callerReg))
+                            .put("compania", JSONObject().put("integerValue", compInt.toString()))
+                            .put("timestamp", JSONObject().put("integerValue", nowMs.toString()))
+                            .put("autorizadoPor", JSONObject().put("stringValue", callerName))
+                            .put("_metaTimestamp", JSONObject().put("integerValue", nowMs.toString()))
+                        val body = JSONObject().put("fields", fields).toString()
+                        runWith401Retry { tok ->
+                            sendJsonHttpBlocking(portonUrl, "PATCH", body, tok, 3200)
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }.start()
+
+                // Canal 3 REST: Firestore `accesos/central` (SIN temporizador de 3.2s `puerta = false` que colisionaba intentos)
+                Thread {
+                    try {
+                        val centralUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/(default)/documents/accesos/central?updateMask.fieldPaths=puerta&updateMask.fieldPaths=idSolicitudPuerta&updateMask.fieldPaths=timestampPuerta&updateMask.fieldPaths=solicitantePuerta&updateMask.fieldPaths=idRegistroPuerta&updateMask.fieldPaths=companiaPuerta&updateMask.fieldPaths=_metaTimestamp"
+                        val fields = JSONObject()
+                            .put("puerta", JSONObject().put("booleanValue", true))
+                            .put("idSolicitudPuerta", JSONObject().put("stringValue", logId))
+                            .put("timestampPuerta", JSONObject().put("integerValue", nowMs.toString()))
+                            .put("solicitantePuerta", JSONObject().put("stringValue", callerName))
+                            .put("idRegistroPuerta", JSONObject().put("stringValue", callerReg))
+                            .put("companiaPuerta", JSONObject().put("integerValue", compInt.toString()))
+                            .put("_metaTimestamp", JSONObject().put("integerValue", nowMs.toString()))
+                        val body = JSONObject().put("fields", fields).toString()
+                        runWith401Retry { tok ->
+                            sendJsonHttpBlocking(centralUrl, "PATCH", body, tok, 3200)
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }.start()
+
+                // Canal 4 REST: Firestore `solicitudes_puerta`
+                Thread {
+                    try {
+                        if (!requestIdToApprove.isNullOrBlank()) {
+                            val reqId = requestIdToApprove.trim()
+                            val sdfH = SimpleDateFormat("HH:mm", Locale.getDefault())
+                            val approveUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/(default)/documents/solicitudes_puerta/$reqId?updateMask.fieldPaths=estado&updateMask.fieldPaths=autorizadoPorId&updateMask.fieldPaths=autorizadoPorNombre&updateMask.fieldPaths=horaAutorizacion&updateMask.fieldPaths=timestampRespuesta&updateMask.fieldPaths=_metaTimestamp"
+                            val fields = JSONObject()
+                                .put("estado", JSONObject().put("stringValue", "APROBADA"))
+                                .put("autorizadoPorId", JSONObject().put("stringValue", callerReg))
+                                .put("autorizadoPorNombre", JSONObject().put("stringValue", callerName))
+                                .put("horaAutorizacion", JSONObject().put("stringValue", sdfH.format(Date(nowMs))))
+                                .put("timestampRespuesta", JSONObject().put("integerValue", nowMs.toString()))
+                                .put("_metaTimestamp", JSONObject().put("integerValue", nowMs.toString()))
+                            val body = JSONObject().put("fields", fields).toString()
+                            runWith401Retry { tok ->
+                                sendJsonHttpBlocking(approveUrl, "PATCH", body, tok, 3200)
+                            }
+                        } else {
+                            val solUrl = "https://firestore.googleapis.com/v1/projects/$projectId/databases/(default)/documents/solicitudes_puerta/$logId"
+                            val fields = JSONObject()
+                                .put("idSolicitud", JSONObject().put("stringValue", logId))
+                                .put("idRegistro", JSONObject().put("stringValue", callerReg))
+                                .put("nombreBombero", JSONObject().put("stringValue", callerName))
+                                .put("compania", JSONObject().put("integerValue", compInt.toString()))
+                                .put("estado", JSONObject().put("stringValue", "abierta"))
+                                .put("timestamp", JSONObject().put("integerValue", nowMs.toString()))
+                                .put("_metaTimestamp", JSONObject().put("integerValue", nowMs.toString()))
+                            val body = JSONObject().put("fields", fields).toString()
+                            runWith401Retry { tok ->
+                                sendJsonHttpBlocking(solUrl, "PATCH", body, tok, 3200)
+                            }
+                        }
+                    } finally {
+                        latch.countDown()
+                    }
+                }.start()
+
+                latch.await(4000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (anyDelivered.get()) {
+                    return true
+                }
+            }
+
+            // 3. Último respaldo vía SDK autenticado solo si REST no pudo obtener token
+            val sdkLatch = java.util.concurrent.CountDownLatch(1)
+            ensureAuthenticatedFirestore(appCtx) { db ->
                 db.collection("configuracion").document("porton").set(
                     mapOf(
                         "comando" to "ABRIR",
+                        "idSolicitud" to logId,
+                        "idRegistro" to callerReg,
+                        "compania" to compInt,
                         "timestamp" to nowMs,
                         "autorizadoPor" to callerName,
                         "_metaTimestamp" to nowMs
                     ),
                     SetOptions.merge()
                 )
-
-                if (!requestIdToApprove.isNullOrBlank()) {
-                    val sdfH = SimpleDateFormat("HH:mm", Locale.getDefault())
-                    db.collection("solicitudes_puerta").document(requestIdToApprove.trim()).set(
-                        mapOf(
-                            "estado" to "APROBADA",
-                            "autorizadoPorId" to callerReg,
-                            "autorizadoPorNombre" to callerName,
-                            "horaAutorizacion" to sdfH.format(Date(nowMs)),
-                            "timestampRespuesta" to nowMs,
-                            "_metaTimestamp" to nowMs
-                        ),
-                        SetOptions.merge()
-                    )
-                } else {
-                    db.collection("solicitudes_puerta").document(logId).set(
-                        mapOf(
-                            "idSolicitud" to logId,
-                            "idRegistro" to callerReg,
-                            "nombreBombero" to callerName,
-                            "compania" to compInt,
-                            "estado" to "abierta",
-                            "timestamp" to nowMs,
-                            "_metaTimestamp" to nowMs
-                        ),
-                        SetOptions.merge()
-                    )
-                }
-
                 db.collection("accesos").document("central").set(
                     mapOf(
                         "puerta" to true,
+                        "idSolicitudPuerta" to logId,
                         "timestampPuerta" to nowMs,
                         "solicitantePuerta" to callerName,
                         "idRegistroPuerta" to callerReg,
@@ -4167,21 +4436,13 @@ class MainActivity : ComponentActivity() {
                         "_metaTimestamp" to nowMs
                     ),
                     SetOptions.merge()
-                ).addOnCompleteListener {
-                    latch.countDown()
+                ).addOnCompleteListener { task ->
+                    if (task.isSuccessful) anyDelivered.set(true)
+                    sdkLatch.countDown()
                 }
-
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    try {
-                        val resetMs = System.currentTimeMillis() + (if (hasCalibratedNetworkClock) cachedNetworkClockOffsetMs else 0L)
-                        getActiveFirestore(appCtx).collection("accesos").document("central").set(
-                            mapOf("puerta" to false, "_metaTimestamp" to resetMs),
-                            SetOptions.merge()
-                        )
-                    } catch (_: Throwable) {}
-                }, 3200L)
             }
-            latch.await(4500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            sdkLatch.await(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return anyDelivered.get()
         }
 
         fun notifyWebViewStatusChange(newStatus: String, ts: Long) {
@@ -4193,6 +4454,27 @@ class MainActivity : ComponentActivity() {
                         (function() {
                             try {
                                 window.dispatchEvent(new CustomEvent('sentinelNativeStatusChange', { detail: { estado: $safeSt, timestamp: $ts } }));
+                            } catch (e) {}
+                        })();
+                    """.trimIndent()
+                    wv.evaluateJavascript(js, null)
+                } catch (_: Throwable) {}
+            }
+        }
+
+        fun notifyWebViewQuickTilesState(context: Context) {
+            val wv = activeWebView ?: return
+            val appCtx = context.applicationContext
+            wv.post {
+                try {
+                    val statusAdded = SentinelQuickTilesManager.isStatusTileAdded(appCtx)
+                    val gateAdded = SentinelQuickTilesManager.isGateTileAdded(appCtx)
+                    val js = """
+                        (function() {
+                            try {
+                                var payload = { statusTileAdded: $statusAdded, gateTileAdded: $gateAdded, timestamp: Date.now() };
+                                window.__SENTINEL_QUICK_TILES_STATE__ = payload;
+                                window.dispatchEvent(new CustomEvent('sentinelQuickTilesState', { detail: payload }));
                             } catch (e) {}
                         })();
                     """.trimIndent()
@@ -5101,11 +5383,23 @@ class MainActivity : ComponentActivity() {
         applyLauncherAliasForMode(this, initialEcoMode)
         updateTaskRecentsLabel(initialEcoMode)
 
-        val barBgColor = android.graphics.Color.parseColor("#060911")
+        val (barBgColor, initialLightBars) = resolveInitialUserThemeAppearance(this, initialEcoMode)
+        isLightStatusBarIconsDesired = initialLightBars
+        try {
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(barBgColor))
+        } catch (_: Throwable) {}
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            statusBarStyle = if (initialLightBars) {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            },
+            navigationBarStyle = if (initialLightBars) {
+                SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+            } else {
+                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            }
         )
         applyModeWindowChrome(initialEcoMode)
 
@@ -5316,12 +5610,13 @@ class MainActivity : ComponentActivity() {
                 .addPathHandler("/") { path -> resolveLocalAssetResponse(path) }
                 .build()
 
+            val initialWvBgColor = resolveInitialUserThemeAppearance(this, getEcosystemAppMode(this)).first
             val wv = WebView(this).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                setBackgroundColor(android.graphics.Color.parseColor("#060911"))
+                setBackgroundColor(initialWvBgColor)
                 keepScreenOn = true
 
                 // Regla 8 AGENTS.md: Prohibición absoluta del roller de selección de texto y pantalla fija
@@ -6047,6 +6342,17 @@ class MainActivity : ComponentActivity() {
                 val js = """
                     (function() {
                         try {
+                            var hideSbCss = '* { scrollbar-width: none !important; -ms-overflow-style: none !important; } *::-webkit-scrollbar { width: 0px !important; height: 0px !important; display: none !important; background: transparent !important; }';
+                            function ensureNoScrollbarsDoc(docRef) {
+                                if (!docRef || !docRef.head) return;
+                                if (!docRef.getElementById('sentinel-global-no-scrollbars')) {
+                                    var st = docRef.createElement('style');
+                                    st.id = 'sentinel-global-no-scrollbars';
+                                    st.textContent = hideSbCss;
+                                    docRef.head.appendChild(st);
+                                }
+                            }
+                            ensureNoScrollbarsDoc(document);
                             window.__SENTINEL_SAFE_INSETS__ = { top: $topPx, bottom: $botPx };
                             document.documentElement.style.setProperty('--sentinel-safe-top', '${topPx}px');
                             document.documentElement.style.setProperty('--sentinel-safe-bottom', '${botPx}px');
@@ -6055,6 +6361,7 @@ class MainActivity : ComponentActivity() {
                                 try {
                                     var fd = frames[i].contentDocument;
                                     if (fd && fd.documentElement) {
+                                        ensureNoScrollbarsDoc(fd);
                                         fd.documentElement.style.setProperty('--sentinel-safe-top', '${topPx}px');
                                         fd.documentElement.style.setProperty('--sentinel-safe-bottom', '${botPx}px');
                                     }
@@ -6074,11 +6381,64 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var isLightStatusBarIconsDesired: Boolean = false
 
+    private fun resolveInitialUserThemeAppearance(context: Context, ecoMode: String): Pair<Int, Boolean> {
+        try {
+            val normMode = normalizeEcosystemMode(ecoMode)
+            val prefs = context.applicationContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            if (normMode == "ONE") {
+                val hasSession =
+                    !prefs.getString("USER_ID", null).isNullOrBlank() ||
+                    !prefs.getString("WEBSTORAGE_@sentinel_one_v3_user_session", null).isNullOrBlank()
+                val rawPrefs =
+                    prefs.getString("WEBSTORAGE_@sentinel_one_v3_user_prefs", null)
+                        ?: prefs.getString("@sentinel_one_v3_user_prefs", null)
+                if (hasSession && !rawPrefs.isNullOrBlank()) {
+                    val j = JSONObject(rawPrefs)
+                    if (j.optBoolean("isPinkMode", false)) {
+                        return Pair(android.graphics.Color.parseColor("#1D0617"), false)
+                    }
+                    if (!j.optBoolean("isDarkMode", true)) {
+                        return Pair(android.graphics.Color.parseColor("#F8FAFC"), true)
+                    }
+                }
+            } else if (normMode == "SOS") {
+                val hasSosSession =
+                    !prefs.getString("WEBSTORAGE_sentinel_sos_v3_user_session", null).isNullOrBlank()
+                val sosTheme =
+                    (prefs.getString("WEBSTORAGE_sentinel_sos_theme_mode", null) ?: "dark").trim().lowercase(Locale.ROOT)
+                if (hasSosSession) {
+                    if (sosTheme == "pink") {
+                        return Pair(android.graphics.Color.parseColor("#1D0617"), false)
+                    }
+                    if (sosTheme == "light") {
+                        return Pair(android.graphics.Color.parseColor("#F8FAFC"), true)
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        return Pair(android.graphics.Color.parseColor("#060911"), false)
+    }
+
     fun setSystemBarsLightAppearance(isLightBackground: Boolean) {
         isLightStatusBarIconsDesired = isLightBackground
         runOnUiThread {
             try {
-                applyModeWindowChrome(getEcosystemAppMode(this))
+                val ecoMode = getEcosystemAppMode(this)
+                val normMode = normalizeEcosystemMode(ecoMode)
+                if (normMode == "ONE" || normMode == "SOS") {
+                    val nextBg = if (isLightBackground) {
+                        android.graphics.Color.parseColor("#F8FAFC")
+                    } else {
+                        val (resolvedBg, _) = resolveInitialUserThemeAppearance(this, ecoMode)
+                        resolvedBg
+                    }
+                    try {
+                        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(nextBg))
+                    } catch (_: Throwable) {}
+                    rootContainerRef?.setBackgroundColor(nextBg)
+                    activeWebView?.setBackgroundColor(nextBg)
+                }
+                applyModeWindowChrome(ecoMode)
             } catch (_: Exception) {}
         }
     }
@@ -7209,6 +7569,11 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 SentinelQuickTilesManager.requestAddGateTile(this@MainActivity)
             }
+        }
+
+        @JavascriptInterface
+        fun getQuickTilesAddedStateJson(): String {
+            return SentinelQuickTilesManager.getQuickTilesAddedStateJson(context)
         }
 
         @JavascriptInterface

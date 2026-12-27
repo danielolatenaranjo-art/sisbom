@@ -11,7 +11,7 @@ import {
   Easing
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Check, X } from 'lucide-react-native';
+import { Check, X, Crosshair, ChevronRight } from 'lucide-react-native';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { normalizeEvacuarMap } from '../../shared/sentinelCore';
@@ -113,13 +113,19 @@ export const TacticalDispatchMap = ({
   hasDeclined = false,
   is08 = false,
   isFullScreen = false,
+  sciAssignment = null,
+  showSciTitleBar = false,
+  isSciActive = false,
+  sciCiLabel = '',
+  maydayActive = false,
+  onPressSciTitleBar = null,
   onAsistir = () => {},
   onNoAsistir = () => {},
   onCancelarAsistencia = null
 }) => {
   const { cuartelLat = -34.637373, cuartelLng = -71.125741, comuna = '', region = '' } = useLicenseStore();
   const { isDarkMode: isDark = true, isPinkMode = false } = useAuthStore();
-  const [, setNowTick] = useState(Date.now());
+  const [nowTick, setNowTick] = useState(Date.now());
   const [geocodedCoords, setGeocodedCoords] = useState(null);
   const [headerHeightPx, setHeaderHeightPx] = useState(106);
 
@@ -132,9 +138,10 @@ export const TacticalDispatchMap = ({
   const actionSwitchAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    const timer = setInterval(() => setNowTick(Date.now()), 10000);
+    const intervalMs = sciAssignment?.myEra?.endsAt ? 1000 : 10000;
+    const timer = setInterval(() => setNowTick(Date.now()), intervalMs);
     return () => clearInterval(timer);
-  }, []);
+  }, [Boolean(sciAssignment?.myEra?.endsAt)]);
 
   useEffect(() => {
     if (isButtonsVisible) {
@@ -532,47 +539,140 @@ export const TacticalDispatchMap = ({
         ? '#7F1D1D'
         : 'rgba(239, 68, 68, 0.5)';
 
-  const rbProps = rbCardProps(cardIndex);
+  const rbProps = rbCardProps(cardIndex, { overflowVisible: true });
 
   return (
     <View
       dataSet={rbProps.dataSet}
-      style={[
-        styles.cardContainer,
-        {
-          backgroundColor: isPinkMode
-            ? 'rgba(58, 12, 42, 0.64)'
-            : isDark
-              ? 'rgba(14, 18, 30, 0.62)'
-              : 'rgba(255, 255, 255, 0.78)',
-          borderColor: !hora67 ? 'transparent' : cardBorderColor,
-          borderWidth: !hora67 ? 0 : 1
-        },
-        rbProps.webStyle
-      ]}
+      style={[styles.cardOuterShell, rbProps.webStyle]}
     >
-      {/* BORDE LUMINOSO EN TIEMPO REAL + STARBORDER REACT BITS MIENTRAS LA EMERGENCIA ESTÁ ACTIVA */}
-      {!hora67 ? (
-        <>
-          <GeminiLiveRing
-            variant={hasAssisted ? 'telemetry' : 'emergency'}
-            borderRadius={20}
-            flushInside
-          />
-          <StarBorder
-            active={true}
-            primaryColor={hasAssisted ? '#10B981' : '#EF4444'}
-            secondaryColor={hasAssisted ? '#38BDF8' : '#FDE047'}
-            borderRadius={20}
-          />
-        </>
-      ) : null}
+      <View
+        style={[
+          styles.cardContainer,
+          {
+            backgroundColor: isPinkMode
+              ? 'rgba(58, 12, 42, 0.64)'
+              : isDark
+                ? 'rgba(14, 18, 30, 0.62)'
+                : 'rgba(255, 255, 255, 0.78)',
+            borderColor: !hora67 ? 'transparent' : cardBorderColor,
+            borderWidth: !hora67 ? 0 : 1
+          }
+        ]}
+      >
+        {/* ENCABEZADO-BOTÓN "ACTIVAR SCI" INCLUIDO DENTRO DEL CONTORNO ROJO GIRATORIO DEL DESPACHO */}
+        {showSciTitleBar && typeof onPressSciTitleBar === 'function' ? (
+          <TouchableOpacity
+            activeOpacity={0.82}
+            onPress={(e) => {
+              triggerClickSpark(e, isSciActive ? '#10B981' : '#EF4444');
+              onPressSciTitleBar();
+            }}
+            style={[
+              styles.sciTitleHeaderBtn,
+              maydayActive
+                ? {
+                    backgroundColor: '#DC2626',
+                    borderBottomColor: 'rgba(253, 224, 71, 0.75)'
+                  }
+                : isSciActive
+                  ? {
+                      backgroundColor: isDark
+                        ? 'rgba(6, 78, 59, 0.84)'
+                        : 'rgba(209, 250, 229, 0.90)',
+                      borderBottomColor: isDark
+                        ? 'rgba(52, 211, 153, 0.42)'
+                        : 'rgba(16, 185, 129, 0.40)'
+                    }
+                  : isPinkMode
+                    ? {
+                        backgroundColor: 'rgba(88, 18, 62, 0.84)',
+                        borderBottomColor: 'rgba(244, 114, 182, 0.36)'
+                      }
+                    : isDark
+                      ? {
+                          backgroundColor: 'rgba(20, 14, 24, 0.84)',
+                          borderBottomColor: 'rgba(239, 68, 68, 0.32)'
+                        }
+                      : {
+                          backgroundColor: 'rgba(254, 242, 242, 0.90)',
+                          borderBottomColor: 'rgba(239, 68, 68, 0.26)'
+                        }
+            ]}
+          >
+            <View style={styles.sciTitleHeaderLeft}>
+              <Crosshair
+                size={15}
+                strokeWidth={2.6}
+                color={
+                  maydayActive
+                    ? '#FFFFFF'
+                    : isSciActive
+                      ? isDark
+                        ? '#34D399'
+                        : '#047857'
+                      : isPinkMode
+                        ? '#F472B6'
+                        : isDark
+                          ? '#F87171'
+                          : '#DC2626'
+                }
+              />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.sciTitleHeaderText,
+                  {
+                    color: maydayActive
+                      ? '#FFFFFF'
+                      : isSciActive
+                        ? isDark
+                          ? '#ECFDF5'
+                          : '#064E3B'
+                        : isPinkMode
+                          ? '#FDF2F8'
+                          : isDark
+                            ? '#FEF2F2'
+                            : '#991B1B'
+                  }
+                ]}
+              >
+                {maydayActive
+                  ? '🆘 MAYDAY ACTIVO • INGRESAR A SCI'
+                  : isSciActive
+                    ? sciCiLabel
+                      ? `SCI ACTIVO • CI: ${sciCiLabel}`
+                      : 'SCI ACTIVO • INGRESAR'
+                    : 'ACTIVAR SCI'}
+              </Text>
+            </View>
 
-      {/* LAYER 0: MAP AS THE IMMERSIVE BACKGROUND CANVAS (Idéntico a DispatchItemCard en TabScreens.kt) */}
-      {renderMapWithPendingGlassOverlay()}
+            <ChevronRight
+              size={16}
+              strokeWidth={2.7}
+              color={
+                maydayActive
+                  ? '#FFFFFF'
+                  : isSciActive
+                    ? isDark
+                      ? '#6EE7B7'
+                      : '#047857'
+                    : isPinkMode
+                      ? '#F9A8D4'
+                      : isDark
+                        ? '#FCA5A5'
+                        : '#DC2626'
+              }
+            />
+          </TouchableOpacity>
+        ) : null}
 
-      {/* LAYER 1: CONTENT WITH TOP & BOTTOM GRADIENT OVERLAYS (Idéntico a TabScreens.kt líneas 386-821) */}
-      <View style={styles.contentColumn}>
+      <View style={styles.dispatchBodyWrapper}>
+        {/* LAYER 0: MAP AS THE IMMERSIVE BACKGROUND CANVAS (Idéntico a DispatchItemCard en TabScreens.kt) */}
+        {renderMapWithPendingGlassOverlay()}
+
+        {/* LAYER 1: CONTENT WITH TOP & BOTTOM GRADIENT OVERLAYS (Idéntico a TabScreens.kt líneas 386-821) */}
+        <View style={styles.contentColumn}>
         {/* TOP HEADER: Gradient fading downwards into transparency over the map */}
         <LinearGradient
           onLayout={(e) => {
@@ -703,6 +803,127 @@ export const TacticalDispatchMap = ({
             )}
           </View>
 
+          {/* 1B. ASIGNACIÓN TÁCTICA SCI EN VIVO PARA EL BOMBERO (SECTOR / TAREA DE UNIDAD / AIRE ERA / MAYDAY) */}
+          {sciAssignment?.sciActive &&
+          (sciAssignment.maydayActive ||
+            sciAssignment.mySector ||
+            sciAssignment.myUnitSide ||
+            sciAssignment.myUnitInstruction ||
+            sciAssignment.myEra?.endsAt) ? (
+            <View style={{ marginTop: 10, gap: 6 }}>
+              {sciAssignment.maydayActive ? (
+                <View
+                  style={{
+                    backgroundColor: 'rgba(220, 38, 38, 0.92)',
+                    borderWidth: 1.5,
+                    borderColor: '#FDE047',
+                    borderRadius: 12,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8
+                  }}
+                >
+                  <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '900' }}>
+                    🆘 ¡MAYDAY ACTIVO EN SECTOR {sciAssignment.maydayState?.sector || 'INTERIOR'}!
+                  </Text>
+                  {sciAssignment.maydayState?.bomberoLabel ? (
+                    <Text style={{ color: '#FEF08A', fontSize: 10.5, fontWeight: '800', marginTop: 1 }}>
+                      {sciAssignment.maydayState.bomberoLabel} — {sciAssignment.maydayState.motivo || 'Equipo RIT en acción'}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+
+              {sciAssignment.mySector || sciAssignment.myUnitSide || sciAssignment.myUnitInstruction ? (
+                <View
+                  style={{
+                    backgroundColor: isDark ? 'rgba(6, 78, 59, 0.55)' : '#ECFDF5',
+                    borderWidth: 1,
+                    borderColor: isDark ? 'rgba(52, 211, 153, 0.55)' : '#6EE7B7',
+                    borderRadius: 12,
+                    paddingHorizontal: 10,
+                    paddingVertical: 8
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: isDark ? '#6EE7B7' : '#065F46',
+                      fontSize: 9.5,
+                      fontWeight: '900',
+                      letterSpacing: 0.5
+                    }}
+                  >
+                    🧭 TU ASIGNACIÓN SCI{sciAssignment.ciLabel ? ` • CI: ${sciAssignment.ciLabel}` : ''}
+                  </Text>
+                  <Text
+                    style={{
+                      color: isDark ? '#FFFFFF' : '#064E3B',
+                      fontSize: 12,
+                      fontWeight: '900',
+                      marginTop: 2
+                    }}
+                  >
+                    {sciAssignment.mySector
+                      ? `SECTOR ${sciAssignment.mySector}`
+                      : sciAssignment.myUnitSide
+                        ? `${sciAssignment.myUnitId ? `${sciAssignment.myUnitId} • ` : ''}LADO ${sciAssignment.myUnitSide}`
+                        : sciAssignment.myUnitId || 'EN TERRENO'}
+                    {sciAssignment.myUnitInstruction ? ` — ${sciAssignment.myUnitInstruction}` : ''}
+                  </Text>
+                </View>
+              ) : null}
+
+              {sciAssignment.myEra?.endsAt
+                ? (() => {
+                    const remSec = Math.max(
+                      0,
+                      Math.ceil((Number(sciAssignment.myEra.endsAt) - nowTick) / 1000)
+                    );
+                    const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+                    const ss = String(remSec % 60).padStart(2, '0');
+                    const isCrit = remSec <= 300;
+                    return (
+                      <View
+                        style={{
+                          backgroundColor: isCrit
+                            ? 'rgba(185, 28, 28, 0.88)'
+                            : isDark
+                              ? 'rgba(8, 51, 68, 0.68)'
+                              : '#E0F2FE',
+                          borderWidth: 1,
+                          borderColor: isCrit ? '#FDE047' : '#38BDF8',
+                          borderRadius: 12,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'space-between'
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: isCrit ? '#FFFFFF' : isDark ? '#BAE6FD' : '#0C4A6E',
+                            fontSize: 10.5,
+                            fontWeight: '900'
+                          }}
+                        >
+                          {isCrit ? '🚨 RESERVA CRÍTICA DE AIRE ERA' : '🫁 TU AIRE ERA RESTANTE'}
+                        </Text>
+                        <Text
+                          style={{
+                            color: isCrit ? '#FEF08A' : isDark ? '#FFFFFF' : '#0369A1',
+                            fontSize: 13.5,
+                            fontWeight: '900'
+                          }}
+                        >
+                          {mm}:{ss}
+                        </Text>
+                      </View>
+                    );
+                  })()
+                : null}
+            </View>
+          ) : null}
+
           {/* 2. PRE-INFORME (Debajo de unidades despachadas, igual a TabScreens.kt líneas 608-641) */}
           {hasPreinforme ? (
             <View
@@ -801,11 +1022,23 @@ export const TacticalDispatchMap = ({
           ) : null}
         </LinearGradient>
       </View>
+      </View>
+      </View>
+
+      {/* CONTORNO ROJO GIRATORIO + HALO QUE MANCHA TODO EL CONTORNO (ENVOLVIENDO TAMBIÉN EL TÍTULO DE SCI) */}
+      {!hora67 ? <GeminiLiveRing variant="dispatch-red" borderRadius={20} /> : null}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
+  cardOuterShell: {
+    width: '100%',
+    borderRadius: 20,
+    position: 'relative',
+    overflow: 'visible',
+    marginVertical: 2
+  },
   cardContainer: {
     width: '100%',
     borderRadius: 20,
@@ -813,6 +1046,7 @@ const styles = StyleSheet.create({
     position: 'relative',
     borderWidth: 1,
     marginBottom: 0,
+    zIndex: 2,
     ...(Platform.OS === 'web'
       ? {
           backdropFilter: 'blur(16px) saturate(165%)',
@@ -825,6 +1059,36 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     width: '100%',
     height: '100%'
+  },
+  dispatchBodyWrapper: {
+    position: 'relative',
+    width: '100%'
+  },
+  sciTitleHeaderBtn: {
+    width: '100%',
+    minHeight: 42,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 15
+  },
+  sciTitleHeaderLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingLeft: 16,
+    paddingRight: 6
+  },
+  sciTitleHeaderText: {
+    fontSize: 11.5,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase'
   },
   iframe: {
     width: '100%',

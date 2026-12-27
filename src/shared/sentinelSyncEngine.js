@@ -53,6 +53,7 @@ const sanitizeRtdbKey = (val = '') =>
     .replace(/[.#$/[\]]/g, '_');
 
 export const SENTINEL_RTDB_PATHS = {
+  porton: 'telemetria/porton',
   vehiclesRoot: 'telemetria/vehiculos',
   vehicle: (idCarro) => `telemetria/vehiculos/${sanitizeRtdbKey(String(idCarro || '').toUpperCase())}`,
   monitorsRoot: 'telemetria/monitores',
@@ -1343,11 +1344,11 @@ export async function requestSentinelLinkOutboundCall(
 export async function acknowledgeSosReportReviewCrossSystem(
   db,
   reportsOrIds,
-  { atendidoPor = 'OPERADOR CENTRAL' } = {}
+  { atendidoPor = 'OPERADOR CENTRAL', centralDb = null } = {}
 ) {
-  if (!db) return { ok: false, updatedIds: [] };
+  if (!db && !centralDb) return { ok: false, updatedIds: [] };
   const rawList = Array.isArray(reportsOrIds) ? reportsOrIds : [reportsOrIds];
-  const targetIds = [];
+  const targetEntries = [];
   const seen = new Set();
 
   for (const item of rawList) {
@@ -1358,39 +1359,60 @@ export async function acknowledgeSosReportReviewCrossSystem(
       const id = String(item.idReporte || item.id || '').trim();
       if (id && !seen.has(id)) {
         seen.add(id);
-        targetIds.push(id);
+        targetEntries.push({
+          idReporte: id,
+          esRoaming: Boolean(item.esRoaming),
+          licenciaDestino: String(item.licenciaDestino || '').trim().toUpperCase()
+        });
       }
     } else {
       const id = String(item).trim();
       if (id && !seen.has(id)) {
         seen.add(id);
-        targetIds.push(id);
+        targetEntries.push({ idReporte: id, esRoaming: false, licenciaDestino: '' });
       }
     }
   }
 
-  if (targetIds.length === 0) {
+  if (targetEntries.length === 0) {
     return { ok: true, updatedIds: [] };
   }
 
   const nowMs = Date.now();
   const opUpper = String(atendidoPor || 'OPERADOR CENTRAL').trim().toUpperCase();
+  const patchPayload = {
+    estado: 'EN_ATENCION',
+    atendidoPor: opUpper,
+    atendidoAt: nowMs
+  };
 
-  await Promise.all(
-    targetIds.map((idReporte) =>
-      setDoc(
-        doc(db, 'sos_reportes', idReporte),
-        {
-          estado: 'EN_ATENCION',
-          atendidoPor: opUpper,
-          atendidoAt: nowMs
-        },
-        { merge: true }
-      ).catch(() => {})
-    )
-  );
+  const tasks = [];
+  for (const entry of targetEntries) {
+    if (db) {
+      tasks.push(
+        setDoc(doc(db, 'sos_reportes', entry.idReporte), patchPayload, { merge: true }).catch(() => {})
+      );
+    }
+    if (centralDb && entry.esRoaming && entry.licenciaDestino) {
+      tasks.push(
+        setDoc(
+          doc(
+            centralDb,
+            'saas_clientes',
+            entry.licenciaDestino,
+            'sos_roaming_reportes',
+            entry.idReporte
+          ),
+          patchPayload,
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  }
 
-  return { ok: true, updatedIds: targetIds };
+  await Promise.all(tasks);
+
+  return { ok: true, updatedIds: targetEntries.map((e) => e.idReporte) };
 }
 
 /**

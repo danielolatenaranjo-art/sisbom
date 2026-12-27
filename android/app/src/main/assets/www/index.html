@@ -55,7 +55,7 @@
         overflow: hidden !important;
         overscroll-behavior: none !important;
         touch-action: pan-y !important;
-        background-color: #060911 !important;
+        background-color: var(--sentinel-boot-bg, #060911) !important;
       }
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
@@ -78,6 +78,18 @@
          Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
+      try {
+        var p = String((window.location && window.location.pathname) || '');
+        if (!//(nav|med|crew|sos)//i.test(p) && window.localStorage) {
+          var uSess = window.localStorage.getItem('@sentinel_one_v3_user_session');
+          var uPrefs = window.localStorage.getItem('@sentinel_one_v3_user_prefs');
+          if (uSess && uPrefs) {
+            var pr = JSON.parse(uPrefs);
+            var bg = pr && pr.isPinkMode ? '#1D0617' : (pr && pr.isDarkMode === false ? '#F8FAFC' : '#060911');
+            document.documentElement.style.setProperty('--sentinel-boot-bg', bg);
+          }
+        }
+      } catch (e) {}
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
       document.addEventListener('selectstart', function(e) {
         var tag = e.target && e.target.tagName;
@@ -91,6 +103,6 @@
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
-  <script src="/expo_bundle/static/js/web/index-e18398bc2b056d989f466edc9daaac8f.js" defer></script>
+  <script src="/expo_bundle/static/js/web/index-6361f12800be4f1e060dc450f561d4a9.js" defer></script>
 </body>
 </html>

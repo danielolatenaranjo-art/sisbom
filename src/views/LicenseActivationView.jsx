@@ -171,7 +171,12 @@ export const LicenseActivationView = ({
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
+      >
         {/* Tarjeta Unificada #login-box (Sin título ni subtítulo en Paso 1; oculta backdrop-filter mientras corre el video intro) */}
         <View
           dataSet={introMode && clampedReveal < 0.05 ? undefined : { rbCard: '1' }}

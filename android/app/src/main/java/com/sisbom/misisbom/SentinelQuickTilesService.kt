@@ -30,6 +30,71 @@ import java.util.concurrent.TimeUnit
 
 object SentinelQuickTilesManager {
 
+    const val PREF_QS_STATUS_TILE_ADDED = "QS_STATUS_TILE_ADDED"
+    const val PREF_QS_GATE_TILE_ADDED = "QS_GATE_TILE_ADDED"
+
+    fun isStatusTileAdded(context: Context): Boolean {
+        return try {
+            val appCtx = context.applicationContext
+            repairSisBomPrefsTypes(appCtx)
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            prefs.safePrefBool(PREF_QS_STATUS_TILE_ADDED, false)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isGateTileAdded(context: Context): Boolean {
+        return try {
+            val appCtx = context.applicationContext
+            if (!isUserAuthorizedForGate(appCtx)) return false
+            repairSisBomPrefsTypes(appCtx)
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            prefs.safePrefBool(PREF_QS_GATE_TILE_ADDED, false)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun markStatusTileAdded(context: Context, added: Boolean) {
+        try {
+            val appCtx = context.applicationContext
+            repairSisBomPrefsTypes(appCtx)
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val prev = prefs.safePrefBool(PREF_QS_STATUS_TILE_ADDED, false)
+            if (prev != added) {
+                prefs.edit().putBoolean(PREF_QS_STATUS_TILE_ADDED, added).commit()
+            }
+            MainActivity.notifyWebViewQuickTilesState(appCtx)
+        } catch (_: Throwable) {}
+    }
+
+    fun markGateTileAdded(context: Context, added: Boolean) {
+        try {
+            val appCtx = context.applicationContext
+            repairSisBomPrefsTypes(appCtx)
+            val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val prev = prefs.safePrefBool(PREF_QS_GATE_TILE_ADDED, false)
+            if (prev != added) {
+                prefs.edit().putBoolean(PREF_QS_GATE_TILE_ADDED, added).commit()
+            }
+            MainActivity.notifyWebViewQuickTilesState(appCtx)
+        } catch (_: Throwable) {}
+    }
+
+    fun getQuickTilesAddedStateJson(context: Context): String {
+        val appCtx = context.applicationContext
+        syncQuickTileComponents(appCtx)
+        return try {
+            JSONObject().apply {
+                put("statusTileAdded", isStatusTileAdded(appCtx))
+                put("gateTileAdded", isGateTileAdded(appCtx))
+            }.toString()
+        } catch (_: Throwable) {
+            "{\"statusTileAdded\":false,\"gateTileAdded\":false}"
+        }
+    }
+
     fun parseFlexibleDoorFlag(raw: Any?): Boolean {
         return when (raw) {
             is Boolean -> raw
@@ -145,6 +210,13 @@ object SentinelQuickTilesManager {
                     PackageManager.DONT_KILL_APP
                 )
             }
+            if (!canGate) {
+                val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                if (prefs.safePrefBool(PREF_QS_GATE_TILE_ADDED, false)) {
+                    prefs.edit().putBoolean(PREF_QS_GATE_TILE_ADDED, false).apply()
+                    MainActivity.notifyWebViewQuickTilesState(appCtx)
+                }
+            }
 
             if (modeIsOne) {
                 try {
@@ -245,7 +317,8 @@ object SentinelQuickTilesManager {
             context = context,
             comp = comp,
             label = "SENTINEL 0-9 / 0-8",
-            icon = buildStatusActionBadgeIcon("09")
+            icon = buildStatusActionBadgeIcon("09"),
+            onConfirmedAdded = { markStatusTileAdded(appCtx, true) }
         )
     }
 
@@ -261,7 +334,8 @@ object SentinelQuickTilesManager {
             context = context,
             comp = comp,
             label = "Abrir Portón Cuartel",
-            icon = Icon.createWithResource(appCtx, R.drawable.ic_qs_gate_closed)
+            icon = Icon.createWithResource(appCtx, R.drawable.ic_qs_gate_closed),
+            onConfirmedAdded = { markGateTileAdded(appCtx, true) }
         )
     }
 
@@ -269,7 +343,8 @@ object SentinelQuickTilesManager {
         context: Context,
         comp: ComponentName,
         label: String,
-        icon: Icon
+        icon: Icon,
+        onConfirmedAdded: () -> Unit
     ) {
         val appCtx = context.applicationContext
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -283,10 +358,14 @@ object SentinelQuickTilesManager {
                         context.mainExecutor
                     ) { resultCode ->
                         when (resultCode) {
-                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> {
+                                onConfirmedAdded()
                                 showMainToast(appCtx, "Botón '$label' agregado al Centro de Control.")
-                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                            }
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                                onConfirmedAdded()
                                 showMainToast(appCtx, "El botón '$label' ya está en tu Centro de Control.")
+                            }
                             StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED ->
                                 Unit
                             else ->
@@ -324,13 +403,20 @@ class SentinelStatusTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
+        SentinelQuickTilesManager.markStatusTileAdded(applicationContext, true)
         refreshTileFromLocalPrefs()
         syncLiveStatusFromFirestoreAsync()
     }
 
     override fun onTileAdded() {
         super.onTileAdded()
+        SentinelQuickTilesManager.markStatusTileAdded(applicationContext, true)
         refreshTileFromLocalPrefs()
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        SentinelQuickTilesManager.markStatusTileAdded(applicationContext, false)
     }
 
     private fun refreshTileFromLocalPrefs() {
@@ -443,6 +529,7 @@ class SentinelStatusTileService : TileService() {
     override fun onClick() {
         super.onClick()
         val appCtx = applicationContext
+        SentinelQuickTilesManager.markStatusTileAdded(appCtx, true)
         repairSisBomPrefsTypes(appCtx)
         val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
         val mode = MainActivity.getEcosystemAppMode(appCtx)
@@ -590,46 +677,43 @@ class SentinelStatusTileService : TileService() {
  * Quick Settings Tile 2 (EXCLUSIVO para bomberos habilitados para abrir portón):
  * - Si el usuario NO está autorizado, el servicio permanece deshabilitado (`COMPONENT_ENABLED_STATE_DISABLED`)
  *   para que ni siquiera aparezca en la lista de botones de Android.
- * - Exige pantalla desbloqueada (`unlockAndRun`) + confirmación de 2 toques en 4.5s anti-toque accidental.
+ * - Exige pantalla desbloqueada (`unlockAndRun`) y ejecuta la apertura directa en 1 solo toque con enfriamiento anti-rebote.
  */
 class SentinelGateTileService : TileService() {
 
     private enum class GateVisualState {
         IDLE,
-        ARMED,
         OPENING,
         OPENED
     }
 
     private val uiHandler = Handler(Looper.getMainLooper())
     @Volatile
-    private var armedUntilMs: Long = 0L
-    @Volatile
     private var visualState: GateVisualState = GateVisualState.IDLE
-
-    private val disarmRunnable = Runnable {
-        armedUntilMs = 0L
-        if (visualState == GateVisualState.ARMED) {
-            visualState = GateVisualState.IDLE
-            renderGateTile()
-        }
-    }
 
     override fun onStartListening() {
         super.onStartListening()
-        if (armedUntilMs <= System.currentTimeMillis() && visualState == GateVisualState.ARMED) {
-            visualState = GateVisualState.IDLE
+        if (SentinelQuickTilesManager.isUserAuthorizedForGate(applicationContext)) {
+            SentinelQuickTilesManager.markGateTileAdded(applicationContext, true)
         }
         renderGateTile()
     }
 
+    override fun onTileAdded() {
+        super.onTileAdded()
+        if (SentinelQuickTilesManager.isUserAuthorizedForGate(applicationContext)) {
+            SentinelQuickTilesManager.markGateTileAdded(applicationContext, true)
+        }
+        renderGateTile()
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        SentinelQuickTilesManager.markGateTileAdded(applicationContext, false)
+    }
+
     override fun onStopListening() {
         super.onStopListening()
-        uiHandler.removeCallbacks(disarmRunnable)
-        if (visualState == GateVisualState.ARMED) {
-            armedUntilMs = 0L
-            visualState = GateVisualState.IDLE
-        }
     }
 
     private fun renderGateTile() {
@@ -651,13 +735,7 @@ class SentinelGateTileService : TileService() {
                 tile.state = Tile.STATE_INACTIVE
                 tile.icon = Icon.createWithResource(appCtx, R.drawable.ic_qs_gate_closed)
                 tile.label = "Abrir Portón"
-                setTileSubtitle(tile, "Tocar 2 veces")
-            }
-            GateVisualState.ARMED -> {
-                tile.state = Tile.STATE_ACTIVE
-                tile.icon = Icon.createWithResource(appCtx, R.drawable.ic_qs_gate_open)
-                tile.label = "¿Abrir Portón?"
-                setTileSubtitle(tile, "Toque para confirmar")
+                setTileSubtitle(tile, "Toque para abrir")
             }
             GateVisualState.OPENING -> {
                 tile.state = Tile.STATE_ACTIVE
@@ -704,23 +782,9 @@ class SentinelGateTileService : TileService() {
             return
         }
 
-        val now = System.currentTimeMillis()
-        if (visualState != GateVisualState.ARMED || now > armedUntilMs) {
-            // 1er toque: armar confirmación por 4.5 segundos
-            visualState = GateVisualState.ARMED
-            armedUntilMs = now + 4500L
-            SentinelQuickTilesManager.vibratePattern(appCtx, longArrayOf(40L))
-            renderGateTile()
-            uiHandler.removeCallbacks(disarmRunnable)
-            uiHandler.postDelayed(disarmRunnable, 4500L)
-            return
-        }
-
-        // 2º toque confirmado: ejecutar apertura autenticada hacia SENTINEL CAD / ESP32
-        uiHandler.removeCallbacks(disarmRunnable)
-        armedUntilMs = 0L
+        // Apertura inmediata en 1 toque hacia SENTINEL CAD / ESP32 (sin demora previa de lectura)
         visualState = GateVisualState.OPENING
-        SentinelQuickTilesManager.vibratePattern(appCtx, longArrayOf(0L, 50L, 60L, 85L))
+        SentinelQuickTilesManager.vibratePattern(appCtx, longArrayOf(0L, 50L))
         renderGateTile()
 
         val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
@@ -731,10 +795,44 @@ class SentinelGateTileService : TileService() {
 
         Thread {
             try {
-                // Re-verificar permiso en servidor si hay documento disponible antes de abrir
-                var stillAllowed = SentinelQuickTilesManager.isUserAuthorizedForGate(appCtx)
-                if (stillAllowed && userId.isNotEmpty()) {
-                    val permLatch = CountDownLatch(1)
+                val accurateTs = MainActivity.resolveAccurateEpochMsBlocking()
+                val logId = "SOL-$accurateTs"
+                val delivered = MainActivity.executeAuthenticatedDoorOpenBlocking(
+                    appCtx,
+                    shortCaller,
+                    userId,
+                    compania,
+                    logId,
+                    null,
+                    accurateTs
+                )
+
+                uiHandler.post {
+                    if (delivered) {
+                        visualState = GateVisualState.OPENED
+                        SentinelQuickTilesManager.vibratePattern(appCtx, longArrayOf(0L, 45L, 55L, 80L))
+                        renderGateTile()
+                        SentinelQuickTilesManager.showMainToast(
+                            appCtx,
+                            "Portón del cuartel: orden de apertura enviada."
+                        )
+                        uiHandler.postDelayed({
+                            visualState = GateVisualState.IDLE
+                            renderGateTile()
+                        }, 2400L)
+                    } else {
+                        visualState = GateVisualState.IDLE
+                        SentinelQuickTilesManager.vibratePattern(appCtx, longArrayOf(0L, 70L, 50L, 70L))
+                        renderGateTile()
+                        SentinelQuickTilesManager.showMainToast(
+                            appCtx,
+                            "Sin conexión para enviar la apertura de portón."
+                        )
+                    }
+                }
+
+                // Sincronizar permiso en segundo plano sin retrasar el pulso de apertura
+                if (userId.isNotEmpty()) {
                     MainActivity.ensureAuthenticatedFirestore(appCtx) { db ->
                         db.collection("personal").document(userId).get()
                             .addOnSuccessListener { doc ->
@@ -746,57 +844,18 @@ class SentinelGateTileService : TileService() {
                                     val isAdmin = doc.safeBool("modoAdmin") || doc.safeBool("ModoAdmin")
                                     val isCentralTurn = prefs.safePrefBool("IS_CENTRAL_ACTIVE", false)
                                     val isCmd = SentinelQuickTilesManager.isCommanderFromPrefsOrFields(idRad, cargo, isAdmin)
+                                    val allowedNow = isActivo && (hasPuerta || isCmd || isCentralTurn)
                                     prefs.edit()
                                         .putBoolean("USER_PUERTA_PERM", hasPuerta)
                                         .putBoolean("USER_MODO_ADMIN", isAdmin)
+                                        .putBoolean("USER_CAN_OPEN_DOOR_EFFECTIVE", allowedNow)
                                         .apply()
-                                    stillAllowed = isActivo && (hasPuerta || isCmd || isCentralTurn)
+                                    if (!allowedNow) {
+                                        SentinelQuickTilesManager.syncQuickTileComponents(appCtx)
+                                    }
                                 }
-                                permLatch.countDown()
-                            }
-                            .addOnFailureListener {
-                                permLatch.countDown()
                             }
                     }
-                    permLatch.await(2200, TimeUnit.MILLISECONDS)
-                }
-
-                if (!stillAllowed) {
-                    prefs.edit().putBoolean("USER_CAN_OPEN_DOOR_EFFECTIVE", false).apply()
-                    uiHandler.post {
-                        visualState = GateVisualState.IDLE
-                        SentinelQuickTilesManager.showMainToast(
-                            appCtx,
-                            "Permiso de apertura de portón no habilitado."
-                        )
-                        renderGateTile()
-                    }
-                    return@Thread
-                }
-
-                val accurateTs = MainActivity.resolveAccurateEpochMsBlocking()
-                val logId = "SOL-$accurateTs"
-                MainActivity.executeAuthenticatedDoorOpenBlocking(
-                    appCtx,
-                    shortCaller,
-                    userId,
-                    compania,
-                    logId,
-                    null,
-                    accurateTs
-                )
-
-                uiHandler.post {
-                    visualState = GateVisualState.OPENED
-                    renderGateTile()
-                    SentinelQuickTilesManager.showMainToast(
-                        appCtx,
-                        "Portón del cuartel: orden de apertura enviada."
-                    )
-                    uiHandler.postDelayed({
-                        visualState = GateVisualState.IDLE
-                        renderGateTile()
-                    }, 2600L)
                 }
             } catch (e: Throwable) {
                 Log.w("SENTINEL_TILES", "Error abriendo portón desde QuickTile: ${e.message}")

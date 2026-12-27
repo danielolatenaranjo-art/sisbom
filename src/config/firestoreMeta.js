@@ -43,6 +43,16 @@ const isCriticalLifecycleStateWrite = (rawPayload) => {
   return typeof est === 'string' && CRITICAL_LIFECYCLE_STATES.has(est.trim());
 };
 
+const isCriticalHardwareControlWrite = (rawPayload) => {
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) return false;
+  return (
+    rawPayload.puerta !== undefined ||
+    rawPayload.sirenaRemota !== undefined ||
+    rawPayload.tonoRadioRemoto !== undefined ||
+    String(rawPayload.comando || '').trim().toUpperCase() === 'ABRIR'
+  );
+};
+
 const writeHistoryByPath = new Map();
 const circuitBreakerTelemetry = {
   blockedWrites: 0,
@@ -139,8 +149,8 @@ const shouldAllowFirestoreWrite = (ref, rawPayload, opType = 'setDoc') => {
     writeHistoryByPath.set(pathKey, entry);
   }
 
-  // Jamás bloquear transiciones críticas de ciclo de vida (ej. pre-despacho -> activa o activa -> finalizado)
-  if (isCriticalLifecycleStateWrite(rawPayload)) {
+  // Jamás bloquear transiciones críticas de ciclo de vida ni pulsos de control físico (portón, sirena, tonos VHF)
+  if (isCriticalLifecycleStateWrite(rawPayload) || isCriticalHardwareControlWrite(rawPayload)) {
     entry.blockedUntil = 0;
     entry.identicalStreak = 0;
     lastOperationBlocked = false;

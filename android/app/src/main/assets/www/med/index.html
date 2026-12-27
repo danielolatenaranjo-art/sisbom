@@ -18,8 +18,8 @@
       media="print"
       onload="this.media='all'"
     />
-    <script type="module" crossorigin src="./assets/index-CZpzbXvI.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BY6c8kLy.css">
+    <script type="module" crossorigin src="./assets/index-CeKtqIej.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-COxzxYwT.css">
   
     <style id="sentinel-mobile-lock">
       *, *::before, *::after {
@@ -52,7 +52,7 @@
         overflow: hidden !important;
         overscroll-behavior: none !important;
         touch-action: pan-y !important;
-        background-color: #060911 !important;
+        background-color: var(--sentinel-boot-bg, #060911) !important;
       }
       .leaflet-container, .leaflet-container * {
         touch-action: none !important;
@@ -75,6 +75,18 @@
          Chromium/WebKit que apaga backdrop-filter durante toda la animación de apertura. */
     </style>
     <script>
+      try {
+        var p = String((window.location && window.location.pathname) || '');
+        if (!//(nav|med|crew|sos)//i.test(p) && window.localStorage) {
+          var uSess = window.localStorage.getItem('@sentinel_one_v3_user_session');
+          var uPrefs = window.localStorage.getItem('@sentinel_one_v3_user_prefs');
+          if (uSess && uPrefs) {
+            var pr = JSON.parse(uPrefs);
+            var bg = pr && pr.isPinkMode ? '#1D0617' : (pr && pr.isDarkMode === false ? '#F8FAFC' : '#060911');
+            document.documentElement.style.setProperty('--sentinel-boot-bg', bg);
+          }
+        }
+      } catch (e) {}
       document.addEventListener('contextmenu', function(e) { e.preventDefault(); }, { passive: false });
       document.addEventListener('selectstart', function(e) {
         var tag = e.target && e.target.tagName;

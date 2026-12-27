@@ -18,7 +18,6 @@ import {
 } from "../../shared/sentinelCore";
 import { SENTINEL_ONE_VERSION } from "../../config/version";
 import { AnimatedBlurModal } from "../common/AnimatedBlurModal";
-import { CachedAvatarImage } from "../common/CachedAvatarImage";
 
 // Formato de Teléfono Chileno: +56 9 XXXX XXXX
 function formatChileanPhone(rawPhone) {
@@ -107,7 +106,6 @@ function getStatusPillColors(estUpper) {
 
 export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
   const { user, updateStatus } = useAuthStore();
-  const { logoUrl } = useLicenseStore();
   const { isCentralActive } = useDispatchStore();
   const lastBomberoRef = useRef(rawBombero);
   if (rawBombero) {
@@ -134,14 +132,7 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
     user?.cargo?.toUpperCase().includes("COMANDANTE");
   const isCapitan = radialNum >= 40 && radialNum <= 49;
   const canManageStatus = isComandante || isCapitan || isCentralActive;
-
-  const getPhotoUri = (foto) => {
-    if (!foto) return null;
-    const str = String(foto).trim();
-    if (str.startsWith("http") || str.startsWith("data:image")) return str;
-    return `data:image/jpeg;base64,${str}`;
-  };
-  const photoUri = getPhotoUri(bombero.foto);
+  const radialLabel = String(bombero.idRadial || bombero.idRegistro || "—").trim();
 
   const handleOpenWhatsApp = () => {
     const digits = String(bombero.telefono || "").replace(/\D/g, "");
@@ -242,28 +233,33 @@ export const FirefighterModal = ({ visible, bombero: rawBombero, onClose }) => {
             colors={["rgba(24, 20, 34, 0.58)", "rgba(13, 16, 26, 0.68)"]}
             style={styles.gradient}
           >
-            {/* Header del Modal con Foto / Fallback Logo Sentinel */}
+            {/* Header del Modal con idRadial (sin fotografía) */}
             <View style={styles.header}>
-              <View style={styles.photoWrapper}>
-                <CachedAvatarImage
-                  uri={photoUri}
-                  fallbackUri={logoUrl}
-                  style={styles.photoImage}
-                />
+              <View
+                style={[
+                  styles.photoWrapper,
+                  {
+                    backgroundColor: pillTheme.bg,
+                    borderColor: pillTheme.border,
+                  },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: pillTheme.text,
+                    fontSize: radialLabel.length >= 4 ? 14 : 17,
+                    fontWeight: "900",
+                    letterSpacing: 0.4,
+                    textAlign: "center",
+                  }}
+                >
+                  {radialLabel}
+                </Text>
               </View>
 
               <View style={{ flex: 1, minWidth: 0, marginHorizontal: 12 }}>
                 <View style={styles.nameRow}>
-                  <View
-                    style={[
-                      styles.miniRadialBadge,
-                      is09 ? styles.badge09 : styles.badge08,
-                    ]}
-                  >
-                    <Text style={styles.miniRadialText}>
-                      {bombero.idRadial}
-                    </Text>
-                  </View>
                   <Text style={styles.nameText} numberOfLines={2}>
                     {bombero.nombre || bombero.nombreBombero}
                   </Text>

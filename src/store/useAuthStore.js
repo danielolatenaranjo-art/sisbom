@@ -31,11 +31,13 @@ import {
 } from '../config/version';
 
 let activeThemeViewTransition = null;
-function runGpuSmoothThemeSwitch(applyStateFn, isPink) {
+function runGpuSmoothThemeSwitch(applyStateFn, isPink, isDarkNext = true) {
   const commit = () => {
     if (typeof document !== 'undefined' && document.documentElement) {
       try {
         document.documentElement.classList.toggle('sentinel-pink-mode', Boolean(isPink));
+        const bootBg = isPink ? '#1D0617' : isDarkNext === false ? '#F8FAFC' : '#060911';
+        document.documentElement.style.setProperty('--sentinel-boot-bg', bootBg);
       } catch (_) {}
     }
     applyStateFn();
@@ -892,7 +894,7 @@ export const useAuthStore = create((set, get) => ({
     const isDark = Boolean(val);
     runGpuSmoothThemeSwitch(() => {
       set({ isDarkMode: isDark, isPinkMode: false });
-    }, false);
+    }, false, isDark);
     setTimeout(() => {
       try {
         const { isAirplaneMode, previousStatusBeforeAirplane } = get();
@@ -913,7 +915,7 @@ export const useAuthStore = create((set, get) => ({
     const nextDark = isPink ? true : get().isDarkMode;
     runGpuSmoothThemeSwitch(() => {
       set({ isPinkMode: isPink, isDarkMode: nextDark });
-    }, isPink);
+    }, isPink, nextDark);
     setTimeout(() => {
       try {
         const { isAirplaneMode, previousStatusBeforeAirplane } = get();
