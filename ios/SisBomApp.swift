@@ -4222,6 +4222,15 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             "sentinel_sos_v3_logo_data_uri",
             "sentinel_sos_v3_logo_data_uri_src",
             "sentinel_sos_v3_user_session",
+            "sentinel_sos_theme_mode",
+            "sentinel_sos_v3_last_silent_sync_ts",
+            "sentinel_sos_v3_tenants_dir_v1",
+            "sentinel_sos_v3_comuna_phones_v1",
+            "sentinel_sos_v3_comuna_cfg_cache",
+            "sentinel_sos_v3_comuna_ctx_cache_v1",
+            "sentinel_sos_v3_reports_cache_v1",
+            "sentinel_sos_v3_alerts_cache_v1",
+            "@sentinel_sos_disclosed_v3",
             "sentinel_pending_sos_license"
         ]
         var storageMap: [String: String] = [:]
@@ -5096,6 +5105,15 @@ struct SentinelWebViewContainer: UIViewRepresentable {
             "sentinel_sos_v3_logo_data_uri",
             "sentinel_sos_v3_logo_data_uri_src",
             "sentinel_sos_v3_user_session",
+            "sentinel_sos_theme_mode",
+            "sentinel_sos_v3_last_silent_sync_ts",
+            "sentinel_sos_v3_tenants_dir_v1",
+            "sentinel_sos_v3_comuna_phones_v1",
+            "sentinel_sos_v3_comuna_cfg_cache",
+            "sentinel_sos_v3_comuna_ctx_cache_v1",
+            "sentinel_sos_v3_reports_cache_v1",
+            "sentinel_sos_v3_alerts_cache_v1",
+            "@sentinel_sos_disclosed_v3",
             "sentinel_pending_sos_license"
         ]
         var storageMap: [String: String] = [:]
