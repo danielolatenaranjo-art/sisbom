@@ -1,5 +1,55 @@
 ✅ Token JWT ES256 generado correctamente.
 📱 App: SENTINEL ONE (id=6819802643)
-🔍 MODO --ensure-live: Verificando publicación pública en App Store y estado de Critical Alerts...
-📱 App attributes (HTTP 200): {"accessibilityUrl": null, "name": "SENTINEL ONE", "bundleId": "com.misisbom.sisbom.NFR3L3CC3L", "sku": "SENTINEL", "primaryLocale": "es-ES", "isOrEverWasMadeForKids": false, "subscriptionStatusUrl": null, "subscriptionStatusUrlVersion": null, "subscriptionStatusUrlForSandbox": null, "subscriptionStatusUrlVersionForSandbox": null, "contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT", "streamlinedPurchasingEnabled": true, "groupPurchaseInvitationMode": "APPLE_HOSTED"}
-   📌 Versión 3.3.15 (id=422079a2-1115-4e3f-9405-6ccbfe3a9c9b): state=READY_FOR_SALE, releaseType=AFTER_APPROVAL
+📄 Configurando Derechos sobre el Contenido (DOES_NOT_USE_THIRD_PARTY_CONTENT)...
+🏷️ Configurando Categoría Principal (UTILITIES) en AppInfo id=ceb57e69-de1b-4bf2-8a23-043eb7ef4555 (state=READY_FOR_SALE)...
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfos/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
+  "errors" : [ {
+    "id" : "f4b1b24f-1740-4405-b9cc-4e2eee6d2646",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID_STATE",
+    "title" : "A relationship value is not acceptable for the current resource state.",
+    "source" : {
+      "pointer" : "/data/relationships/primaryCategory"
+    }
+  }, {
+    "id" : "a161501a-8a3f-40e5-bfad-413ac98a7bc0",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID_STATE",
+    "title" : "A relationship value is not acceptable for the current resource state.",
+    "source" : {
+      "pointer" : "/data/relationships/secondaryCategory"
+    }
+  } ]
+}
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfoLocalizations/3fc0ce15-a8d3-4d4b-9baa-c1713d0433eb: {
+  "errors" : [ {
+    "id" : "bfc6ded1-b18f-4ecc-b328-1b8397748e40",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_STATE",
+    "title" : "There is a problem with the request entity",
+    "detail" : "The field 'privacyPolicyUrl' can not be modified in the current state.",
+    "source" : {
+      "pointer" : "/data/attributes/privacyPolicyUrl"
+    }
+  } ]
+}
+🔞 Completando Clasificación por Edades (AgeRatingDeclaration id=ceb57e69-de1b-4bf2-8a23-043eb7ef4555)...
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
+  "errors" : [ {
+    "id" : "9ed61584-a4f0-4e9a-b5f9-6d5a6bcae35e",
+    "status" : "409",
+    "code" : "STATE_ERROR",
+    "title" : "The request cannot be fulfilled because of the state of another resource.",
+    "detail" : "This age rating declaration is not editable. Is the corresponding AppInfos editable?"
+  } ]
+}
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
+  "errors" : [ {
+    "id" : "c3c3e16a-ba05-45b1-a69d-13a227e2aee7",
+    "status" : "409",
+    "code" : "STATE_ERROR",
+    "title" : "The request cannot be fulfilled because of the state of another resource.",
+    "detail" : "This age rating declaration is not editable. Is the corresponding AppInfos editable?"
+  } ]
+}
+   ✅ AgeRatingDeclaration actualizado (HTTP 409).
