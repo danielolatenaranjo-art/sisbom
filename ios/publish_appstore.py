@@ -28,7 +28,7 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.15"
+TARGET_VERSION = "3.3.16"
 TARGET_BUILD_NUMBER = "3074"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.15:\n"
-    "- Soporte oficial de Alertas Críticas (Critical Alerts) para despachos de emergencia (en estado 0-9) y sirenas de evacuación inmediata.\n"
+    "SENTINEL V.3.3.16:\n"
     "- Configuración Automática de estado 0-8 / 0-9 al salir o entrar a la comuna (geocerca pasiva de mínimo consumo) y programación por días y horarios.\n"
-    "- Guía interactiva paso a paso de nuevas funciones, catálogo dinámico de botones de emergencia y mejoras de estabilidad."
+    "- Guía interactiva paso a paso de nuevas funciones tras actualizar.\n"
+    "- Soporte modular para Municipalidades y Servicios de Emergencia, tonos personalizables y mejoras de estabilidad."
 )
 
 PROMOTIONAL_TEXT_ES = (

@@ -58,7 +58,7 @@ targets:
       properties:
         CFBundleName: "SENTINEL"
         CFBundleDisplayName: "SENTINEL"
-        CFBundleShortVersionString: "3.3.15"
+        CFBundleShortVersionString: "3.3.16"
         CFBundleVersion: "3074"
         UILaunchStoryboardName: LaunchScreen
         UILaunchScreen: {}

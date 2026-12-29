@@ -1,6 +1,5 @@
 const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} = require("firebase-functions/v2/firestore");
 const {onRequest} = require("firebase-functions/v2/https");
-const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {setGlobalOptions} = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
@@ -1876,7 +1875,14 @@ exports.sincronizarAuthPersonal = onDocumentWritten("personal/{userId}", async (
 
   if (!afterSnap || !afterSnap.exists) {
     if (userId && userId !== "init") {
-      await admin.auth().deleteUser(userId).catch(() => {});
+      await Promise.all([
+        admin.auth().deleteUser(userId).catch(() => {}),
+        syncIosScheduleAgendaToCentralIfNeeded(
+          userId,
+          beforeSnap && beforeSnap.exists ? beforeSnap.data() : null,
+          null
+        )
+      ]);
     }
     return null;
   }
@@ -1888,6 +1894,12 @@ exports.sincronizarAuthPersonal = onDocumentWritten("personal/{userId}", async (
 
   const uid = String(after.idRegistro || userId).trim();
   if (!uid) return null;
+
+  await syncIosScheduleAgendaToCentralIfNeeded(
+    uid,
+    beforeSnap && beforeSnap.exists ? beforeSnap.data() : null,
+    after
+  );
 
   const rawPass = String(after.contrasena ?? "").trim();
   const actStr = String(after.activo ?? "SI").trim().toUpperCase();
@@ -2815,316 +2827,212 @@ exports.verificarTokensFcmSos = onRequest({ cors: true }, async (req, res) => {
 });
 
 // ============================================================================
-// 9. RESPALDO EN SERVIDOR DE CAMBIO DE HORARIO AUTOMÁTICO 0-8 / 0-9
-//    Garantiza ejecución puntual en iPhone con la app cerrada y en cualquier
-//    teléfono (iOS o Android) apagado o sin señal a la hora programada.
-//    Consulta únicamente documentos con `horarioAutomatico.enabled == true`.
+// 9. PUENTE SIN POLLING DE HORARIO AUTOMÁTICO EXCLUSIVO PARA iOS ($0 COSTO)
+//    - Android ejecuta su horario localmente en el teléfono con `AlarmManager` ($0)
+//    - Solo los usuarios iOS con horario activo se indexan en `sisbom-central` RTDB
+//    - `aplicarCambioHorarioIos` solo se invoca en el minuto exacto del cambio (1 lectura + 1 escritura)
 // ============================================================================
-function getChileCivilClockParts(nowDate = new Date()) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Santiago",
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit"
-  });
-  const map = {};
-  for (const part of fmt.formatToParts(nowDate)) {
-    if (part.type !== "literal") {
-      map[part.type] = part.value;
-    }
-  }
-  const year = parseInt(map.year, 10);
-  const month = parseInt(map.month, 10);
-  const day = parseInt(map.day, 10);
-  let hour = parseInt(map.hour, 10);
-  if (hour === 24) hour = 0;
-  const minute = parseInt(map.minute, 10);
-  const second = parseInt(map.second, 10);
-  const civilMs = Date.UTC(year, month - 1, day, hour, minute, second, 0);
-  return { year, month, day, hour, minute, second, civilMs };
+const IOS_SCHEDULE_SHARED_SECRET = "SentinelV3_CentralIosSchedule_Hmac_2026_Key";
+
+function computeIosScheduleHmacTenant(projectId, userId, timestampMs) {
+  return crypto
+    .createHmac("sha256", IOS_SCHEDULE_SHARED_SECRET)
+    .update(`${projectId}|${userId}|${timestampMs}`)
+    .digest("hex");
 }
 
-function formatUtcCivilYyyyMmDd(civilUtcMs) {
-  const d = new Date(civilUtcMs);
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}${m}${day}`;
-}
-
-function parseRuleHhMm(raw, fallbackHh, fallbackMm) {
-  const m = String(raw || "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
-  if (!m) {
-    return {
-      hh: fallbackHh,
-      mm: fallbackMm,
-      norm: `${String(fallbackHh).padStart(2, "0")}:${String(fallbackMm).padStart(2, "0")}`
-    };
+function buildIosScheduleRegistrationSpec(personDoc) {
+  if (!personDoc || typeof personDoc !== "object" || personDoc.placeholder === true) {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
   }
-  const hh = Math.max(0, Math.min(23, parseInt(m[1], 10)));
-  const mm = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+  const actStr = String(personDoc.activo ?? "SI").trim().toUpperCase();
+  if (personDoc.activo === false || actStr === "NO" || actStr === "0" || actStr === "INACTIVO") {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
+  }
+  if (personDoc.modoAvion === true || personDoc.silencioAbsoluto === true) {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
+  }
+  const hasApns = /^[0-9a-f]{64}$/.test(String(personDoc.apnsToken || "").trim().toLowerCase());
+  const isIos = hasApns || resolveEffectivePlatform(personDoc) === "ios";
+  if (!isIos) {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
+  }
+  const sched = personDoc.horarioAutomatico;
+  if (!sched || sched.enabled !== true || !Array.isArray(sched.rules) || sched.rules.length === 0) {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
+  }
+  const cleanRules = sched.rules
+    .filter((r) => r && r.enabled !== false && Array.isArray(r.days) && r.days.length > 0)
+    .map((r, idx) => ({
+      id: String(r.id || `sch_${idx + 1}`).trim(),
+      days: r.days.map((d) => Number(d)).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6),
+      startTime: String(r.startTime || "08:00").trim(),
+      endTime: String(r.endTime || "18:00").trim(),
+      targetStatus: String(r.targetStatus || "0-8").trim().toUpperCase() === "0-9" ? "0-9" : "0-8",
+      revertOnEnd: r.revertOnEnd !== false
+    }))
+    .filter((r) => r.days.length > 0);
+
+  if (cleanRules.length === 0) {
+    return { activeIosSchedule: false, rules: [], updatedAt: 0 };
+  }
   return {
-    hh,
-    mm,
-    norm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
+    activeIosSchedule: true,
+    rules: cleanRules,
+    updatedAt: Number(sched.updatedAt || 0) || 0
   };
 }
 
-exports.procesarHorariosAutomaticosPersonal = onSchedule(
-  {
-    schedule: "every 5 minutes",
-    timeZone: "America/Santiago",
-    maxInstances: 1
-  },
-  async () => {
-    const db = admin.firestore();
-    const snap = await db
-      .collection("personal")
-      .where("horarioAutomatico.enabled", "==", true)
-      .get();
+async function syncIosScheduleAgendaToCentralIfNeeded(userId, beforeData, afterData) {
+  try {
+    const projectId = String(process.env.GCLOUD_PROJECT || "").trim();
+    const cleanUid = String(userId || "").trim();
+    if (!projectId || !cleanUid || cleanUid === "init") return;
 
-    if (snap.empty) {
+    const prevSpec = buildIosScheduleRegistrationSpec(beforeData);
+    const nextSpec = buildIosScheduleRegistrationSpec(afterData);
+    if (JSON.stringify(prevSpec) === JSON.stringify(nextSpec)) {
       return;
     }
 
-    const realNowMs = Date.now();
-    const chileNow = getChileCivilClockParts(new Date(realNowMs));
-
-    for (const docSnap of snap.docs) {
-      try {
-        if (docSnap.id === "init") continue;
-        const p = docSnap.data() || {};
-        if (p.placeholder === true) continue;
-
-        const actStr = String(p.activo ?? "SI").trim().toUpperCase();
-        if (p.activo === false || actStr === "NO" || actStr === "0" || actStr === "INACTIVO") {
-          continue;
-        }
-        if (p.modoAvion === true || p.silencioAbsoluto === true) {
-          continue;
-        }
-
-        const sched = p.horarioAutomatico;
-        if (!sched || sched.enabled !== true || !Array.isArray(sched.rules) || sched.rules.length === 0) {
-          continue;
-        }
-
-        const curEst = String(p.estado || (p.disponible === false ? "0-8" : "0-9"))
-          .trim()
-          .toUpperCase();
-        // Jamás sobrescribir estados disciplinarios, médicos o licencias especiales
-        if (curEst !== "0-9" && curEst !== "0-8") {
-          continue;
-        }
-
-        const enSvc = String(p.enServicio || "0").trim();
-        const isAttendingEmergency = Boolean(enSvc && enSvc !== "0" && !enSvc.startsWith("-"));
-        const userId = String(p.idRegistro || docSnap.id || "").trim();
-        if (!userId) continue;
-
-        const effPlatform = resolveEffectivePlatform(p);
-        const appliedSlots = Array.isArray(sched.appliedSlots)
-          ? sched.appliedSlots.map((s) => String(s || "").trim()).filter(Boolean)
-          : [];
-
-        let matchedTransition = null;
-
-        for (let rIdx = 0; rIdx < sched.rules.length; rIdx++) {
-          const r = sched.rules[rIdx];
-          if (!r || r.enabled === false || !Array.isArray(r.days) || r.days.length === 0) {
-            continue;
-          }
-          const validDays = r.days
-            .map((d) => Number(d))
-            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
-          if (validDays.length === 0) continue;
-
-          const ruleId = String(r.id || `sch_${rIdx + 1}`).trim() || `sch_${rIdx + 1}`;
-          const startParsed = parseRuleHhMm(r.startTime, 8, 0);
-          const endParsed = parseRuleHhMm(r.endTime, 18, 0);
-          const targetStatus =
-            String(r.targetStatus || "0-8").trim().toUpperCase() === "0-9" ? "0-9" : "0-8";
-          const revertOnEnd = r.revertOnEnd !== false;
-          const overnight =
-            endParsed.hh * 60 + endParsed.mm <= startParsed.hh * 60 + startParsed.mm;
-
-          for (const dayOff of [-1, 0]) {
-            const baseMidUtc = Date.UTC(
-              chileNow.year,
-              chileNow.month - 1,
-              chileNow.day + dayOff,
-              0,
-              0,
-              0,
-              0
-            );
-            const baseDow = new Date(baseMidUtc).getUTCDay();
-            if (!validDays.includes(baseDow)) continue;
-
-            const startCivilMs = Date.UTC(
-              chileNow.year,
-              chileNow.month - 1,
-              chileNow.day + dayOff,
-              startParsed.hh,
-              startParsed.mm,
-              0,
-              0
-            );
-            const endCivilMs = Date.UTC(
-              chileNow.year,
-              chileNow.month - 1,
-              chileNow.day + dayOff + (overnight ? 1 : 0),
-              endParsed.hh,
-              endParsed.mm,
-              0,
-              0
-            );
-
-            const startSlot = `${formatUtcCivilYyyyMmDd(startCivilMs)}_${ruleId}_START_${startParsed.norm}`;
-            const endSlot = `${formatUtcCivilYyyyMmDd(endCivilMs)}_${ruleId}_END_${endParsed.norm}`;
-
-            if (
-              chileNow.civilMs >= startCivilMs &&
-              chileNow.civilMs < endCivilMs &&
-              !appliedSlots.includes(startSlot) &&
-              chileNow.civilMs - startCivilMs <= 12 * 3600 * 1000
-            ) {
-              // Dar 40s de margen en Android por si su AlarmManager local está ejecutando el cambio en ese instante
-              if (effPlatform === "android" && chileNow.civilMs - startCivilMs < 40 * 1000) {
-                continue;
-              }
-              matchedTransition = {
-                slotKey: startSlot,
-                desiredStatus: targetStatus,
-                phase: "START",
-                timeLabel: startParsed.norm
-              };
-              break;
-            }
-
-            if (
-              revertOnEnd &&
-              chileNow.civilMs >= endCivilMs &&
-              chileNow.civilMs - endCivilMs <= 4 * 3600 * 1000 &&
-              !appliedSlots.includes(endSlot)
-            ) {
-              if (effPlatform === "android" && chileNow.civilMs - endCivilMs < 40 * 1000) {
-                continue;
-              }
-              matchedTransition = {
-                slotKey: endSlot,
-                desiredStatus: targetStatus === "0-8" ? "0-9" : "0-8",
-                phase: "END",
-                timeLabel: endParsed.norm
-              };
-              break;
-            }
-          }
-
-          if (matchedTransition) break;
-        }
-
-        if (!matchedTransition) continue;
-
-        const nextAppliedSlots = [
-          ...appliedSlots.filter((s) => s !== matchedTransition.slotKey),
-          matchedTransition.slotKey
-        ].slice(-48);
-
-        // Si está en una emergencia activa y el horario intenta pasarlo a 0-8, registramos el slot pero respetamos su emergencia activa
-        if (matchedTransition.desiredStatus === "0-8" && isAttendingEmergency) {
-          await docSnap.ref.update({
-            "horarioAutomatico.appliedSlots": nextAppliedSlots,
-            "horarioAutomatico.lastEvaluatedAt": realNowMs
-          });
-          continue;
-        }
-
-        // Si el teléfono (ej. AlarmManager de Android) o el usuario ya tenía ese estado, solo marcamos el slot sin duplicar notificación
-        if (curEst === matchedTransition.desiredStatus) {
-          await docSnap.ref.update({
-            "horarioAutomatico.appliedSlots": nextAppliedSlots,
-            "horarioAutomatico.lastEvaluatedAt": realNowMs
-          });
-          continue;
-        }
-
-        const nextStatus = matchedTransition.desiredStatus;
-        const isDisp = nextStatus === "0-9";
-
-        await docSnap.ref.update({
-          estado: nextStatus,
-          disponible: isDisp,
-          _changedByCentral: false,
-          _changedByAutoSchedule: true,
-          _metaTimestamp: realNowMs,
-          "_fieldTimestamps.estado": realNowMs,
-          "_fieldTimestamps.disponible": realNowMs,
-          "horarioAutomatico.appliedSlots": nextAppliedSlots,
-          "horarioAutomatico.lastAutoAppliedAt": realNowMs,
-          "horarioAutomatico.lastAutoSlot": matchedTransition.slotKey
-        });
-
-        await db
-          .collection("historial_estados_personal")
-          .add({
-            idRegistro: userId,
-            idRadial: String(p.idRadial || "").trim(),
-            nombreBombero: String(p.nombreBombero || p.nombre || "").trim(),
-            compania: Number(p.compania || 1) || 1,
-            estadoAnterior: curEst,
-            estadoNuevo: nextStatus,
-            origen: "HORARIO_AUTOMATICO_CLOUD",
-            timestamp: realNowMs,
-            _metaTimestamp: realNowMs
-          })
-          .catch(() => {});
-
-        const notifTitle = "HORARIO AUTOMÁTICO";
-        const notifBody =
-          matchedTransition.phase === "END"
-            ? `Horario finalizado (${matchedTransition.timeLabel}): volviste automáticamente a ${nextStatus}.`
-            : `Horario programado (${matchedTransition.timeLabel}): tu estado cambió automáticamente a ${nextStatus}.`;
-
-        const statusData = {
-          title: notifTitle,
-          body: notifBody,
-          type: "STATUS_CHANGE",
-          newStatus: nextStatus,
-          idRegistro: userId,
-          autoSchedule: "true"
-        };
-
-        await Promise.all([
-          sendDirectFcmToAndroidUsers({
-            data: statusData,
-            priority: "high",
-            ttl: 4 * 3600 * 1000,
-            targetUserIds: [userId],
-            tag: `autosched_${userId}`
-          }),
-          sendDirectApnsToIosUsers({
-            title: notifTitle,
-            body: notifBody,
-            sound: "default",
-            category: "GENERAL_ALERT",
-            interruptionLevel: "time-sensitive",
-            collapseId: `autosched_${userId}`,
-            ttlSeconds: 4 * 3600,
-            targetUserIds: [userId],
-            data: statusData
-          })
-        ]);
-      } catch (personErr) {
-        console.warn("[procesarHorariosAutomaticosPersonal] user warning:", docSnap.id, personErr.message);
-      }
-    }
+    const ts = Date.now();
+    const sig = computeIosScheduleHmacTenant(projectId, cleanUid, ts);
+    await fetch("https://us-central1-sisbom-central.cloudfunctions.net/registrarAgendaHorarioIos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        projectId,
+        userId: cleanUid,
+        activeIosSchedule: nextSpec.activeIosSchedule,
+        rules: nextSpec.rules,
+        updatedAt: nextSpec.updatedAt,
+        ts,
+        sig
+      })
+    });
+  } catch (err) {
+    console.warn("[syncIosScheduleAgendaToCentralIfNeeded] warning:", err.message);
   }
-);
+}
+
+exports.aplicarCambioHorarioIos = onRequest({ cors: true }, async (req, res) => {
+  if (req.method === "OPTIONS") return res.status(204).send("");
+  try {
+    const body = typeof req.body === "object" && req.body !== null ? req.body : {};
+    const projectId = String(body.projectId || "").trim();
+    const currentProjectId = String(process.env.GCLOUD_PROJECT || "").trim();
+    const userId = String(body.userId || "").trim();
+    const desiredStatus = String(body.desiredStatus || "").trim().toUpperCase();
+    const phase = String(body.phase || "START").trim().toUpperCase();
+    const timeLabel = String(body.timeLabel || "").trim();
+    const slotKey = String(body.slotKey || "").trim();
+    const ts = Number(body.ts || 0);
+    const sig = String(body.sig || "").trim();
+
+    if (!projectId || projectId !== currentProjectId || !userId || !ts || !sig) {
+      return res.status(403).json({ ok: false, error: "Parámetros inválidos." });
+    }
+    if (desiredStatus !== "0-8" && desiredStatus !== "0-9") {
+      return res.status(400).json({ ok: false, error: "Estado inválido." });
+    }
+    if (Math.abs(Date.now() - ts) > 10 * 60 * 1000) {
+      return res.status(403).json({ ok: false, error: "Timestamp expirado." });
+    }
+    if (sig !== computeIosScheduleHmacTenant(projectId, userId, ts)) {
+      return res.status(403).json({ ok: false, error: "Firma inválida." });
+    }
+
+    const db = admin.firestore();
+    const docRef = db.collection("personal").doc(userId);
+    const docSnap = await docRef.get();
+    if (!docSnap.exists) {
+      return res.status(200).json({ ok: true, removeAgenda: true });
+    }
+
+    const p = docSnap.data() || {};
+    const spec = buildIosScheduleRegistrationSpec(p);
+    if (!spec.activeIosSchedule) {
+      return res.status(200).json({ ok: true, removeAgenda: true });
+    }
+
+    const curEst = String(p.estado || (p.disponible === false ? "0-8" : "0-9")).trim().toUpperCase();
+    if (curEst !== "0-9" && curEst !== "0-8") {
+      return res.status(200).json({ ok: true, skipped: "restricted_status" });
+    }
+
+    const enSvc = String(p.enServicio || "0").trim();
+    const isAttendingEmergency = Boolean(enSvc && enSvc !== "0" && !enSvc.startsWith("-"));
+    if (desiredStatus === "0-8" && isAttendingEmergency) {
+      return res.status(200).json({ ok: true, skipped: "active_emergency" });
+    }
+
+    if (curEst === desiredStatus) {
+      return res.status(200).json({ ok: true, skipped: "already_in_status" });
+    }
+
+    const realNowMs = Date.now();
+    const isDisp = desiredStatus === "0-9";
+
+    await docRef.update({
+      estado: desiredStatus,
+      disponible: isDisp,
+      _changedByCentral: false,
+      _changedByAutoSchedule: true,
+      _metaTimestamp: realNowMs,
+      "_fieldTimestamps.estado": realNowMs,
+      "_fieldTimestamps.disponible": realNowMs,
+      "horarioAutomatico.lastAutoAppliedAt": realNowMs,
+      "horarioAutomatico.lastAutoSlot": slotKey
+    });
+
+    await db
+      .collection("historial_estados_personal")
+      .add({
+        idRegistro: userId,
+        idRadial: String(p.idRadial || "").trim(),
+        nombreBombero: String(p.nombreBombero || p.nombre || "").trim(),
+        compania: Number(p.compania || 1) || 1,
+        estadoAnterior: curEst,
+        estadoNuevo: desiredStatus,
+        origen: "HORARIO_AUTOMATICO_IOS",
+        timestamp: realNowMs,
+        _metaTimestamp: realNowMs
+      })
+      .catch(() => {});
+
+    const notifTitle = "HORARIO AUTOMÁTICO";
+    const notifBody =
+      phase === "END"
+        ? `Horario finalizado (${timeLabel}): volviste automáticamente a ${desiredStatus}.`
+        : `Horario programado (${timeLabel}): tu estado cambió automáticamente a ${desiredStatus}.`;
+
+    const statusData = {
+      title: notifTitle,
+      body: notifBody,
+      type: "STATUS_CHANGE",
+      newStatus: desiredStatus,
+      idRegistro: userId,
+      autoSchedule: "true"
+    };
+
+    await sendDirectApnsToIosUsers({
+      title: notifTitle,
+      body: notifBody,
+      sound: "default",
+      category: "GENERAL_ALERT",
+      interruptionLevel: "time-sensitive",
+      collapseId: `autosched_${userId}`,
+      ttlSeconds: 4 * 3600,
+      targetUserIds: [userId],
+      data: statusData
+    });
+
+    return res.status(200).json({ ok: true, applied: desiredStatus });
+  } catch (err) {
+    console.error("[aplicarCambioHorarioIos] Error:", err);
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
 
 
 
