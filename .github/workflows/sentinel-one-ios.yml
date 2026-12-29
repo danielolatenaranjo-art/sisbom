@@ -32,6 +32,7 @@ permissions:
 jobs:
   build-and-upload-ios:
     name: Build & Deploy SENTINEL ONE
+    if: "!contains(github.event.head_commit.message, '[metadata-only]')"
     runs-on: macos-26-intel
 
     steps:
@@ -202,6 +203,7 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
+          set -o pipefail
           pip3 install PyJWT cryptography Pillow --break-system-packages || pip3 install PyJWT cryptography Pillow
           python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --version 3.3.16 --build 3074 | tee "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
           git config user.name "Sentinel Bot"

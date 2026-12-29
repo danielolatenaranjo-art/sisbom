@@ -434,6 +434,7 @@ def ensure_screenshots_for_localization(loc_id, token):
 
 
 def main():
+    global TARGET_VERSION, TARGET_BUILD_NUMBER
     token = generate_token()
     print("✅ Token JWT ES256 generado correctamente.")
 

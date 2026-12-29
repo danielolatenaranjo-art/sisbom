@@ -41,7 +41,11 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          set -o pipefail
+          COMMIT_MSG="${{ github.event.head_commit.message }}"
+          if [[ "${{ github.event_name }}" = "push" && "$COMMIT_MSG" == *"[submit-3074]"* ]]; then
+            python3 -u ios/publish_appstore.py --version 3.3.16 --build 3074 | tee ios/asc_report.txt
+          elif [ "${{ github.event_name }}" = "push" ]; then
             python3 -u ios/publish_appstore.py --ensure-live | tee ios/asc_report.txt
           elif [ -n "${{ github.event.inputs.testflight_build }}" ]; then
             python3 -u ios/publish_appstore.py --testflight-only --version 3.3.13 --build "${{ github.event.inputs.testflight_build }}" | tee ios/asc_report.txt
