@@ -29,7 +29,7 @@ PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
 TARGET_VERSION = "3.3.15"
-TARGET_BUILD_NUMBER = "3073"
+TARGET_BUILD_NUMBER = "3074"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -48,8 +48,8 @@ COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 WHATS_NEW_ES = (
     "SENTINEL V.3.3.15:\n"
     "- Soporte oficial de Alertas Críticas (Critical Alerts) para despachos de emergencia (en estado 0-9) y sirenas de evacuación inmediata.\n"
-    "- Aviso inteligente 0-8 / 0-9 al salir o volver a la comuna con geocerca pasiva de mínimo consumo de batería y control estricto de visibilidad de unidades.\n"
-    "- Catálogo dinámico de botones de emergencia (Bomberos y Municipales) y mejoras de estabilidad en SENTINEL SOS y SCI."
+    "- Configuración Automática de estado 0-8 / 0-9 al salir o entrar a la comuna (geocerca pasiva de mínimo consumo) y programación por días y horarios.\n"
+    "- Guía interactiva paso a paso de nuevas funciones, catálogo dinámico de botones de emergencia y mejoras de estabilidad."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -1074,33 +1074,12 @@ def main():
             target_ver_state = pv.get("attributes", {}).get("appStoreState") or pv.get("attributes", {}).get("appVersionState")
             break
 
-    if target_ver_state in ("IN_REVIEW", "READY_FOR_SALE", "PENDING_DEVELOPER_RELEASE", "PROCESSING_FOR_APP_STORE"):
-        print(f"ℹ️ La versión {TARGET_VERSION} está en estado '{target_ver_state}'. Respetando revisión activa y habilitando Build {TARGET_BUILD_NUMBER} en TestFlight...")
-        selected_build = None
-        for attempt in range(44):
-            _, pre_res = api_request("GET", f"/v1/preReleaseVersions?filter[app]={app_id}&include=builds&limit=10", token=token)
-            builds = [inc for inc in pre_res.get("included", []) if inc.get("type") == "builds"]
-            if not builds:
-                _, b_res = api_request("GET", f"/v1/builds?filter[app]={app_id}&sort=-uploadedDate&limit=10", token=token)
-                builds = b_res.get("data", [])
-            for b in builds:
-                if str(b.get("attributes", {}).get("version")) == TARGET_BUILD_NUMBER and b.get("attributes", {}).get("processingState") == "VALID":
-                    selected_build = b
-                    break
-            if selected_build:
-                break
-            print(f"⏳ Esperando procesamiento de Build {TARGET_BUILD_NUMBER} para TestFlight (intento {attempt + 1}/44)...")
-            time.sleep(15)
-        if selected_build:
-            b_id = selected_build["id"]
-            api_request(
-                "PATCH",
-                f"/v1/builds/{b_id}",
-                body={"data": {"type": "builds", "id": b_id, "attributes": {"usesNonExemptEncryption": False}}},
-                token=token,
-            )
-            print(f"✅ Build {TARGET_BUILD_NUMBER} habilitado en TestFlight (usesNonExemptEncryption=False).")
-        return
+    if target_ver_state in ("READY_FOR_SALE", "PENDING_DEVELOPER_RELEASE"):
+        parts = TARGET_VERSION.split(".")
+        if len(parts) == 3 and parts[2].isdigit():
+            next_ver = f"{parts[0]}.{parts[1]}.{int(parts[2]) + 1}"
+            print(f"ℹ️ La versión {TARGET_VERSION} ya está '{target_ver_state}'. Avanzando automáticamente a nueva versión {next_ver} para publicar Build {TARGET_BUILD_NUMBER} en App Store...")
+            TARGET_VERSION = next_ver
 
     # 4A. Retirar únicamente envíos WAITING_FOR_REVIEW / IN_REVIEW si se necesita adjuntar el nuevo build
     _, waiting_res = api_request(

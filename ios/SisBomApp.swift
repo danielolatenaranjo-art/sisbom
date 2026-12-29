@@ -764,25 +764,46 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         if isExitTo08 {
             let isAttending = !svc.isEmpty && svc != "0" && !svc.hasPrefix("-")
             guard est == "0-9" && !isAttending else { return }
+            defaults.set(Double(nowMs), forKey: cooldownKey)
+            defaults.set(true, forKey: "COMUNA_AUTO_SWITCHED_TO_08")
+            AppDelegate.applyNativeStatusChangeFromNotification(
+                targetStatus: "0-8",
+                motivo: "SALIDA AUTOMÁTICA DE COMUNA"
+            ) {
+                let content = UNMutableNotificationContent()
+                content.title = "Fuera de la comuna • Estado 0-8"
+                content.body = "Saliste de la comuna. Tu estado cambió automáticamente a 0-8."
+                content.sound = .default
+                content.categoryIdentifier = "STATUS_REMINDER_TO_09"
+                if #available(iOS 15.0, *) {
+                    content.interruptionLevel = .timeSensitive
+                }
+                let req = UNNotificationRequest(identifier: Self.kComunaExitNotifId, content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+            }
         } else {
             guard est == "0-8" else { return }
+            defaults.set(false, forKey: "COMUNA_AUTO_SWITCHED_TO_08")
+            if AppDelegate.isCurrentlyInScheduled08Window() {
+                return
+            }
+            defaults.set(Double(nowMs), forKey: cooldownKey)
+            AppDelegate.applyNativeStatusChangeFromNotification(
+                targetStatus: "0-9",
+                motivo: "REGRESO AUTOMÁTICO A COMUNA"
+            ) {
+                let content = UNMutableNotificationContent()
+                content.title = "En la comuna • Estado 0-9"
+                content.body = "Volviste a la comuna. Tu estado cambió automáticamente a 0-9."
+                content.sound = .default
+                content.categoryIdentifier = "STATUS_REMINDER_TO_08"
+                if #available(iOS 15.0, *) {
+                    content.interruptionLevel = .timeSensitive
+                }
+                let req = UNNotificationRequest(identifier: Self.kComunaEnterNotifId, content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
+            }
         }
-
-        defaults.set(Double(nowMs), forKey: cooldownKey)
-        let content = UNMutableNotificationContent()
-        content.title = isExitTo08 ? "Fuera de la comuna" : "De regreso en la comuna"
-        content.body = isExitTo08
-            ? "Saliste de la comuna, ¿cambiar a 0-8?"
-            : "Volviste a la comuna, ¿cambiar a 0-9?"
-        content.sound = .default
-        content.categoryIdentifier = isExitTo08 ? "STATUS_REMINDER_TO_08" : "STATUS_REMINDER_TO_09"
-        if #available(iOS 15.0, *) {
-            content.interruptionLevel = .timeSensitive
-        }
-
-        let notifId = isExitTo08 ? Self.kComunaExitNotifId : Self.kComunaEnterNotifId
-        let req = UNNotificationRequest(identifier: notifId, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 }
 
@@ -1160,6 +1181,101 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         return "despacho"
     }
 
+    private func mapSoundKeyToCustomSlots(_ resolvedKey: String) -> [String] {
+        switch resolvedKey {
+        case "c10_0": return ["10_0", "TONO_BASE_DESPACHO"]
+        case "c10_1": return ["10_1", "TONO_BASE_DESPACHO"]
+        case "c10_2": return ["10_2", "TONO_BASE_DESPACHO"]
+        case "c10_2Forestal": return ["ALARMA_FORESTAL", "10_2", "TONO_BASE_DESPACHO"]
+        case "c10_3": return ["10_3", "TONO_BASE_DESPACHO"]
+        case "c10_4": return ["10_4", "TONO_BASE_DESPACHO"]
+        case "c10_5": return ["10_5", "TONO_BASE_DESPACHO"]
+        case "c10_6": return ["10_6", "TONO_BASE_DESPACHO"]
+        case "c10_7": return ["10_7", "TONO_BASE_DESPACHO"]
+        case "c10_8": return ["10_8", "TONO_BASE_DESPACHO"]
+        case "c10_9": return ["10_9", "TONO_BASE_DESPACHO"]
+        case "c10_10": return ["10_10", "TONO_BASE_DESPACHO"]
+        case "c10_12": return ["10_12", "TONO_BASE_DESPACHO"]
+        case "c10_15": return ["10_15", "TONO_BASE_DESPACHO"]
+        case "c10_30": return ["10_30", "TONO_BASE_DESPACHO"]
+        case "c9_0": return ["9_0", "TONO_BASE_DESPACHO"]
+        case "c_llamadoComandancia": return ["LLAMADO_DE_COMANDANCIA", "TONO_BASE_DESPACHO"]
+        case "despacho": return ["TONO_BASE_DESPACHO"]
+        case "importante", "alertas": return ["TONO_ORDEN_IMPORTANTE"]
+        case "evacuacion": return ["TONO_EVACUACION"]
+        default: return []
+        }
+    }
+
+    private func resolveCustomLibrarySoundURL(for resolvedKey: String, rawName: String) -> URL? {
+        let fm = FileManager.default
+        guard let libDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return nil }
+        let soundsDir = libDir.appendingPathComponent("Sounds", isDirectory: true)
+
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("snt_") {
+            let directUrl = soundsDir.appendingPathComponent(trimmed)
+            if fm.fileExists(atPath: directUrl.path) {
+                return directUrl
+            }
+        }
+
+        guard let customMap = UserDefaults.standard.dictionary(forKey: "CUSTOM_IOS_TONES_MAP") as? [String: String] else {
+            return nil
+        }
+        for slot in mapSoundKeyToCustomSlots(resolvedKey) {
+            if let customFile = customMap[slot], !customFile.isEmpty {
+                let candidate = soundsDir.appendingPathComponent(customFile)
+                if fm.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    func syncCustomInstitutionTones(_ manifestDict: [String: Any]?) {
+        guard let entries = manifestDict?["entries"] as? [String: Any] else { return }
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let libDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
+            let soundsDir = libDir.appendingPathComponent("Sounds", isDirectory: true)
+            try? fm.createDirectory(at: soundsDir, withIntermediateDirectories: true)
+
+            var customMap: [String: String] = [:]
+            var activeFiles = Set<String>()
+
+            for (slotId, val) in entries {
+                guard let item = val as? [String: Any] else { continue }
+                let iosFileName = (item["iosFileName"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let iosWavUrlStr = (item["iosWavUrl"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let fallbackUrlStr = (item["url"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let downloadUrlStr = !iosWavUrlStr.isEmpty ? iosWavUrlStr : fallbackUrlStr
+                if iosFileName.isEmpty || downloadUrlStr.isEmpty { continue }
+                guard let remoteUrl = URL(string: downloadUrlStr) else { continue }
+
+                let destUrl = soundsDir.appendingPathComponent(iosFileName)
+                if !fm.fileExists(atPath: destUrl.path) {
+                    if let data = try? Data(contentsOf: remoteUrl), data.count > 256 {
+                        try? data.write(to: destUrl, options: .atomic)
+                    }
+                }
+                if fm.fileExists(atPath: destUrl.path) {
+                    customMap[slotId] = iosFileName
+                    activeFiles.insert(iosFileName)
+                }
+            }
+
+            UserDefaults.standard.set(customMap, forKey: "CUSTOM_IOS_TONES_MAP")
+
+            if let files = try? fm.contentsOfDirectory(at: soundsDir, includingPropertiesForKeys: nil) {
+                for f in files where f.lastPathComponent.hasPrefix("snt_") && !activeFiles.contains(f.lastPathComponent) {
+                    try? fm.removeItem(at: f)
+                }
+            }
+        }
+    }
+
     #if !APPSTORE_STRICT
     private static func makeSilentWavData() -> Data {
         let sampleRate: UInt32 = 8000
@@ -1279,7 +1395,8 @@ final class IOSSoundPlayer: NSObject, AVAudioPlayerDelegate {
         audioPlayer = nil
         stopBackgroundKeepAlive()
 
-        guard let url = Bundle.main.url(forResource: fileName, withExtension: "mp3")
+        guard let url = resolveCustomLibrarySoundURL(for: fileName, rawName: nameOrClave)
+                ?? Bundle.main.url(forResource: fileName, withExtension: "mp3")
                 ?? Bundle.main.url(forResource: fileName.lowercased(), withExtension: "mp3")
                 ?? Bundle.main.url(forResource: fileName, withExtension: "wav")
                 ?? Bundle.main.url(forResource: fileName.lowercased(), withExtension: "wav")
@@ -3218,7 +3335,123 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    static func applyNativeStatusChangeFromNotification(targetStatus: String, completion: @escaping () -> Void) {
+    static func isCurrentlyInScheduled08Window(at date: Date = Date()) -> Bool {
+        let defaults = UserDefaults.standard
+        guard let raw = defaults.string(forKey: "STATUS_SCHEDULE_CONFIG_JSON"),
+              let data = raw.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (obj["enabled"] as? Bool) == true,
+              let rules = obj["rules"] as? [[String: Any]] else {
+            return false
+        }
+        let cal = Calendar.current
+        let todayJs = (cal.component(.weekday, from: date) - 1) // 0=Dom .. 6=Sab
+        let yesterdayDate = cal.date(byAdding: .day, value: -1, to: date) ?? date
+        let yesterdayJs = (cal.component(.weekday, from: yesterdayDate) - 1)
+        let nowMin = cal.component(.hour, from: date) * 60 + cal.component(.minute, from: date)
+
+        for r in rules {
+            guard (r["enabled"] as? Bool ?? true) else { continue }
+            let target = AppDelegate.stringFromAny(r["targetStatus"], fallback: "0-8").uppercased()
+            guard target == "0-8" else { continue }
+            let daysArr = (r["days"] as? [Any] ?? []).compactMap { ($0 as? Int) ?? ($0 as? NSNumber)?.intValue }
+            let startParts = AppDelegate.stringFromAny(r["startTime"], fallback: "08:00").split(separator: ":")
+            let endParts = AppDelegate.stringFromAny(r["endTime"], fallback: "18:00").split(separator: ":")
+            guard startParts.count >= 2, endParts.count >= 2,
+                  let sh = Int(startParts[0]), let sm = Int(startParts[1]),
+                  let eh = Int(endParts[0]), let em = Int(endParts[1]) else { continue }
+            let sMin = sh * 60 + sm
+            let eMin = eh * 60 + em
+            if eMin > sMin {
+                if daysArr.contains(todayJs) && nowMin >= sMin && nowMin < eMin { return true }
+            } else {
+                if (daysArr.contains(todayJs) && nowMin >= sMin) || (daysArr.contains(yesterdayJs) && nowMin < eMin) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func syncStatusScheduleConfig(_ configDict: [String: Any]?) {
+        let defaults = UserDefaults.standard
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { reqs in
+            let oldIds = reqs.map { $0.identifier }.filter { $0.hasPrefix("sentinel_sched_auto_") }
+            if !oldIds.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: oldIds)
+            }
+        }
+        guard let cfg = configDict,
+              let jsonData = try? JSONSerialization.data(withJSONObject: cfg),
+              let jsonStr = String(data: jsonData, encoding: .utf8) else {
+            defaults.removeObject(forKey: "STATUS_SCHEDULE_CONFIG_JSON")
+            return
+        }
+        defaults.set(jsonStr, forKey: "STATUS_SCHEDULE_CONFIG_JSON")
+        guard (cfg["enabled"] as? Bool) == true,
+              let rules = cfg["rules"] as? [[String: Any]] else { return }
+
+        // Programar notificaciones puntuales por día de la semana en iOS como respaldo cuando la app esté cerrada
+        for (idx, r) in rules.enumerated() {
+            guard (r["enabled"] as? Bool ?? true) else { continue }
+            let daysArr = (r["days"] as? [Any] ?? []).compactMap { ($0 as? Int) ?? ($0 as? NSNumber)?.intValue }
+            let target = AppDelegate.stringFromAny(r["targetStatus"], fallback: "0-8").uppercased()
+            let revert = (r["revertOnEnd"] as? Bool) ?? true
+            let startStr = AppDelegate.stringFromAny(r["startTime"], fallback: "08:00")
+            let endStr = AppDelegate.stringFromAny(r["endTime"], fallback: "18:00")
+            let sp = startStr.split(separator: ":")
+            let ep = endStr.split(separator: ":")
+            guard sp.count >= 2, ep.count >= 2,
+                  let sh = Int(sp[0]), let sm = Int(sp[1]),
+                  let eh = Int(ep[0]), let em = Int(ep[1]) else { continue }
+            let isOvernight = (eh * 60 + em) <= (sh * 60 + sm)
+
+            for jsDay in daysArr where (0...6).contains(jsDay) {
+                var cStart = DateComponents()
+                cStart.weekday = jsDay + 1
+                cStart.hour = sh
+                cStart.minute = sm
+                let nStart = UNMutableNotificationContent()
+                nStart.title = "Horario programado (\(startStr))"
+                nStart.body = "Horario \(startStr) - \(endStr): toque para confirmar o abra SENTINEL ONE (\(target))."
+                nStart.sound = .default
+                nStart.categoryIdentifier = target == "0-8" ? "STATUS_REMINDER_TO_08" : "STATUS_REMINDER_TO_09"
+                let reqStart = UNNotificationRequest(
+                    identifier: "sentinel_sched_auto_\(idx)_\(jsDay)_start",
+                    content: nStart,
+                    trigger: UNCalendarNotificationTrigger(dateMatching: cStart, repeats: true)
+                )
+                center.add(reqStart, withCompletionHandler: nil)
+
+                if revert {
+                    let revStatus = target == "0-8" ? "0-9" : "0-8"
+                    let endJsDay = isOvernight ? ((jsDay + 1) % 7) : jsDay
+                    var cEnd = DateComponents()
+                    cEnd.weekday = endJsDay + 1
+                    cEnd.hour = eh
+                    cEnd.minute = em
+                    let nEnd = UNMutableNotificationContent()
+                    nEnd.title = "Fin de horario (\(endStr))"
+                    nEnd.body = "Término de horario programado: cambiar a \(revStatus)."
+                    nEnd.sound = .default
+                    nEnd.categoryIdentifier = revStatus == "0-8" ? "STATUS_REMINDER_TO_08" : "STATUS_REMINDER_TO_09"
+                    let reqEnd = UNNotificationRequest(
+                        identifier: "sentinel_sched_auto_\(idx)_\(jsDay)_end",
+                        content: nEnd,
+                        trigger: UNCalendarNotificationTrigger(dateMatching: cEnd, repeats: true)
+                    )
+                    center.add(reqEnd, withCompletionHandler: nil)
+                }
+            }
+        }
+    }
+
+    static func applyNativeStatusChangeFromNotification(
+        targetStatus: String,
+        motivo: String = "CAMBIO DESDE NOTIFICACIÓN",
+        completion: @escaping () -> Void
+    ) {
         let cleanStatus = targetStatus.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard cleanStatus == "0-9" || cleanStatus == "0-8" else {
             completion()
@@ -3317,7 +3550,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                     "idRegistro": userId,
                     "nombreBombero": userName,
                     "estado": cleanStatus,
-                    "motivo": "CAMBIO DESDE NOTIFICACIÓN",
+                    "motivo": motivo,
                     "origen": "BOMBERO",
                     "timestamp": nowMs,
                     "fechaStr": fDate.string(from: dt),
@@ -4564,6 +4797,9 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
             "@sentinel_one_guided_tour_seen_v3",
+            "@sentinel_one_whats_new_autoconfig_v2",
+            "@sentinel_one_v3_status_schedule",
+            "@sentinel_one_v3_status_schedule_slots",
             "sentinel_med_v3_logo_data_uri",
             "sentinel_med_v3_logo_data_uri_src",
             "sentinel_sos_v3_license_cache",
@@ -4882,9 +5118,15 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
         case "syncComunaGeofenceConfig":
             let cfgDict = dict["config"] as? [String: Any]
             IOSLocationService.shared.updateComunaGeofenceConfig(cfgDict)
+        case "syncCustomInstitutionTones":
+            let manifestDict = dict["manifest"] as? [String: Any]
+            IOSSoundPlayer.shared.syncCustomInstitutionTones(manifestDict)
         case "setComunaAutoAlertEnabled":
             let active = (dict["active"] as? Bool) ?? true
             IOSLocationService.shared.setComunaAutoAlertEnabled(active)
+        case "syncStatusScheduleConfig":
+            let cfgDict = dict["config"] as? [String: Any]
+            AppDelegate.syncStatusScheduleConfig(cfgDict)
         case "acknowledgeDispatch":
             let dispatchId = AppDelegate.stringFromAny(dict["dispatchId"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let declined = (dict["declined"] as? Bool) ?? false
@@ -5464,6 +5706,9 @@ struct SentinelWebViewContainer: UIViewRepresentable {
             "@sentinel_one_location_disclosed_v3",
             "@sentinel_one_intro_video_seen_v3",
             "@sentinel_one_guided_tour_seen_v3",
+            "@sentinel_one_whats_new_autoconfig_v2",
+            "@sentinel_one_v3_status_schedule",
+            "@sentinel_one_v3_status_schedule_slots",
             "sentinel_med_v3_logo_data_uri",
             "sentinel_med_v3_logo_data_uri_src",
             "sentinel_sos_v3_license_cache",

@@ -101,7 +101,7 @@ const FloatingLabelInput = ({
 
 export const LoginView = ({ onLoginSuccess }) => {
   const { login, isLoading, error } = useAuthStore();
-  const { nombreMostrar, clientName, comuna, logoUrl } = useLicenseStore();
+  const { nombreMostrar, clientName, comuna, logoUrl, tipoInstitucion } = useLicenseStore();
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -161,7 +161,8 @@ export const LoginView = ({ onLoginSuccess }) => {
   };
 
   const institutionTitle = formatCanonicalInstitutionTitle(
-    comuna || nombreMostrar || clientName || ''
+    comuna || nombreMostrar || clientName || '',
+    { tipoInstitucion }
   );
 
   const displayError = localError || error;

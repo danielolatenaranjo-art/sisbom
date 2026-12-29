@@ -28,10 +28,11 @@ import {
   Crosshair,
   Sparkles,
   Smartphone,
-  MapPin
+  Sliders
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
+import { AutoStatusConfigModal } from './AutoStatusConfigModal';
 import { SENTINEL_ONE_VERSION_DISPLAY } from '../../config/version';
 import { triggerClickSpark, emitSentinelToast } from '../reactbits/ReactBitsKit';
 import { SentinelSlideButton } from '../common/SentinelSlideButton';
@@ -41,7 +42,9 @@ import {
   hasCommanderPrivileges,
   hasMedSystemAccess,
   isUserActiveCentralOperator,
-  formatCanonicalInstitutionTitle
+  formatCanonicalInstitutionTitle,
+  normalizeInstitutionType,
+  normalizeInstitutionModulesConfig
 } from '../../shared/sentinelCore';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -109,7 +112,16 @@ function readAndroidQuickTilesAddedStateSync() {
   return { statusTileAdded: false, gateTileAdded: false };
 }
 
-export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
+export const ProfileDrawer = ({
+  visible,
+  onClose,
+  onOpenSentinelMed,
+  autoConfigBtnRef,
+  highlightAutoConfigGuide = false,
+  forceOpenAutoConfigTick = 0,
+  onAutoConfigModalOpenChange,
+  onRequestAutoConfigHelp
+}) => {
   const { 
     user, 
     isDarkMode, 
@@ -119,11 +131,11 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
     isAirplaneMode, 
     setAirplaneMode,
     isComunaAutoAlertEnabled = true,
-    setComunaAutoAlertEnabled,
+    statusScheduleConfig,
     changePassword,
     refreshUserProfile
   } = useAuthStore();
-  const { logoUrl, clientName, nombreMostrar } = useLicenseStore();
+  const { logoUrl, clientName, nombreMostrar, comuna, tipoInstitucion, modulosSistema } = useLicenseStore();
   const { 
     openDoorIoT, 
     closeCentralOperatorSession, 
@@ -151,6 +163,39 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
   const shouldRenderDrawer = Boolean(visible || isClosingNow);
 
   const [showPasswordChange, setShowPasswordChange] = useState(false);
+  const [autoConfigModalVisible, setAutoConfigModalVisible] = useState(false);
+  const drawerScrollRef = useRef(null);
+  const lastHandledAutoConfigTickRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof onAutoConfigModalOpenChange === 'function') {
+      onAutoConfigModalOpenChange(Boolean(autoConfigModalVisible));
+    }
+  }, [autoConfigModalVisible, onAutoConfigModalOpenChange]);
+
+  useEffect(() => {
+    if (highlightAutoConfigGuide && visible) {
+      try {
+        drawerScrollRef.current?.scrollTo?.({ y: 0, animated: false });
+      } catch (_) {}
+    }
+  }, [highlightAutoConfigGuide, visible]);
+
+  useEffect(() => {
+    if (
+      forceOpenAutoConfigTick > 0 &&
+      forceOpenAutoConfigTick !== lastHandledAutoConfigTickRef.current
+    ) {
+      lastHandledAutoConfigTickRef.current = forceOpenAutoConfigTick;
+      if (visible && !isClosingRef.current) {
+        runAnimatedCloseWithCallback(() => {
+          setAutoConfigModalVisible(true);
+        });
+      } else {
+        setAutoConfigModalVisible(true);
+      }
+    }
+  }, [forceOpenAutoConfigTick, visible]);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
@@ -410,7 +455,15 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
     };
   }, [isWeb, shouldRenderDrawer]);
 
-  if (!shouldRenderDrawer) return null;
+  if (!shouldRenderDrawer) {
+    return (
+      <AutoStatusConfigModal
+        visible={autoConfigModalVisible}
+        onClose={() => setAutoConfigModalVisible(false)}
+        onRequestHelp={onRequestAutoConfigHelp}
+      />
+    );
+  }
 
   const displayName = liveUser?.nombreBombero || user?.nombreBombero || user?.nombre || 'BOMBERO';
   const displayCargo = liveUser?.cargo || user?.cargo || 'Voluntario';
@@ -448,13 +501,26 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
     String(user?.puerta ?? '').trim().toUpperCase() === 'SI' ||
     String(liveUser?.puerta ?? '').trim().toUpperCase() === 'SI';
 
-  const canOpenDoor = isComandante || isMyCentralTurn || isCentralActive || hasPuertaPermission;
+  const effectiveTipo = normalizeInstitutionType(
+    tipoInstitucion,
+    nombreMostrar || clientName
+  );
+  const liveOneModules =
+    (typeof window !== 'undefined' && window.__SENTINEL_ONE_MODULES_CFG__) ||
+    normalizeInstitutionModulesConfig(modulosSistema, effectiveTipo).one ||
+    {};
+  const allowEstados0809 = liveOneModules.estados0809 !== false;
+  const allowPortonRemoto = liveOneModules.portonRemoto !== false;
+  const allowModuloMed = liveOneModules.moduloMed !== false;
+
+  const canOpenDoor =
+    allowPortonRemoto && (isComandante || isMyCentralTurn || isCentralActive || hasPuertaPermission);
   const hasAndroidQuickTilesBridge = Boolean(
     typeof window !== 'undefined' &&
       typeof window.AndroidApp?.requestAddStatusQuickTile === 'function'
   );
   const showAddStatusTileBtn = Boolean(
-    hasAndroidQuickTilesBridge && !quickTilesAdded.statusTileAdded
+    allowEstados0809 && hasAndroidQuickTilesBridge && !quickTilesAdded.statusTileAdded
   );
   const showAddGateTileBtn = Boolean(
     hasAndroidQuickTilesBridge && canOpenDoor && !quickTilesAdded.gateTileAdded
@@ -462,13 +528,20 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
   const showAndroidQuickTilesSection = Boolean(
     showAddStatusTileBtn || showAddGateTileBtn
   );
-  const canOpenMed = Boolean(hasMedSystemAccess(liveUser) || hasMedSystemAccess(user));
+  const canOpenMed = Boolean(
+    allowModuloMed && (hasMedSystemAccess(liveUser) || hasMedSystemAccess(user))
+  );
   const canCloseOp = Boolean(centralOperatorName) && (isComandante || isMyCentralTurn || displayCargo.toUpperCase().includes('OPERADOR'));
 
   const photoUri = formatProfilePhotoUrl(liveUser?.foto || user?.foto);
   const institutionTitle = formatCanonicalInstitutionTitle(
-    nombreMostrar || clientName || 'CUERPO DE BOMBEROS'
+    comuna || nombreMostrar || clientName || 'INSTITUCIÓN',
+    { tipoInstitucion: effectiveTipo }
   );
+  const hasExplicitRadial = Boolean(
+    String(liveUser?.idRadial ?? user?.idRadial ?? '').trim()
+  );
+  const showRadialBadgeCard = effectiveTipo === 'BOMBEROS' || hasExplicitRadial;
 
   const unifiedBtnSurface = isPinkMode
     ? {
@@ -513,6 +586,7 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
         ]}
       >
           <ScrollView 
+            ref={drawerScrollRef}
             style={styles.scrollBody} 
             contentContainerStyle={styles.scrollContent} 
             showsVerticalScrollIndicator={false}
@@ -591,10 +665,12 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
                   <Text style={[styles.idInlineValue, { color: unifiedPrimaryText }]}>{idReg}</Text>
                 </View>
 
-                <View dataSet={{ rbTheme: '1' }} style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
-                  <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>ID RADIAL</Text>
-                  <Text style={[styles.idInlineValue, { color: '#EF4444' }]}>{idRad}</Text>
-                </View>
+                {showRadialBadgeCard ? (
+                  <View dataSet={{ rbTheme: '1' }} style={[styles.unifiedBtn, styles.idUnifiedCard, unifiedBtnSurface]}>
+                    <Text style={[styles.idInlineLabel, { color: unifiedMutedText }]}>ID RADIAL</Text>
+                    <Text style={[styles.idInlineValue, { color: '#EF4444' }]}>{idRad}</Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* SECCIÓN 2: MODO VISUAL Y MODO AVIÓN LADO A LADO (SOLO ÍCONO, MISMO DISEÑO DE BOTÓN) */}
@@ -696,104 +772,97 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
                 </TouchableOpacity>
               </View>
 
-              <TouchableOpacity
-                dataSet={{ rbTheme: '1' }}
-                style={[
-                  styles.unifiedBtn,
-                  {
-                    marginTop: 8,
-                    justifyContent: 'space-between',
-                    paddingHorizontal: 14
-                  },
-                  isComunaAutoAlertEnabled !== false
-                    ? {
-                        backgroundColor: isPinkMode
-                          ? 'rgba(236, 72, 153, 0.22)'
-                          : isDarkMode
-                            ? 'rgba(16, 185, 129, 0.14)'
-                            : 'rgba(16, 185, 129, 0.12)',
-                        borderColor: isPinkMode
-                          ? 'rgba(244, 114, 182, 0.62)'
-                          : isDarkMode
-                            ? 'rgba(52, 211, 153, 0.45)'
-                            : 'rgba(5, 150, 105, 0.36)'
-                      }
-                    : unifiedBtnSurface
-                ]}
-                onPress={(e) => {
-                  const nextActive = !(isComunaAutoAlertEnabled !== false);
-                  triggerHaptic('medium');
-                  triggerClickSpark(e, nextActive ? '#10B981' : '#94A3B8');
-                  if (typeof setComunaAutoAlertEnabled === 'function') {
-                    setComunaAutoAlertEnabled(nextActive);
-                  }
-                  try {
-                    emitSentinelToast?.(
-                      nextActive
-                        ? 'Aviso automático fuera de comuna activado'
-                        : 'Aviso automático fuera de comuna desactivado',
-                      nextActive ? 'success' : 'info'
-                    );
-                  } catch (_) {}
-                }}
-                accessibilityLabel="Aviso automático 0-8 / 0-9 al salir o volver a la comuna"
-                activeOpacity={0.82}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
-                  <MapPin
-                    size={16}
-                    color={
-                      isComunaAutoAlertEnabled !== false
-                        ? isPinkMode
-                          ? '#F472B6'
-                          : isDarkMode
-                            ? '#34D399'
-                            : '#059669'
-                        : unifiedMutedText
-                    }
-                    style={styles.btnIconLeft}
-                  />
-                  <Text
-                    style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}
-                    numberOfLines={1}
-                  >
-                    AVISO 0-8 / 0-9 COMUNA
-                  </Text>
-                </View>
-                <View
-                  style={{
-                    paddingHorizontal: 8,
-                    paddingVertical: 3,
-                    borderRadius: 999,
-                    backgroundColor:
-                      isComunaAutoAlertEnabled !== false
-                        ? isPinkMode
-                          ? 'rgba(236, 72, 153, 0.30)'
-                          : 'rgba(16, 185, 129, 0.22)'
-                        : isDarkMode
-                          ? 'rgba(148, 163, 184, 0.16)'
-                          : 'rgba(15, 23, 42, 0.08)'
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 9.5,
-                      fontWeight: '900',
-                      letterSpacing: 0.5,
-                      color:
-                        isComunaAutoAlertEnabled !== false
-                          ? isPinkMode
-                            ? '#FBCFE8'
+              {allowEstados0809 ? (
+                <TouchableOpacity
+                  ref={autoConfigBtnRef}
+                  dataSet={{ rbTheme: '1' }}
+                  style={[
+                    styles.unifiedBtn,
+                    {
+                      marginTop: 8,
+                      justifyContent: 'space-between',
+                      paddingHorizontal: 14
+                    },
+                    isComunaAutoAlertEnabled !== false || statusScheduleConfig?.enabled
+                      ? {
+                          backgroundColor: isPinkMode
+                            ? 'rgba(236, 72, 153, 0.20)'
                             : isDarkMode
-                              ? '#6EE7B7'
-                              : '#047857'
+                              ? 'rgba(16, 185, 129, 0.13)'
+                              : 'rgba(16, 185, 129, 0.11)',
+                          borderColor: isPinkMode
+                            ? 'rgba(244, 114, 182, 0.56)'
+                            : isDarkMode
+                              ? 'rgba(52, 211, 153, 0.42)'
+                              : 'rgba(5, 150, 105, 0.34)'
+                        }
+                      : unifiedBtnSurface
+                  ]}
+                  onPress={() => {
+                    triggerHaptic('medium');
+                    runAnimatedCloseWithCallback(() => {
+                      setAutoConfigModalVisible(true);
+                    });
+                  }}
+                  accessibilityLabel="Abrir Configuración Automática de Estado 0-8 / 0-9"
+                  activeOpacity={0.82}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
+                    <Sliders
+                      size={16}
+                      color={
+                        isComunaAutoAlertEnabled !== false || statusScheduleConfig?.enabled
+                          ? isPinkMode
+                            ? '#F472B6'
+                            : isDarkMode
+                              ? '#34D399'
+                              : '#059669'
                           : unifiedMutedText
+                      }
+                      style={styles.btnIconLeft}
+                    />
+                    <Text
+                      style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}
+                      numberOfLines={1}
+                    >
+                      CONFIGURACIÓN AUTOMÁTICA
+                    </Text>
+                  </View>
+                  <View
+                    style={{
+                      paddingHorizontal: 8,
+                      paddingVertical: 3,
+                      borderRadius: 999,
+                      backgroundColor:
+                        isComunaAutoAlertEnabled !== false || statusScheduleConfig?.enabled
+                          ? isPinkMode
+                            ? 'rgba(236, 72, 153, 0.30)'
+                            : 'rgba(16, 185, 129, 0.22)'
+                          : isDarkMode
+                            ? 'rgba(148, 163, 184, 0.16)'
+                            : 'rgba(15, 23, 42, 0.08)'
                     }}
                   >
-                    {isComunaAutoAlertEnabled !== false ? 'ACTIVO' : 'OFF'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
+                    <Text
+                      style={{
+                        fontSize: 9.5,
+                        fontWeight: '900',
+                        letterSpacing: 0.5,
+                        color:
+                          isComunaAutoAlertEnabled !== false || statusScheduleConfig?.enabled
+                            ? isPinkMode
+                              ? '#FBCFE8'
+                              : isDarkMode
+                                ? '#6EE7B7'
+                                : '#047857'
+                            : unifiedMutedText
+                      }}
+                    >
+                      {isComunaAutoAlertEnabled !== false || statusScheduleConfig?.enabled ? 'ACTIVO' : 'NO'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ) : null}
 
               {/* SECCIÓN 3: SEGURIDAD (CAMBIAR CONTRASEÑA) */}
               <Text style={styles.sectionTitle}>SEGURIDAD</Text>
@@ -1032,63 +1101,78 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
   );
 
   if (isWeb && typeof document !== 'undefined' && document.body) {
-    return createPortal(
+    return (
       <>
-        <div
-          data-sentinel-backdrop="drawer"
-          onClick={handleAnimatedClose}
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: 9998,
-            backgroundColor: isPinkMode
-              ? 'rgba(18, 4, 15, 0.58)'
-              : isDarkMode
-                ? 'rgba(4, 7, 15, 0.58)'
-                : 'rgba(15, 23, 42, 0.34)',
-            backdropFilter: 'blur(12px) saturate(145%)',
-            WebkitBackdropFilter: 'blur(12px) saturate(145%)',
-            transform: 'none',
-            pointerEvents: isClosingNow ? 'none' : 'auto',
-            animation: isClosingNow
-              ? 'sentinelDrawerBackdropOut 175ms ease both'
-              : 'sentinelDrawerBackdropIn 130ms cubic-bezier(0.22, 1, 0.36, 1) both'
-          }}
+        {createPortal(
+          <>
+            <div
+              data-sentinel-backdrop="drawer"
+              onClick={handleAnimatedClose}
+              style={{
+                position: 'fixed',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                zIndex: 9998,
+                backgroundColor: isPinkMode
+                  ? 'rgba(18, 4, 15, 0.58)'
+                  : isDarkMode
+                    ? 'rgba(4, 7, 15, 0.58)'
+                    : 'rgba(15, 23, 42, 0.34)',
+                backdropFilter: 'blur(12px) saturate(145%)',
+                WebkitBackdropFilter: 'blur(12px) saturate(145%)',
+                transform: 'none',
+                pointerEvents: isClosingNow ? 'none' : 'auto',
+                animation: isClosingNow
+                  ? 'sentinelDrawerBackdropOut 175ms ease both'
+                  : 'sentinelDrawerBackdropIn 130ms cubic-bezier(0.22, 1, 0.36, 1) both'
+              }}
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              style={{
+                position: 'fixed',
+                top: 0,
+                right: 0,
+                bottom: 0,
+                left: 0,
+                zIndex: 9999,
+                display: 'flex',
+                flexDirection: 'row',
+                pointerEvents: 'none'
+              }}
+            >
+              {drawerPanelElement}
+            </div>
+          </>,
+          document.body
+        )}
+        <AutoStatusConfigModal
+          visible={autoConfigModalVisible}
+          onClose={() => setAutoConfigModalVisible(false)}
         />
-        <div
-          role="dialog"
-          aria-modal="true"
-          style={{
-            position: 'fixed',
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-            zIndex: 9999,
-            display: 'flex',
-            flexDirection: 'row',
-            pointerEvents: 'none'
-          }}
-        >
-          {drawerPanelElement}
-        </div>
-      </>,
-      document.body
+      </>
     );
   }
 
   return (
-    <Modal visible={shouldRenderDrawer} transparent animationType="none" onRequestClose={handleAnimatedClose}>
-      <View style={styles.overlayContainer}>
-        <TouchableWithoutFeedback onPress={handleAnimatedClose}>
-          <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
-        </TouchableWithoutFeedback>
-        {drawerPanelElement}
-      </View>
-    </Modal>
+    <>
+      <Modal visible={shouldRenderDrawer} transparent animationType="none" onRequestClose={handleAnimatedClose}>
+        <View style={styles.overlayContainer}>
+          <TouchableWithoutFeedback onPress={handleAnimatedClose}>
+            <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]} />
+          </TouchableWithoutFeedback>
+          {drawerPanelElement}
+        </View>
+      </Modal>
+      <AutoStatusConfigModal
+        visible={autoConfigModalVisible}
+        onClose={() => setAutoConfigModalVisible(false)}
+        onRequestHelp={onRequestAutoConfigHelp}
+      />
+    </>
   );
 };
 

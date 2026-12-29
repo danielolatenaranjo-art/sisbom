@@ -2726,10 +2726,26 @@ export function normalizeSaasClientDoc(docId, raw = {}) {
         }
       : null;
 
+  // Tipo de Institución Multitenant (BOMBEROS | MUNICIPALIDAD | SERVICIO_EMERGENCIA) — Cero licencias hardcodeadas
+  const tipoInstitucion = normalizeInstitutionType(raw.tipoInstitucion, nombreMostrar || nombreCliente);
+  const modulosSistema = normalizeInstitutionModulesConfig(raw.modulosSistema, tipoInstitucion);
+  const rawWebVault =
+    raw.accesoWebCore && typeof raw.accesoWebCore === 'object' ? raw.accesoWebCore : {};
+  const normalizedVaultDevices = normalizeWebCoreAccessConfigDoc(rawWebVault).dispositivos || {};
+  const accesoWebCore = {
+    habilitado: rawWebVault.habilitado !== false,
+    vaultTokenHash: String(rawWebVault.vaultTokenHash || '').trim().toLowerCase(),
+    rotatedAt: Number(rawWebVault.rotatedAt || 0) || 0,
+    dispositivos: normalizedVaultDevices
+  };
+
   return {
     key: licencia,
     licencia,
     licenciaSos,
+    tipoInstitucion,
+    modulosSistema,
+    accesoWebCore,
     nombreCliente,
     nombreMostrar,
     comuna,
@@ -2767,6 +2783,9 @@ export function buildCanonicalSaasClientDoc(raw = {}) {
   return {
     licencia: norm.licencia,
     licenciaSos: norm.licenciaSos,
+    tipoInstitucion: norm.tipoInstitucion,
+    modulosSistema: norm.modulosSistema,
+    accesoWebCore: norm.accesoWebCore,
     nombreCliente: norm.nombreCliente,
     nombreMostrar: norm.nombreMostrar,
     comuna: norm.comuna,
@@ -4499,7 +4518,7 @@ export function normalizeCoreReviewState(raw = {}) {
 }
 
 /**
- * Catálogo canónico de las 11 pestañas de SENTINEL CORE.
+ * Catálogo canónico de las pestañas de SENTINEL CORE.
  */
 export const CORE_ALL_TAB_IDS = [
   'dashboard',
@@ -4514,6 +4533,7 @@ export const CORE_ALL_TAB_IDS = [
   'victimas',
   'alertas',
   'radio',
+  'modulos',
 ];
 
 export const CORE_CAPITANIA_DEFAULT_TABS = ['bitacora', 'asistencia'];
@@ -4612,6 +4632,7 @@ export function resolveCoreUserPermissions(personDoc = {}) {
   if (alcanceCore === 'COMANDANCIA' && legacy9.every((m) => allowedTabs.includes(m))) {
     if (!allowedTabs.includes('sos')) allowedTabs = [...allowedTabs, 'sos'];
     if (!allowedTabs.includes('radio')) allowedTabs = [...allowedTabs, 'radio'];
+    if (!allowedTabs.includes('modulos')) allowedTabs = [...allowedTabs, 'modulos'];
     if (!allowedTabs.includes('informes')) allowedTabs = [...allowedTabs, 'informes'];
   }
   if (!hasExplicitPestanas) {
@@ -4620,9 +4641,9 @@ export function resolveCoreUserPermissions(personDoc = {}) {
     }
   }
 
-  // En Capitanía nunca corresponden las pestañas Despachos, Informe Institucional ni Radio CAD (exclusivas de Comandancia)
+  // En Capitanía nunca corresponden las pestañas Despachos, Informe Institucional, Radio CAD ni Módulos (exclusivas de Comandancia / Administración)
   if (alcanceCore === 'CAPITANIA') {
-    allowedTabs = allowedTabs.filter((t) => t !== 'despachos' && t !== 'radio' && t !== 'informes');
+    allowedTabs = allowedTabs.filter((t) => t !== 'despachos' && t !== 'radio' && t !== 'modulos' && t !== 'informes');
   }
 
   const hasCoreAccess = Boolean(rawAccessFlag && allowedTabs.length > 0);
@@ -4638,12 +4659,228 @@ export function resolveCoreUserPermissions(personDoc = {}) {
 }
 
 /**
- * Formatea el título institucional canónico para la tarjeta de Login unificada
- * (ej: "Chépica" -> "CUERPO DE BOMBEROS DE CHÉPICA").
+ * Tipos canónicos de institución soportados de forma Multitenant en SENTINEL V3.
  */
-export function formatCanonicalInstitutionTitle(rawName = '') {
-  if (!rawName) return 'CUERPO DE BOMBEROS';
-  const name = String(rawName).trim();
+export const SENTINEL_INSTITUTION_TYPES = [
+  { id: 'BOMBEROS', label: 'Cuerpo de Bomberos', shortLabel: 'Bomberos' },
+  { id: 'MUNICIPALIDAD', label: 'Ilustre Municipalidad / Seguridad Municipal', shortLabel: 'Municipalidad' },
+  { id: 'SERVICIO_EMERGENCIA', label: 'Servicio de Emergencia / Salud / Brigada', shortLabel: 'Servicio Emergencia' }
+];
+
+export function normalizeInstitutionType(rawTipo = '', rawNameHint = '') {
+  const clean = String(rawTipo || '').trim().toUpperCase();
+  if (clean === 'MUNICIPALIDAD' || clean === 'MUNI' || clean === 'ILUSTRE_MUNICIPALIDAD') {
+    return 'MUNICIPALIDAD';
+  }
+  if (
+    clean === 'SERVICIO_EMERGENCIA' ||
+    clean === 'EMERGENCIA' ||
+    clean === 'SALUD' ||
+    clean === 'SAMU' ||
+    clean === 'BRIGADA' ||
+    clean === 'PROTECCION_CIVIL'
+  ) {
+    return 'SERVICIO_EMERGENCIA';
+  }
+  if (clean === 'BOMBEROS' || clean === 'CUERPO_BOMBEROS') {
+    return 'BOMBEROS';
+  }
+  const hint = String(rawNameHint || '').trim().toUpperCase();
+  if (
+    /^I\.?\s*MUNICIPALIDAD\b/.test(hint) ||
+    /^ILUSTRE\s+MUNICIPALIDAD\b/.test(hint) ||
+    /^MUNICIPALIDAD\b/.test(hint)
+  ) {
+    return 'MUNICIPALIDAD';
+  }
+  if (
+    /^(SAMU|SERVICIO\s+DE\s+SALUD|CESFAM|CONAF|BRIGADA|PROTECCI[ÓO]N\s+CIVIL)\b/.test(hint)
+  ) {
+    return 'SERVICIO_EMERGENCIA';
+  }
+  return 'BOMBEROS';
+}
+
+export function resolveInstitutionTerminology(tipoOrClient = 'BOMBEROS') {
+  const tipo =
+    typeof tipoOrClient === 'object' && tipoOrClient !== null
+      ? normalizeInstitutionType(tipoOrClient.tipoInstitucion, tipoOrClient.nombreMostrar || tipoOrClient.nombreCliente)
+      : normalizeInstitutionType(tipoOrClient);
+
+  if (tipo === 'MUNICIPALIDAD') {
+    return {
+      tipoInstitucion: 'MUNICIPALIDAD',
+      isBomberos: false,
+      isMunicipalidad: true,
+      authRoleTitle: 'Administrador Municipal',
+      authStepSubtitle: 'AUTORIZACIÓN DE ADMINISTRADOR',
+      personSingular: 'Funcionario',
+      personPlural: 'Funcionarios',
+      fleetTitle: 'Flota Municipal',
+      stationTitle: 'Dependencia Central',
+      companySingular: 'Departamento / Unidad',
+      companyPlural: 'Departamentos / Unidades',
+      requiresIdRadial: false
+    };
+  }
+  if (tipo === 'SERVICIO_EMERGENCIA') {
+    return {
+      tipoInstitucion: 'SERVICIO_EMERGENCIA',
+      isBomberos: false,
+      isMunicipalidad: false,
+      authRoleTitle: 'Administrador del Sistema',
+      authStepSubtitle: 'AUTORIZACIÓN DE ADMINISTRADOR',
+      personSingular: 'Operador',
+      personPlural: 'Personal Operativo',
+      fleetTitle: 'Unidades Móviles',
+      stationTitle: 'Base Operativa',
+      companySingular: 'Base / Unidad',
+      companyPlural: 'Bases / Unidades',
+      requiresIdRadial: false
+    };
+  }
+  return {
+    tipoInstitucion: 'BOMBEROS',
+    isBomberos: true,
+    isMunicipalidad: false,
+    authRoleTitle: 'Comandante',
+    authStepSubtitle: 'AUTORIZACIÓN DE COMANDANTE',
+    personSingular: 'Bombero',
+    personPlural: 'Bomberos',
+    fleetTitle: 'Material Mayor',
+    stationTitle: 'Cuartel General',
+    companySingular: 'Compañía',
+    companyPlural: 'Compañías',
+    requiresIdRadial: true
+  };
+}
+
+export const CAD_MODULAR_TABS_CATALOG = [
+  { id: 'despacho', label: 'Despachos', description: 'Consola principal de recepción y despacho de emergencias', locked: true },
+  { id: 'historial', label: 'Historial', description: 'Registro histórico y edición administrativa de servicios', locked: false },
+  { id: 'personal', label: 'Personal', description: 'Disponibilidad operativa del personal (0-9 / 0-8)', locked: false },
+  { id: 'materialMayor', label: 'Material Mayor / Flota', description: 'Estado de vehículos, salidas, 6-14 y rutas GPS', locked: false },
+  { id: 'mapa', label: 'Mapa Táctico', description: ' Posición GPS en vivo de móviles, personal, sectores y puntos de interés', locked: false },
+  { id: 'pruebaRadial', label: 'Prueba Radial (11-5)', description: 'Control diario de comunicaciones radiales 11-5', locked: false },
+  { id: 'alertas', label: 'Alertas y Órdenes', description: 'Comunicados oficiales, órdenes del día y mensajería interna', locked: false },
+  { id: 'sirena', label: 'Control Automatizado', description: 'Accionamiento físico de sirena de cuartel, tonos y portones ESP32', locked: false }
+];
+
+export const LINK_MODULAR_TABS_CATALOG = [
+  { id: 'DESPACHOS', label: 'Despachos Móvil', description: 'Despacho táctico de emergencias desde el teléfono', locked: true },
+  { id: 'UNIDADES', label: 'Unidades / Flota', description: 'Control móvil de vehículos y estados en ruta', locked: false },
+  { id: 'PERSONAL', label: 'Personal', description: 'Listado y disponibilidad de personal en teléfono', locked: false },
+  { id: 'SIRENA', label: 'Teléfono / SMS GPS y Sirena', description: 'Enlace de llamadas, envío de SMS/WhatsApp con GPS y sirena remota', locked: false }
+];
+
+export const ONE_MODULAR_BOTTOM_TABS_CATALOG = [
+  { id: 'actividad', label: 'Despachos', description: 'Botón principal de despachos activos y emergencias en la barra inferior', locked: true },
+  { id: 'ordenes', label: 'Órdenes', description: 'Botón de Órdenes del Día y circulares oficiales en la barra inferior', locked: false },
+  { id: 'alertas', label: 'Alertas', description: 'Botón de Alertas institucionales y mensajería en la barra inferior', locked: false },
+  { id: 'asistencia', label: 'Asistencia', description: 'Botón de historial y porcentaje de listas de asistencia en la barra inferior', locked: false },
+  { id: 'disponibles', label: 'Recursos', description: 'Botón de Mapa GPS, Unidades y Personal en la barra inferior (según rol autorizado)', locked: false },
+  { id: 'sci', label: 'Comando SCI', description: 'Botón y encabezado de Sistema de Comando de Incidentes en emergencias activas', locked: false }
+];
+
+export const ONE_MODULAR_FEATURES_CATALOG = [
+  { id: 'solicitarDespacho', label: 'Botón "Solicitar Despacho"', description: 'Permite al personal enviar solicitud de emergencia con GPS y fotos desde ONE' },
+  { id: 'estados0809', label: 'Botones Disponibilidad (0-9 / 0-8)', description: 'Selector rápido Disponible / No Disponible en la tarjeta superior de ONE' },
+  { id: 'portonRemoto', label: 'Apertura Remota de Portón', description: 'Botón de apertura de portón para usuarios habilitados' },
+  { id: 'moduloMed', label: 'Acceso a SENTINEL MED', description: 'Botón de Departamento Médico / Fichas Clínicas en menú lateral' }
+];
+
+export function normalizeInstitutionModulesConfig(raw = null, tipoInstitucion = 'BOMBEROS') {
+  const tipo = normalizeInstitutionType(tipoInstitucion);
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawCad = src.cad && typeof src.cad === 'object' ? src.cad : {};
+  const rawLink = src.link && typeof src.link === 'object' ? src.link : {};
+  const rawOne = src.one && typeof src.one === 'object' ? src.one : {};
+  const isNonFire = tipo !== 'BOMBEROS';
+
+  const cad = {
+    despacho: true,
+    historial: rawCad.historial !== undefined ? Boolean(rawCad.historial) : true,
+    personal: rawCad.personal !== undefined ? Boolean(rawCad.personal) : true,
+    materialMayor: rawCad.materialMayor !== undefined ? Boolean(rawCad.materialMayor) : true,
+    mapa: rawCad.mapa !== undefined ? Boolean(rawCad.mapa) : true,
+    pruebaRadial: rawCad.pruebaRadial !== undefined ? Boolean(rawCad.pruebaRadial) : !isNonFire,
+    alertas: rawCad.alertas !== undefined ? Boolean(rawCad.alertas) : true,
+    sirena: rawCad.sirena !== undefined ? Boolean(rawCad.sirena) : !isNonFire
+  };
+
+  const link = {
+    DESPACHOS: true,
+    UNIDADES: rawLink.UNIDADES !== undefined ? Boolean(rawLink.UNIDADES) : true,
+    PERSONAL: rawLink.PERSONAL !== undefined ? Boolean(rawLink.PERSONAL) : true,
+    SIRENA: rawLink.SIRENA !== undefined ? Boolean(rawLink.SIRENA) : true
+  };
+
+  const one = {
+    actividad: true,
+    ordenes: rawOne.ordenes !== undefined ? Boolean(rawOne.ordenes) : !isNonFire,
+    alertas: rawOne.alertas !== undefined ? Boolean(rawOne.alertas) : true,
+    asistencia: rawOne.asistencia !== undefined ? Boolean(rawOne.asistencia) : !isNonFire,
+    disponibles: rawOne.disponibles !== undefined ? Boolean(rawOne.disponibles) : true,
+    sci: rawOne.sci !== undefined ? Boolean(rawOne.sci) : !isNonFire,
+    solicitarDespacho: rawOne.solicitarDespacho !== undefined ? Boolean(rawOne.solicitarDespacho) : true,
+    estados0809: rawOne.estados0809 !== undefined ? Boolean(rawOne.estados0809) : true,
+    portonRemoto: rawOne.portonRemoto !== undefined ? Boolean(rawOne.portonRemoto) : !isNonFire,
+    moduloMed: rawOne.moduloMed !== undefined ? Boolean(rawOne.moduloMed) : !isNonFire
+  };
+
+  return {
+    tipoInstitucion: tipo,
+    cad,
+    link,
+    one,
+    updatedAt: Number(src.updatedAt || src._metaTimestamp || 0) || 0,
+    updatedBy: String(src.updatedBy || '').trim(),
+    _metaTimestamp: Number(src._metaTimestamp || src.updatedAt || 0) || 0
+  };
+}
+
+export function buildCanonicalInstitutionModulesConfig(raw = {}, tipoInstitucion = 'BOMBEROS') {
+  const nowMs = Number(raw.updatedAt || Date.now()) || Date.now();
+  const norm = normalizeInstitutionModulesConfig(raw, raw.tipoInstitucion || tipoInstitucion);
+  return {
+    ...norm,
+    updatedAt: nowMs,
+    _metaTimestamp: nowMs
+  };
+}
+
+/**
+ * Formatea el título institucional canónico para la tarjeta de Login y encabezados de forma Multitenant:
+ * - BOMBEROS: "Placilla" -> "CUERPO DE BOMBEROS DE PLACILLA"
+ * - MUNICIPALIDAD: "Placilla" / "Ilustre Municipalidad de Placilla" -> "ILUSTRE MUNICIPALIDAD DE PLACILLA"
+ * - SERVICIO_EMERGENCIA: preserva el nombre institucional oficial en mayúsculas.
+ */
+export function formatCanonicalInstitutionTitle(rawName = '', optionsOrTipo = '') {
+  const explicitTipo =
+    typeof optionsOrTipo === 'object' && optionsOrTipo !== null
+      ? optionsOrTipo.tipoInstitucion || ''
+      : optionsOrTipo;
+  const tipo = normalizeInstitutionType(explicitTipo, rawName);
+  const name = String(rawName || '').trim();
+
+  if (tipo === 'MUNICIPALIDAD') {
+    if (!name) return 'ILUSTRE MUNICIPALIDAD';
+    const cleanMuni = name
+      .replace(/^ilustre\s+municipalidad\s+de\s+/i, '')
+      .replace(/^i\.?\s*municipalidad\s+de\s+/i, '')
+      .replace(/^municipalidad\s+de\s+/i, '')
+      .replace(/^ilustre\s+municipalidad\s+/i, '')
+      .replace(/^municipalidad\s+/i, '')
+      .trim();
+    if (!cleanMuni) return 'ILUSTRE MUNICIPALIDAD';
+    return `ILUSTRE MUNICIPALIDAD DE ${cleanMuni.toUpperCase()}`;
+  }
+
+  if (tipo === 'SERVICIO_EMERGENCIA') {
+    return name ? name.toUpperCase() : 'SERVICIO DE EMERGENCIA';
+  }
+
+  if (!name) return 'CUERPO DE BOMBEROS';
   const clean = name
     .replace(/^cuerpo\s+de\s+bomberos\s+de\s+/i, '')
     .replace(/^cuerpo\s+de\s+bomberos\s+/i, '')
@@ -4975,16 +5212,26 @@ export function matchPersonnelCredentials(
 }
 
 /**
- * Valida la autorización de un módulo por parte del Comandante:
- * El "Usuario" ingresado es estrictamente su `idRegistro` (junto con su "Clave de Acceso").
- * Si el usuario (`idRegistro`) encontrado en `personal` posee `idRadial === "1"`, significa que es el Comandante y se autoriza.
+ * Valida la autorización de un dispositivo en Paso 2 de forma Multitenant:
+ * - Para `BOMBEROS`: acepta Comandante (`idRadial === "1"`) O usuario con `modoAdmin === true`.
+ * - Para `MUNICIPALIDAD` / `SERVICIO_EMERGENCIA` (sin `idRadial`): exige usuario Administrador (`modoAdmin === true`).
  */
 export function verifyCommanderAuthorization(
   personnelList = [],
   username = '',
   password = '',
-  firebaseAuthConfirmed = false
+  optionsOrFirebaseAuthConfirmed = false
 ) {
+  const isObj =
+    optionsOrFirebaseAuthConfirmed && typeof optionsOrFirebaseAuthConfirmed === 'object';
+  const firebaseAuthConfirmed = isObj
+    ? Boolean(optionsOrFirebaseAuthConfirmed.firebaseAuthConfirmed)
+    : Boolean(optionsOrFirebaseAuthConfirmed);
+  const tipoInstitucion = normalizeInstitutionType(
+    isObj ? optionsOrFirebaseAuthConfirmed.tipoInstitucion : '',
+    isObj ? optionsOrFirebaseAuthConfirmed.clientName : ''
+  );
+
   const u = String(username || '').trim().toLowerCase();
   const p = String(password || '').trim();
   if (!u || !p) {
@@ -5000,22 +5247,29 @@ export function verifyCommanderAuthorization(
   }
 
   const list = Array.isArray(personnelList) ? personnelList : [];
-  const matchesIdRegistro = (x) => {
+  const uCleanRut = u.replace(/[^0-9kk]/gi, '').toLowerCase();
+  const matchesIdentity = (x) => {
     if (!x || typeof x !== 'object') return false;
     const idReg = String(x.idRegistro ?? x.id ?? '').trim().toLowerCase();
-    return Boolean(idReg && idReg === u);
+    if (idReg && idReg === u) return true;
+    // En Municipalidades / Servicios de Emergencia también permitir RUT limpio si fue registrado como RUT
+    if (tipoInstitucion !== 'BOMBEROS' && uCleanRut) {
+      const rutClean = String(x.rut ?? '').replace(/[^0-9kk]/gi, '').toLowerCase();
+      if (rutClean && rutClean === uCleanRut) return true;
+    }
+    return false;
   };
 
   let found = list.find(
-    (x) => matchesIdRegistro(x) && String(x.contrasena ?? x.password ?? '').trim() === p
+    (x) => matchesIdentity(x) && String(x.contrasena ?? x.password ?? '').trim() === p
   );
 
   if (!found && firebaseAuthConfirmed) {
-    found = list.find((x) => matchesIdRegistro(x));
+    found = list.find((x) => matchesIdentity(x));
   }
 
   if (!found) {
-    const msg = 'Usuario (idRegistro) o Clave de Acceso incorrectos';
+    const msg = 'Usuario o Clave de Acceso incorrectos';
     return {
       ok: false,
       authorized: false,
@@ -5026,8 +5280,23 @@ export function verifyCommanderAuthorization(
     };
   }
 
-  if (!isCanonicalCommander(found)) {
-    const msg = 'Acceso denegado: El usuario ingresado no posee ID Radial = 1 (Comandante)';
+  const isAdmin = hasAdminModeFlag(found);
+  const isCmd = isCanonicalCommander(found);
+
+  if (tipoInstitucion !== 'BOMBEROS') {
+    if (!isAdmin && !isCmd) {
+      const msg = 'Acceso denegado: El usuario ingresado no posee permisos de Administrador.';
+      return {
+        ok: false,
+        authorized: false,
+        person: null,
+        commander: null,
+        reason: msg,
+        error: msg
+      };
+    }
+  } else if (!isCmd && !isAdmin) {
+    const msg = 'Acceso denegado: Requiere Comandante (ID Radial = 1) o Usuario Administrador.';
     return {
       ok: false,
       authorized: false,
@@ -6844,6 +7113,61 @@ export const SOS_CAD_KEY_OPTIONS = [
   'ALARMA FORESTAL'
 ];
 
+export const SOS_DESTINATION_MODES = [
+  {
+    id: 'BOMBEROS',
+    label: 'Solo Bomberos (Despacho)',
+    shortBadge: 'BOMBEROS',
+    primaryInstitution: 'BOMBEROS',
+    copyInstitution: null
+  },
+  {
+    id: 'MUNICIPALIDAD',
+    label: 'Solo Municipalidad (Despacho)',
+    shortBadge: 'MUNICIPALIDAD',
+    primaryInstitution: 'MUNICIPALIDAD',
+    copyInstitution: null
+  },
+  {
+    id: 'AMBOS_BOMBEROS',
+    label: 'Mixto: Despacha Bomberos + Municipalidad en Conocimiento',
+    shortBadge: 'BOMBEROS + AVISO MUNI',
+    primaryInstitution: 'BOMBEROS',
+    copyInstitution: 'MUNICIPALIDAD'
+  },
+  {
+    id: 'AMBOS_MUNICIPALIDAD',
+    label: 'Mixto: Despacha Municipalidad + Bomberos en Conocimiento',
+    shortBadge: 'MUNI + AVISO BOMBEROS',
+    primaryInstitution: 'MUNICIPALIDAD',
+    copyInstitution: 'BOMBEROS'
+  }
+];
+
+export function normalizeSosDestinationMode(rawDest = '') {
+  const clean = String(rawDest || '').trim().toUpperCase();
+  if (clean === 'MUNICIPALIDAD') return 'MUNICIPALIDAD';
+  if (clean === 'AMBOS_BOMBEROS' || clean === 'AMBOS') return 'AMBOS_BOMBEROS';
+  if (clean === 'AMBOS_MUNICIPALIDAD') return 'AMBOS_MUNICIPALIDAD';
+  return 'BOMBEROS';
+}
+
+export function resolveSosRoutingTargetsForCategory(rawDestOrCat = 'BOMBEROS') {
+  const rawVal =
+    typeof rawDestOrCat === 'object' && rawDestOrCat !== null
+      ? rawDestOrCat.destinoEntidad
+      : rawDestOrCat;
+  const mode = normalizeSosDestinationMode(rawVal);
+  const found = SOS_DESTINATION_MODES.find((m) => m.id === mode) || SOS_DESTINATION_MODES[0];
+  return {
+    destinoEntidad: found.id,
+    primaryInstitution: found.primaryInstitution,
+    copyInstitution: found.copyInstitution,
+    isMixed: Boolean(found.copyInstitution),
+    shortBadge: found.shortBadge
+  };
+}
+
 export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
   if (!raw || typeof raw !== 'object') return null;
 
@@ -6852,12 +7176,11 @@ export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
     ? SOS_INCIDENT_CATEGORIES.find((c) => c.id === rawIdCandidate) || null
     : null;
 
-  const rawDest = String(
+  const destinoEntidad = normalizeSosDestinationMode(
     raw.destinoEntidad || baseDefault?.destinoEntidad || 'BOMBEROS'
-  )
-    .trim()
-    .toUpperCase();
-  const destinoEntidad = rawDest === 'MUNICIPALIDAD' ? 'MUNICIPALIDAD' : 'BOMBEROS';
+  );
+  const isMuniPrimary =
+    destinoEntidad === 'MUNICIPALIDAD' || destinoEntidad === 'AMBOS_MUNICIPALIDAD';
 
   const nombreComunidad = String(
     raw.nombreComunidad ?? raw.nombre ?? raw.label ?? baseDefault?.nombreComunidad ?? ''
@@ -6873,32 +7196,36 @@ export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
       .replace(/[^A-Z0-9]+/g, '_')
       .replace(/^_+|_+$/g, '')
       .slice(0, 38);
-    const prefix = destinoEntidad === 'MUNICIPALIDAD' ? 'BTN_MUNI' : 'BTN_BOMB';
+    const prefix = isMuniPrimary ? 'BTN_MUNI' : 'BTN_BOMB';
     cleanId = `${prefix}_${slugName || 'ALERTA'}_${index + 1}`.slice(0, 64);
   }
+
+  const defaultDesc =
+    destinoEntidad === 'AMBOS_BOMBEROS'
+      ? 'Alerta a Bomberos para despacho y aviso simultáneo a la Municipalidad'
+      : destinoEntidad === 'AMBOS_MUNICIPALIDAD'
+        ? 'Alerta a Municipalidad para gestión y aviso simultáneo a Bomberos'
+        : isMuniPrimary
+          ? 'Alerta comunitaria dirigida a Seguridad y Emergencia Municipal'
+          : 'Alerta comunitaria dirigida a la Central de Alarmas de Bomberos';
 
   const descripcionComunidad =
     String(
       raw.descripcionComunidad ??
         raw.descripcion ??
         baseDefault?.descripcionComunidad ??
-        (destinoEntidad === 'MUNICIPALIDAD'
-          ? 'Alerta comunitaria dirigida a Seguridad y Emergencia Municipal'
-          : 'Alerta comunitaria dirigida a la Central de Alarmas de Bomberos')
-    ).trim() ||
-    (destinoEntidad === 'MUNICIPALIDAD'
-      ? 'Alerta comunitaria dirigida a Seguridad y Emergencia Municipal'
-      : 'Alerta comunitaria dirigida a la Central de Alarmas de Bomberos');
+        defaultDesc
+    ).trim() || defaultDesc;
 
   const rawClave = String(
     raw.claveSugeridaCad ??
       baseDefault?.claveSugeridaCad ??
-      (destinoEntidad === 'MUNICIPALIDAD' ? '10-9' : '10-8')
+      (isMuniPrimary ? '10-9' : '10-8')
   )
     .trim()
     .toUpperCase();
   const claveSugeridaCad =
-    rawClave || (destinoEntidad === 'MUNICIPALIDAD' ? '10-9' : '10-8');
+    rawClave || (isMuniPrimary ? '10-9' : '10-8');
 
   const rawPrio = String(raw.prioridad || baseDefault?.prioridad || 'ALTA')
     .trim()
@@ -6914,14 +7241,14 @@ export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
     .toUpperCase();
   const icono = validIcons.has(rawIcon)
     ? rawIcon
-    : destinoEntidad === 'MUNICIPALIDAD'
+    : isMuniPrimary
       ? 'SHIELD'
       : 'ALERT';
 
   const rawColor = String(raw.color || baseDefault?.color || '').trim();
   const color = /^#[0-9a-fA-F]{3,8}$/.test(rawColor)
     ? rawColor
-    : destinoEntidad === 'MUNICIPALIDAD'
+    : isMuniPrimary
       ? '#0284c7'
       : '#ef4444';
 
@@ -6930,7 +7257,7 @@ export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
       ? Boolean(raw.enabledByDefault)
       : baseDefault?.enabledByDefault !== undefined
         ? Boolean(baseDefault.enabledByDefault)
-        : destinoEntidad !== 'MUNICIPALIDAD';
+        : !isMuniPrimary;
 
   return {
     id: cleanId,
@@ -7438,7 +7765,14 @@ export function buildCanonicalSosReportDoc(raw = {}) {
     geoOrigenUpper.includes('BOMBERO_ONE') ||
     repIdUpper.startsWith('BOM_') ||
     repCargoUpper.includes('BOMBERO SENTINEL ONE');
-  const origenSistema = isFromOne ? 'SENTINEL_ONE' : 'SENTINEL_SOS';
+  const rawModoRec = String(raw.modoRecepcion || 'DESPACHO').trim().toUpperCase();
+  const modoRecepcion = rawModoRec === 'INFORMATIVO' ? 'INFORMATIVO' : 'DESPACHO';
+  const esSolicitudApoyoInter = Boolean(raw.esSolicitudApoyoInterinstitucional);
+  const origenSistema = esSolicitudApoyoInter
+    ? 'SENTINEL_INTERINSTITUCIONAL'
+    : isFromOne
+      ? 'SENTINEL_ONE'
+      : 'SENTINEL_SOS';
 
   const fotos = Array.isArray(raw.fotos)
     ? raw.fotos
@@ -7453,7 +7787,18 @@ export function buildCanonicalSosReportDoc(raw = {}) {
   return {
     idReporte,
     origenSistema,
-    destinoEntidad: String(raw.destinoEntidad || cat.destinoEntidad || 'BOMBEROS').trim().toUpperCase(),
+    destinoEntidad: normalizeSosDestinationMode(raw.destinoEntidad || cat.destinoEntidad || 'BOMBEROS'),
+    modoRecepcion,
+    institucionDespachaNombre: String(raw.institucionDespachaNombre || '').trim().toUpperCase(),
+    esSolicitudApoyoInterinstitucional: esSolicitudApoyoInter,
+    licenciaInstitucionOrigen: String(raw.licenciaInstitucionOrigen || '').trim().toUpperCase(),
+    nombreInstitucionOrigen: String(raw.nombreInstitucionOrigen || '').trim().toUpperCase(),
+    tipoInstitucionOrigen: String(raw.tipoInstitucionOrigen || '').trim().toUpperCase(),
+    idServicioOrigen: String(raw.idServicioOrigen || '').trim(),
+    tipoApoyoRequerido: String(raw.tipoApoyoRequerido || '').trim().toUpperCase(),
+    estadoRespuestaApoyo: String(raw.estadoRespuestaApoyo || '').trim().toUpperCase(),
+    respondidoPorInstitucion: String(raw.respondidoPorInstitucion || '').trim().toUpperCase(),
+    respondidoAt: raw.respondidoAt ? Number(raw.respondidoAt) : null,
     esRoaming: Boolean(raw.esRoaming),
     licenciaDestino: String(raw.licenciaDestino || '').trim().toUpperCase(),
     comunaIncidente: extractCleanSosComunaName(raw.comunaIncidente || ''),
@@ -9207,6 +9552,7 @@ export function normalizeRadioDispatchConfig(raw = {}) {
     if (!url.startsWith('https://')) return;
     const cleanSlot = normalizeRadioToneSlotId(slotKey);
     if (!cleanSlot) return;
+    const rawIosWavUrl = String(item.iosWavUrl || '').trim();
     tonos[cleanSlot] = {
       slotId: cleanSlot,
       url,
@@ -9215,6 +9561,9 @@ export function normalizeRadioDispatchConfig(raw = {}) {
       mimeType: String(item.mimeType || 'audio/wav').trim(),
       sizeBytes: Math.max(0, Number(item.sizeBytes || 0) || 0),
       durationSec: Math.max(0, Math.round((Number(item.durationSec || 0) || 0) * 100) / 100),
+      iosWavUrl: rawIosWavUrl.startsWith('https://') ? rawIosWavUrl : (url.toLowerCase().includes('.wav') ? url : ''),
+      iosStoragePath: String(item.iosStoragePath || '').trim(),
+      iosFileName: String(item.iosFileName || '').trim(),
       updatedAt: Number(item.updatedAt || src.updatedAt || 0) || 0,
     };
   });
@@ -9310,6 +9659,7 @@ export function normalizeRadioDispatchConfig(raw = {}) {
 
     const rawUrl = String(item.url || item.audioUrl || item.downloadUrl || '').trim();
     const url = rawUrl.startsWith('https://') ? rawUrl : '';
+    const rawIosWavUrl = String(item.iosWavUrl || '').trim();
     const linkedSlotId = item.slotId ? normalizeRadioToneSlotId(item.slotId) : '';
 
     botonesConsola.push({
@@ -9328,6 +9678,9 @@ export function normalizeRadioDispatchConfig(raw = {}) {
       mimeType: String(item.mimeType || 'audio/wav').trim(),
       sizeBytes: Math.max(0, Number(item.sizeBytes || 0) || 0),
       durationSec: Math.max(0, Math.round((Number(item.durationSec || 0) || 0) * 100) / 100),
+      iosWavUrl: rawIosWavUrl.startsWith('https://') ? rawIosWavUrl : (url.toLowerCase().includes('.wav') ? url : ''),
+      iosStoragePath: String(item.iosStoragePath || '').trim(),
+      iosFileName: String(item.iosFileName || '').trim(),
       updatedAt: Number(item.updatedAt || src.updatedAt || 0) || 0,
     });
   });
@@ -12609,6 +12962,302 @@ export function buildEmergencyPhonesForComuna(
 
   return out;
 }
+
+// ============================================================================
+// TONOS DINÁMICOS MULTITENANT POR INSTITUCIÓN (UN SOLO TONO BASE DE FÁBRICA EN
+// APPS + PERSONALIZACIÓN DESDE SENTINEL CORE PARA ANDROID, iOS, LINK Y CAD)
+// ============================================================================
+
+export const SYSTEM_GLOBAL_TONE_SLOTS = [
+  {
+    id: 'TONO_BASE_DESPACHO',
+    label: 'Tono General de Despacho (Base)',
+    description: 'Suena en cualquier emergencia o clave que no tenga un audio individual asignado.'
+  },
+  {
+    id: 'TONO_ORDEN_IMPORTANTE',
+    label: 'Tono de Orden / Alerta Importante',
+    description: 'Suena en alertas institucionales urgentes y órdenes prioritarias.'
+  },
+  {
+    id: 'TONO_EVACUACION',
+    label: 'Tono Crítico de Evacuación / Mayday',
+    description: 'Suena en órdenes inmediatas de evacuación y alertas críticas en terreno.'
+  }
+];
+
+/**
+ * Construye el nombre determinístico corto (.wav, <= 38 caracteres) para la carpeta
+ * `<AppContainer>/Library/Sounds/` de iOS APNs / Critical Alerts.
+ */
+export function buildDeterministicIosToneFileName(slotId = '', updatedAt = 0) {
+  const cleanSlot = String(slotId || 'BASE')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 18) || 'BASE';
+  const tsTail = String(Math.max(0, Number(updatedAt || 0))).slice(-8) || '1';
+  return `st_${cleanSlot.toLowerCase()}_${tsTail}.wav`;
+}
+
+/**
+ * Construye el manifiesto compacto de tonos personalizados de la institución desde
+ * `configuracion/radio_despacho` para descarga y caché local en Android (`filesDir/custom_tones`),
+ * iOS (`Library/Sounds`), `SENTINEL LINK`, `SENTINEL CAD` y Cloud Functions.
+ */
+export function buildMobileCustomTonesManifest(radioConfig = {}) {
+  const cfg = normalizeRadioDispatchConfig(radioConfig);
+  const entriesBySlot = {};
+
+  const registerTone = (slotKey, item = {}, fallbackLabel = '') => {
+    const cleanSlot = normalizeRadioToneSlotId(slotKey);
+    if (!cleanSlot) return;
+    const primaryUrl = String(item.url || '').trim();
+    const iosWavUrl = String(item.iosWavUrl || '').trim();
+    const bestDownloadUrl = iosWavUrl || primaryUrl;
+    if (!bestDownloadUrl.startsWith('https://')) return;
+    const updatedAt = Number(item.updatedAt || cfg.updatedAt || 0) || 0;
+    const iosFileName =
+      String(item.iosFileName || '').trim() ||
+      (iosWavUrl ? buildDeterministicIosToneFileName(cleanSlot, updatedAt) : '');
+
+    entriesBySlot[cleanSlot] = {
+      slotId: cleanSlot,
+      label: String(fallbackLabel || cleanSlot).trim(),
+      url: primaryUrl || bestDownloadUrl,
+      iosWavUrl: iosWavUrl || (primaryUrl.toLowerCase().includes('.wav') ? primaryUrl : ''),
+      iosFileName,
+      durationSec: Number(item.durationSec || 0) || 0,
+      updatedAt
+    };
+  };
+
+  Object.entries(cfg.tonos || {}).forEach(([slotKey, item]) => {
+    registerTone(slotKey, item, slotKey);
+  });
+
+  (cfg.botonesConsola || []).forEach((btn) => {
+    if (!btn) return;
+    const slotKey = normalizeRadioToneSlotId(btn.clave || btn.slotId);
+    if (btn.url || btn.iosWavUrl) {
+      registerTone(slotKey, btn, btn.clave);
+    }
+  });
+
+  return {
+    versionTs: Number(cfg._metaTimestamp || cfg.updatedAt || 0) || 0,
+    tones: entriesBySlot
+  };
+}
+
+/**
+ * Resuelve el tono dinámico personalizado de la institución para un despacho o alerta móvil.
+ * Si la institución no subió un tono para esa clave ni un tono base general, retorna `null`
+ * para que la aplicación reproduzca su único tono base universal (`despacho.mp3` / `despacho.wav`).
+ */
+export function resolveInstitutionMobileTone(
+  radioConfig = {},
+  { clave = '', claveApoyo = '', tipoNotificacion = 'DESPACHO' } = {}
+) {
+  const manifest = buildMobileCustomTonesManifest(radioConfig);
+  const tones = manifest.tones || {};
+  const notifType = String(tipoNotificacion || 'DESPACHO').trim().toUpperCase();
+
+  if (notifType === 'EVACUACION' || notifType === 'MAYDAY') {
+    if (tones.TONO_EVACUACION) return { ...tones.TONO_EVACUACION, matchType: 'GLOBAL_EVACUACION' };
+  }
+
+  if (notifType === 'ORDEN_IMPORTANTE' || notifType === 'ALERTA_IMPORTANTE') {
+    if (tones.TONO_ORDEN_IMPORTANTE) {
+      return { ...tones.TONO_ORDEN_IMPORTANTE, matchType: 'GLOBAL_ORDEN' };
+    }
+  }
+
+  const cleanReqKey = String(clave || '').trim().toUpperCase();
+  const effectiveSupportSubKey = extractSupport1012SubKey(cleanReqKey, claveApoyo);
+  const targetKey =
+    effectiveSupportSubKey && cleanReqKey.startsWith('10-12')
+      ? effectiveSupportSubKey
+      : cleanReqKey;
+
+  const slotId = normalizeRadioToneSlotId(targetKey);
+  if (slotId && tones[slotId]) {
+    return { ...tones[slotId], matchType: 'EXACT_KEY' };
+  }
+
+  if (tones.TONO_BASE_DESPACHO) {
+    return { ...tones.TONO_BASE_DESPACHO, matchType: 'GLOBAL_BASE' };
+  }
+
+  return null;
+}
+
+// ============================================================================
+// PUENTE BIDIRECCIONAL DE APOYO Y DESPACHO INTER-INSTITUCIONAL EN LA MISMA COMUNA
+// (BOMBEROS <-> MUNICIPALIDAD <-> SERVICIOS DE EMERGENCIA)
+// ============================================================================
+
+export const INTER_INSTITUTION_SUPPORT_PRESETS = {
+  TO_MUNICIPALIDAD: [
+    { id: 'CAMION_ALJIBE', label: 'Camión Aljibe Municipal', claveSugerida: 'APOYO ALJIBE' },
+    { id: 'SEGURIDAD_CIUDADANA', label: 'Seguridad Ciudadana / Patrulla', claveSugerida: 'SEGURIDAD' },
+    { id: 'CORTE_TRANSITO', label: 'Corte de Tránsito / Ruta', claveSugerida: 'TRÁNSITO' },
+    { id: 'MAQUINARIA_PESADA', label: 'Maquinaria / Retroexcavadora', claveSugerida: 'MAQUINARIA' },
+    { id: 'DIDECO_SOCIAL', label: 'Asistencia Social / DIDECO / Albergue', claveSugerida: 'EMERGENCIA SOCIAL' },
+    { id: 'DESPACHO_MUNICIPAL', label: 'Otro Apoyo / Despacho Municipal', claveSugerida: 'EMERGENCIA MUNI' }
+  ],
+  TO_BOMBEROS: [
+    { id: 'INCENDIO_ESTRUCTURAL', label: 'Incendio Estructural (10-0)', claveSugerida: '10-0' },
+    { id: 'INCENDIO_PASTIZAL', label: 'Incendio Pastizal / Forestal (10-2)', claveSugerida: '10-2' },
+    { id: 'RESCATE_VEHICULAR', label: 'Accidente / Rescate Vehicular (10-4)', claveSugerida: '10-4' },
+    { id: 'RESCATE_PERSONAS', label: 'Rescate de Persona (10-3)', claveSugerida: '10-3' },
+    { id: 'EMANACION_GAS_HAZMAT', label: 'Fuga de Gas / HazMat (10-6)', claveSugerida: '10-6' },
+    { id: 'APOYO_BOMBEROS_GENERAL', label: 'Otro Despacho / Apoyo Bomberos (10-8)', claveSugerida: '10-8' }
+  ]
+};
+
+export function buildInterInstitutionSupportReportDoc({
+  idReporte = '',
+  licenciaOrigen = '',
+  nombreInstitucionOrigen = '',
+  tipoInstitucionOrigen = 'BOMBEROS',
+  licenciaDestino = '',
+  tipoInstitucionDestino = 'MUNICIPALIDAD',
+  comuna = '',
+  idServicioOrigen = '',
+  tipoApoyoId = '',
+  tipoApoyoLabel = '',
+  claveSugeridaCad = '',
+  direccion = '',
+  referencia = '',
+  detalle = '',
+  geo = null,
+  fotos = [],
+  operadorNombre = '',
+  operadorTelefono = '',
+  operadorCargo = ''
+} = {}) {
+  const nowMs = Date.now();
+  const cleanId =
+    String(idReporte || '').trim() ||
+    `INT-${new Date(nowMs).getFullYear()}-${String(nowMs).slice(-7)}`;
+  const destType = normalizeInstitutionType(tipoInstitucionDestino);
+
+  return buildCanonicalSosReportDoc({
+    idReporte: cleanId,
+    esSolicitudApoyoInterinstitucional: true,
+    modoRecepcion: 'DESPACHO',
+    destinoEntidad: destType === 'MUNICIPALIDAD' ? 'MUNICIPALIDAD' : 'BOMBEROS',
+    esRoaming: true,
+    licenciaDestino: String(licenciaDestino || '').trim().toUpperCase(),
+    licenciaInstitucionOrigen: String(licenciaOrigen || '').trim().toUpperCase(),
+    nombreInstitucionOrigen: String(nombreInstitucionOrigen || '').trim().toUpperCase(),
+    tipoInstitucionOrigen: normalizeInstitutionType(tipoInstitucionOrigen),
+    idServicioOrigen: String(idServicioOrigen || '').trim(),
+    tipoApoyoRequerido: String(tipoApoyoLabel || tipoApoyoId || 'APOYO OPERATIVO').trim().toUpperCase(),
+    estadoRespuestaApoyo: 'PENDIENTE',
+    comunaIncidente: extractCleanSosComunaName(comuna),
+    comunaOrigenReportante: extractCleanSosComunaName(comuna),
+    estado: 'PENDIENTE',
+    tipoIncidenteId: String(tipoApoyoId || 'APOYO_INTERINSTITUCIONAL').trim().toUpperCase(),
+    tipoIncidenteNombre: String(tipoApoyoLabel || 'SOLICITUD INTER-INSTITUCIONAL').trim().toUpperCase(),
+    claveSugeridaCad: String(claveSugeridaCad || (destType === 'MUNICIPALIDAD' ? 'APOYO' : '10-8'))
+      .trim()
+      .toUpperCase(),
+    direccionIncidente: String(direccion || '').trim().toUpperCase(),
+    referenciaIncidente: String(referencia || '').trim().toUpperCase(),
+    detalle: String(detalle || '').trim().toUpperCase(),
+    enElLugar: true,
+    geoIncidente:
+      geo && Number.isFinite(Number(geo.lat)) && Number.isFinite(Number(geo.lng))
+        ? {
+            lat: Number(geo.lat),
+            lng: Number(geo.lng),
+            accuracy: Number(geo.accuracy || 10) || 10,
+            origen: 'INTERINSTITUCIONAL'
+          }
+        : null,
+    reportante: {
+      idUsuarioSos: `INST_${String(licenciaOrigen || 'CENTRAL').replace(/[^A-Z0-9]/gi, '').toUpperCase()}`,
+      nombre: String(operadorNombre || nombreInstitucionOrigen || 'CENTRAL SOLICITANTE').trim().toUpperCase(),
+      telefono: String(operadorTelefono || '').trim(),
+      cargo: String(operadorCargo || nombreInstitucionOrigen || 'OPERADOR CENTRAL').trim().toUpperCase(),
+      sector: extractCleanSosComunaName(comuna)
+    },
+    fotos,
+    createdAt: nowMs,
+    _metaTimestamp: nowMs
+  });
+}
+
+// ============================================================================
+// PORTAL WEB OCULTO DE SENTINEL CORE CON CÓDIGO LARGO CIFRADO Y BLOQUEO
+// CRIPTOGRÁFICO POR DISPOSITIVO AUTORIZADO (ECDSA P-256 NO EXPORTABLE)
+// ============================================================================
+
+export const WEB_CORE_HIDDEN_ROUTE_SEGMENT = 'kx9f-7m2v-q4r8w1c6';
+export const WEB_CORE_PRODUCTION_BASE_URL = 'https://sistemasentinel.cl';
+
+export function buildWebCoreHiddenUrl(vaultSecretToken = '', baseUrl = WEB_CORE_PRODUCTION_BASE_URL) {
+  const cleanToken = String(vaultSecretToken || '').trim();
+  if (!cleanToken) return '';
+  const cleanBase = String(baseUrl || WEB_CORE_PRODUCTION_BASE_URL).replace(/\/+$/, '');
+  return `${cleanBase}/${WEB_CORE_HIDDEN_ROUTE_SEGMENT}/#v=${encodeURIComponent(cleanToken)}`;
+}
+
+export function normalizeWebCoreAccessConfigDoc(raw = {}) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawDevices = src.dispositivos && typeof src.dispositivos === 'object' ? src.dispositivos : {};
+  const dispositivos = {};
+
+  Object.entries(rawDevices).forEach(([devId, val]) => {
+    const cleanId = String(devId || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanId || !val || typeof val !== 'object') return;
+    const rawEst = String(val.estado || (val.autorizado ? 'AUTORIZADO' : 'PENDIENTE'))
+      .trim()
+      .toUpperCase();
+    const estado =
+      rawEst === 'AUTORIZADO' || rawEst === 'REVOCADO' ? rawEst : 'PENDIENTE';
+    dispositivos[cleanId] = {
+      deviceId: cleanId,
+      alias: String(val.alias || 'Equipo Sin Nombre').trim().slice(0, 80),
+      plataforma: String(val.plataforma || '').trim().slice(0, 80),
+      navegador: String(val.navegador || '').trim().slice(0, 80),
+      publicKeySpki: String(val.publicKeySpki || '').trim(),
+      solicitadoPorId: String(val.solicitadoPorId || '').trim(),
+      solicitadoPorNombre: String(val.solicitadoPorNombre || '').trim().toUpperCase(),
+      estado,
+      autorizado: estado === 'AUTORIZADO',
+      solicitadoAt: Number(val.solicitadoAt || 0) || 0,
+      autorizadoPor: String(val.autorizadoPor || '').trim().toUpperCase(),
+      autorizadoAt: Number(val.autorizadoAt || 0) || 0,
+      ultimoAccesoAt: Number(val.ultimoAccesoAt || 0) || 0
+    };
+  });
+
+  return {
+    habilitado: src.habilitado !== false,
+    vaultSecretToken: String(src.vaultSecretToken || '').trim(),
+    vaultTokenHash: String(src.vaultTokenHash || '').trim().toLowerCase(),
+    rotatedAt: Number(src.rotatedAt || 0) || 0,
+    rotatedBy: String(src.rotatedBy || '').trim().toUpperCase(),
+    dispositivos,
+    updatedAt: Number(src.updatedAt || src._metaTimestamp || 0) || 0,
+    _metaTimestamp: Number(src._metaTimestamp || src.updatedAt || 0) || 0
+  };
+}
+
+export function buildCanonicalWebCoreAccessConfigDoc(raw = {}) {
+  const nowMs = Number(raw.updatedAt || Date.now()) || Date.now();
+  const norm = normalizeWebCoreAccessConfigDoc(raw);
+  return {
+    ...norm,
+    updatedAt: nowMs,
+    _metaTimestamp: nowMs
+  };
+}
+
 
 
 

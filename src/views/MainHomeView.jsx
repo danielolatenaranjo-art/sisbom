@@ -106,7 +106,12 @@ import {
   compareVehicleIdsCanonical,
   extractAlertViewersList,
   isBitacoraSalidaReturnedOrClosed,
-  isOpenBitacoraSupersededByVehicle
+  isOpenBitacoraSupersededByVehicle,
+  formatCanonicalInstitutionTitle,
+  normalizeInstitutionType,
+  normalizeInstitutionModulesConfig,
+  buildMobileCustomTonesManifest,
+  getEntityMaxTimestamp
 } from '../shared/sentinelCore';
 import { CachedAvatarImage } from '../components/common/CachedAvatarImage';
 import { TacticalDispatchMap } from '../components/dispatch/TacticalDispatchMap';
@@ -115,8 +120,12 @@ import { ProfileDrawer } from '../components/modals/ProfileDrawer';
 import { SentinelMedEmbeddedModal } from '../components/modals/SentinelMedEmbeddedModal';
 import { SentinelSciEmbeddedModal } from '../components/modals/SentinelSciEmbeddedModal';
 import { SentinelSpotlightTour } from '../components/onboarding/SentinelSpotlightTour';
+import { WhatsNewAutoConfigGuide } from '../components/onboarding/WhatsNewAutoConfigGuide';
 import {
   GUIDED_TOUR_SEEN_KEY,
+  WHATS_NEW_AUTOCONFIG_SEEN_KEY,
+  isSentinelOneEcosystemMode,
+  persistOnboardingFlag,
   readOnboardingFlagAsync,
   readOnboardingFlagSync
 } from '../components/onboarding/FirstLaunchIntroVideo';
@@ -456,6 +465,8 @@ export const MainHomeView = ({
   } = useAuthStore();
   const {
     licenseKey,
+    tipoInstitucion,
+    modulosSistema,
     nombreMostrar,
     clientName,
     logoUrl,
@@ -546,6 +557,9 @@ export const MainHomeView = ({
   const [sentinelSciModalVisible, setSentinelSciModalVisible] = useState(false);
   const [sentinelSciServiceId, setSentinelSciServiceId] = useState('');
   const [guidedTourVisible, setGuidedTourVisible] = useState(false);
+  const [whatsNewGuidePhase, setWhatsNewGuidePhase] = useState('IDLE');
+  const [forceOpenAutoConfigTick, setForceOpenAutoConfigTick] = useState(0);
+  const autoConfigDrawerBtnRef = useRef(null);
   const tourProfileRef = useRef(null);
   const tourStatusRef = useRef(null);
   const tourActivityRef = useRef(null);
@@ -934,21 +948,184 @@ export const MainHomeView = ({
     return hasAdminModeFlag(liveCurrentUser);
   }, [user, firefightersList, liveCurrentUser]);
 
+  const effectiveTipoInstitucion = useMemo(
+    () => normalizeInstitutionType(tipoInstitucion, nombreMostrar || clientName),
+    [tipoInstitucion, nombreMostrar, clientName]
+  );
+
+  const [liveInstitutionModules, setLiveInstitutionModules] = useState(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const cached = window.localStorage.getItem('@sentinel_one_v3_modulos_sistema');
+        if (cached) {
+          return normalizeInstitutionModulesConfig(JSON.parse(cached), effectiveTipoInstitucion);
+        }
+      }
+    } catch (_) {}
+    return normalizeInstitutionModulesConfig(modulosSistema, effectiveTipoInstitucion);
+  });
+  const lastModulosTsRef = useRef(0);
+  const lastTonesManifestSigRef = useRef('');
+
+  useEffect(() => {
+    let unsubMod = null;
+    let unsubTones = null;
+    let cancelled = false;
+
+    ensureFirebaseAuth()
+      .catch(() => {})
+      .finally(() => {
+        if (cancelled) return;
+        const db = getDb();
+        if (!db) return;
+        try {
+          unsubMod = onSnapshot(
+            doc(db, 'configuracion', 'modulos_sistema'),
+            (snap) => {
+              if (!snap.exists()) return;
+              const raw = snap.data() || {};
+              const ts = Math.max(Number(raw._metaTimestamp || 0), getEntityMaxTimestamp(raw));
+              if (ts > 0 && ts < lastModulosTsRef.current) return;
+              if (ts > 0) lastModulosTsRef.current = ts;
+              const norm = normalizeInstitutionModulesConfig(raw, effectiveTipoInstitucion);
+              setLiveInstitutionModules(norm);
+              try {
+                if (typeof window !== 'undefined') {
+                  window.__SENTINEL_ONE_MODULES_CFG__ = norm.one;
+                  window.localStorage?.setItem('@sentinel_one_v3_modulos_sistema', JSON.stringify(norm));
+                }
+              } catch (_) {}
+            },
+            () => {}
+          );
+
+          unsubTones = onSnapshot(
+            doc(db, 'configuracion', 'radio_despacho'),
+            (snap) => {
+              if (!snap.exists()) return;
+              const manifest = buildMobileCustomTonesManifest(snap.data() || {});
+              const sig = JSON.stringify(manifest.entries || {});
+              if (sig === lastTonesManifestSigRef.current) return;
+              lastTonesManifestSigRef.current = sig;
+              try {
+                if (typeof window !== 'undefined') {
+                  window.__SENTINEL_CUSTOM_TONES_MANIFEST__ = manifest;
+                  if (typeof window.AndroidApp?.syncCustomInstitutionTones === 'function') {
+                    window.AndroidApp.syncCustomInstitutionTones(JSON.stringify(manifest));
+                  }
+                  if (typeof window.webkit?.messageHandlers?.iOSApp?.postMessage === 'function') {
+                    window.webkit.messageHandlers.iOSApp.postMessage({
+                      action: 'syncCustomInstitutionTones',
+                      manifest
+                    });
+                  }
+                }
+              } catch (_) {}
+            },
+            () => {}
+          );
+        } catch (_) {}
+      });
+
+    return () => {
+      cancelled = true;
+      try {
+        unsubMod?.();
+        unsubTones?.();
+      } catch (_) {}
+    };
+  }, [licenseKey, effectiveTipoInstitucion]);
+
+  const oneModulesCfg = useMemo(() => {
+    const resolved =
+      liveInstitutionModules?.one ||
+      normalizeInstitutionModulesConfig(modulosSistema, effectiveTipoInstitucion).one ||
+      {};
+    try {
+      if (typeof window !== 'undefined') {
+        window.__SENTINEL_ONE_MODULES_CFG__ = resolved;
+      }
+    } catch (_) {}
+    return resolved;
+  }, [liveInstitutionModules, modulosSistema, effectiveTipoInstitucion]);
+
   const isStrictCommander = Boolean(
     isCanonicalCommander(liveCurrentUser) ||
       isModoAdmin ||
       String(liveCurrentUser?.idRadial ?? myRadial).trim() === '1'
   );
-  const showSciTab = Boolean(isStrictCommander && isSciTabActive);
-  const showDisponiblesTab = Boolean(isMeCentralOperator || isStrictCommander);
+  const showOrdenesTab = oneModulesCfg.ordenes !== false;
+  const showAlertasTab = oneModulesCfg.alertas !== false;
+  const showAsistenciaTab = oneModulesCfg.asistencia !== false;
+  const showSciTab = Boolean(isStrictCommander && isSciTabActive && oneModulesCfg.sci !== false);
+  const showDisponiblesTab = Boolean(
+    (isMeCentralOperator || isStrictCommander) && oneModulesCfg.disponibles !== false
+  );
   const visibleTabs = [
     'actividad',
-    'ordenes',
-    'alertas',
+    ...(showOrdenesTab ? ['ordenes'] : []),
+    ...(showAlertasTab ? ['alertas'] : []),
     ...(showSciTab ? ['sci'] : []),
-    'asistencia',
+    ...(showAsistenciaTab ? ['asistencia'] : []),
     ...(showDisponiblesTab ? ['disponibles'] : [])
   ];
+
+  useEffect(() => {
+    if (!visibleTabs.includes(currentTab)) {
+      setCurrentTab('actividad');
+    }
+  }, [currentTab, showOrdenesTab, showAlertasTab, showSciTab, showAsistenciaTab, showDisponiblesTab]);
+
+  // Guía post-actualización ("Veamos qué hay de nuevo" -> "Seguir guía"): solo en primera apertura tras actualizar y SIEMPRE que NO haya un despacho activo
+  const hasActiveEmergencyForWhatsNew = Boolean(
+    activeDispatch ||
+      (Array.isArray(dispatchesList) && dispatchesList.length > 0) ||
+      fullscreenDispatchId ||
+      activeEvacuationAlert ||
+      interCorpsAlert
+  );
+
+  useEffect(() => {
+    if (hasActiveEmergencyForWhatsNew && whatsNewGuidePhase !== 'IDLE') {
+      setWhatsNewGuidePhase('IDLE');
+      setProfileDrawerVisible(false);
+    }
+  }, [hasActiveEmergencyForWhatsNew, whatsNewGuidePhase]);
+
+  useEffect(() => {
+    if (isBooting || !isInitialBootDataReady) return undefined;
+    if (guidedTourVisible) return undefined;
+    if (hasActiveEmergencyForWhatsNew) return undefined;
+    if (oneModulesCfg.estados0809 === false) return undefined;
+    if (!isSentinelOneEcosystemMode()) return undefined;
+    if (readOnboardingFlagSync(WHATS_NEW_AUTOCONFIG_SEEN_KEY)) return undefined;
+
+    let cancelled = false;
+    let timerId = null;
+
+    Promise.all([
+      readOnboardingFlagAsync(GUIDED_TOUR_SEEN_KEY),
+      readOnboardingFlagAsync(WHATS_NEW_AUTOCONFIG_SEEN_KEY)
+    ]).then(([initialTourSeen, whatsNewSeen]) => {
+      if (cancelled || !initialTourSeen || whatsNewSeen) return;
+      timerId = setTimeout(() => {
+        if (!cancelled) {
+          setWhatsNewGuidePhase('WELCOME_MODAL');
+        }
+      }, 480);
+    });
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [
+    isBooting,
+    isInitialBootDataReady,
+    guidedTourVisible,
+    hasActiveEmergencyForWhatsNew,
+    oneModulesCfg.estados0809
+  ]);
 
   useEffect(() => {
     if (!showDisponiblesTab) {
@@ -1055,6 +1232,14 @@ export const MainHomeView = ({
     const onNativeBack = () => {
       if (fullscreenDispatchId) {
         setFullscreenDispatchId(null);
+        return;
+      }
+      if (whatsNewGuidePhase !== 'IDLE') {
+        persistOnboardingFlag(WHATS_NEW_AUTOCONFIG_SEEN_KEY);
+        setWhatsNewGuidePhase('IDLE');
+        if (profileDrawerVisible) {
+          setProfileDrawerVisible(false);
+        }
         return;
       }
       if (isCommanderGpsModalOpen) {
@@ -6389,7 +6574,7 @@ export const MainHomeView = ({
         )}
 
         {/* SOLICITUD DE DESPACHO DESLIZANTE POR CLAVES RADIALES (1:1 SENTINEL SOS PARA BOMBEROS) */}
-        {!showCadDispatchPanel ? (
+        {!showCadDispatchPanel && oneModulesCfg.solicitarDespacho !== false ? (
           <View style={{ marginTop: 12 }}>
             <FirefighterDispatchRequestCard
               isDarkMode={isDarkMode}
@@ -9075,10 +9260,9 @@ export const MainHomeView = ({
   const topCardColors = getTopStatusCardColors();
   const topHeaderPrimaryText = isDarkMode ? '#FFFFFF' : '#0F172A';
   const topHeaderSecondaryText = isDarkMode ? 'rgba(255, 255, 255, 0.70)' : 'rgba(15, 23, 42, 0.70)';
-  const institutionFullName = (
-    clientName ||
-    nombreMostrar ||
-    'CUERPO DE BOMBEROS'
+  const institutionFullName = formatCanonicalInstitutionTitle(
+    comuna || nombreMostrar || clientName || 'INSTITUCIÓN',
+    { tipoInstitucion: effectiveTipoInstitucion }
   ).toUpperCase();
 
   const hasFloatingFabOnCurrentTab = Boolean(
@@ -9251,7 +9435,9 @@ export const MainHomeView = ({
                   style={[styles.profileRank, { color: topHeaderSecondaryText }]}
                   numberOfLines={1}
                 >
-                  {user?.idRadial || '1'} - {user?.cargo || 'Voluntario'}
+                  {effectiveTipoInstitucion !== 'BOMBEROS' && !String(user?.idRadial ?? '').trim()
+                    ? user?.cargo || 'Funcionario'
+                    : `${user?.idRadial || '1'} - ${user?.cargo || 'Voluntario'}`}
                 </Text>
               </View>
             </View>
@@ -9272,6 +9458,7 @@ export const MainHomeView = ({
           <View style={styles.sectionFooterRow}>
             {renderTabHeaderTitle(currentTab)}
 
+            {oneModulesCfg.estados0809 !== false ? (
             <View ref={tourStatusRef} collapsable={false} style={styles.footerStatusRight}>
               {isRestrictedStatus && !(isRemovableRestrictedStatus && unlockRestrictedToggle) ? (
                 isRemovableRestrictedStatus ? (
@@ -9362,6 +9549,7 @@ export const MainHomeView = ({
                 />
               )}
             </View>
+            ) : null}
           </View>
         </View>
       </View>
@@ -9497,6 +9685,19 @@ export const MainHomeView = ({
         onClose={() => setProfileDrawerVisible(false)}
         onOpenSentinelMed={() => setSentinelMedModalVisible(true)}
         onLogout={onLogout}
+        autoConfigBtnRef={autoConfigDrawerBtnRef}
+        highlightAutoConfigGuide={whatsNewGuidePhase === 'DRAWER_SPOTLIGHT'}
+        forceOpenAutoConfigTick={forceOpenAutoConfigTick}
+        onAutoConfigModalOpenChange={(isOpen) => {
+          if (isOpen && whatsNewGuidePhase === 'DRAWER_SPOTLIGHT') {
+            setWhatsNewGuidePhase('EXPLAIN_MODAL');
+          }
+        }}
+        onRequestAutoConfigHelp={() => {
+          if (!hasActiveEmergencyForWhatsNew) {
+            setWhatsNewGuidePhase('EXPLAIN_IMMEDIATE');
+          }
+        }}
       />
 
       {/* SISTEMA SENTINEL MED INTEGRADO DENTRO DE SENTINEL ONE (ANDROID + iOS) */}
@@ -9657,14 +9858,6 @@ export const MainHomeView = ({
           {/* Píldora Elástica Deslizante (Rubber / Card Nav) detrás de la pestaña activa */}
           {Platform.OS === 'web'
             ? (() => {
-                const visibleTabs = [
-                  'actividad',
-                  'ordenes',
-                  'alertas',
-                  ...(showSciTab ? ['sci'] : []),
-                  'asistencia',
-                  ...(showDisponiblesTab ? ['disponibles'] : [])
-                ];
                 const activeNavIdx = Math.max(0, visibleTabs.indexOf(currentTab));
                 const tabCount = Math.max(1, visibleTabs.length);
                 const navAccent =
@@ -9762,6 +9955,7 @@ export const MainHomeView = ({
           </TouchableOpacity>
 
           {/* 2. Órdenes */}
+          {showOrdenesTab ? (
           <TouchableOpacity
             style={styles.v2TabTouchArea}
             onPress={() => {
@@ -9819,8 +10013,10 @@ export const MainHomeView = ({
               </Text>
             </View>
           </TouchableOpacity>
+          ) : null}
 
           {/* 3. Alertas */}
+          {showAlertasTab ? (
           <TouchableOpacity
             style={styles.v2TabTouchArea}
             onPress={() => {
@@ -9861,6 +10057,7 @@ export const MainHomeView = ({
               </Text>
             </View>
           </TouchableOpacity>
+          ) : null}
 
           {/* 3B. SCI (Exclusivo Comandante idRadial == "1" y solo cuando hay un SCI activo) */}
           {showSciTab ? (
@@ -9913,6 +10110,7 @@ export const MainHomeView = ({
           ) : null}
 
           {/* 4. Asistencia */}
+          {showAsistenciaTab ? (
           <TouchableOpacity
             style={styles.v2TabTouchArea}
             onPress={() => {
@@ -9956,6 +10154,7 @@ export const MainHomeView = ({
               </Text>
             </View>
           </TouchableOpacity>
+          ) : null}
 
           {/* 5. Disponibles (Visible cuando es Comandante idRadial == 1 o Central Activa) */}
           {showDisponiblesTab ? (
@@ -10403,6 +10602,31 @@ export const MainHomeView = ({
         onFinish={(info) => {
           setGuidedTourVisible(false);
           if (onTourFinished) onTourFinished(info);
+        }}
+      />
+
+      {/* MODAL Y GUÍA AUTOMÁTICA POST-ACTUALIZACIÓN ("Veamos qué hay de nuevo" -> "Seguir guía") */}
+      <WhatsNewAutoConfigGuide
+        phase={!hasActiveEmergencyForWhatsNew ? whatsNewGuidePhase : 'IDLE'}
+        isDarkMode={isDarkMode}
+        isPinkMode={isPinkMode}
+        targetBtnRef={autoConfigDrawerBtnRef}
+        onDismissWelcome={() => {
+          persistOnboardingFlag(WHATS_NEW_AUTOCONFIG_SEEN_KEY);
+          setWhatsNewGuidePhase('IDLE');
+        }}
+        onStartGuide={() => {
+          persistOnboardingFlag(WHATS_NEW_AUTOCONFIG_SEEN_KEY);
+          setWhatsNewGuidePhase('DRAWER_SPOTLIGHT');
+          setProfileDrawerVisible(true);
+        }}
+        onTriggerAutoOpenModal={() => {
+          setWhatsNewGuidePhase('EXPLAIN_MODAL');
+          setForceOpenAutoConfigTick((t) => t + 1);
+        }}
+        onFinishGuide={() => {
+          persistOnboardingFlag(WHATS_NEW_AUTOCONFIG_SEEN_KEY);
+          setWhatsNewGuidePhase('IDLE');
         }}
       />
     </View>

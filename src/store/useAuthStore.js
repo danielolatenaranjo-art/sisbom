@@ -98,6 +98,68 @@ export function registerPersonalBridge(handlers = {}) {
 
 const USER_SESSION_KEY = '@sentinel_one_v3_user_session';
 const PREFS_KEY = '@sentinel_one_v3_user_prefs';
+const SCHEDULE_KEY = '@sentinel_one_v3_status_schedule';
+const SCHEDULE_APPLIED_SLOTS_KEY = '@sentinel_one_v3_status_schedule_slots';
+
+export function createDefaultStatusScheduleRule(idx = 1) {
+  return {
+    id: `sch_${Date.now()}_${idx}`,
+    enabled: true,
+    days: [1, 2, 3, 4, 5],
+    startTime: '08:00',
+    endTime: '18:00',
+    targetStatus: '0-8',
+    revertOnEnd: true
+  };
+}
+
+export function normalizeStatusScheduleConfig(raw = null) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      enabled: false,
+      rules: [createDefaultStatusScheduleRule(1)],
+      updatedAt: 0
+    };
+  }
+  const rawRules = Array.isArray(raw.rules) ? raw.rules : [];
+  const rules = rawRules
+    .map((r, idx) => {
+      if (!r || typeof r !== 'object') return null;
+      const days = Array.isArray(r.days)
+        ? Array.from(
+            new Set(
+              r.days
+                .map((d) => Number(d))
+                .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+            )
+          )
+        : [1, 2, 3, 4, 5];
+      if (days.length === 0) return null;
+      const normTime = (val, fb) => {
+        const m = String(val || '').trim().match(/^(\d{1,2}):(\d{1,2})$/);
+        if (!m) return fb;
+        const hh = Math.max(0, Math.min(23, parseInt(m[1], 10)));
+        const mm = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+        return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      };
+      return {
+        id: String(r.id || `sch_${idx + 1}`).trim() || `sch_${idx + 1}`,
+        enabled: r.enabled !== false,
+        days,
+        startTime: normTime(r.startTime, '08:00'),
+        endTime: normTime(r.endTime, '18:00'),
+        targetStatus: String(r.targetStatus || '0-8').trim().toUpperCase() === '0-9' ? '0-9' : '0-8',
+        revertOnEnd: r.revertOnEnd !== false
+      };
+    })
+    .filter(Boolean);
+
+  return {
+    enabled: Boolean(raw.enabled),
+    rules: rules.length > 0 ? rules : [createDefaultStatusScheduleRule(1)],
+    updatedAt: Number(raw.updatedAt || 0) || 0
+  };
+}
 
 const activeBrowserWatchIds = new Set();
 let telemetryIntervalId = null;
@@ -243,7 +305,7 @@ async function fetchPersonalUserFromFirestoreRest(identifierOrUser) {
     'puerta', 'Puerta', 'modoAdmin', 'ModoAdmin', 'personalMedico', 'PersonalMedico', 'personal_medico', 'multiDispositivo',
     'contrasena', 'telefono', 'email', 'deviceId',
     'tokenFcm', 'fcmToken', 'apnsToken', 'platform', 'appPlatform', 'appVersion', 'hardwareDeviceId',
-    'licenciaMedica', 'fechaSuspensionFin', 'permiso', 'cds', '_metaTimestamp', '_fieldTimestamps'
+    'licenciaMedica', 'fechaSuspensionFin', 'permiso', 'cds', 'horarioAutomatico', '_metaTimestamp', '_fieldTimestamps'
   ].map(f => `mask.fieldPaths=${f}`).join('&');
 
   let pageToken = '';
@@ -391,6 +453,7 @@ function getInitialAuthState() {
   let initialAirplane = false;
   let initialPrevStatus = '0-9';
   let initialComunaAutoAlert = true;
+  let initialStatusSchedule = normalizeStatusScheduleConfig(null);
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const prefsStr = window.localStorage.getItem(PREFS_KEY);
@@ -401,6 +464,18 @@ function getInitialAuthState() {
         initialAirplane = Boolean(prefs.isAirplaneMode);
         initialPrevStatus = prefs.previousStatusBeforeAirplane || '0-9';
         initialComunaAutoAlert = prefs.isComunaAutoAlertEnabled !== false;
+        if (prefs.statusScheduleConfig) {
+          initialStatusSchedule = normalizeStatusScheduleConfig(prefs.statusScheduleConfig);
+        }
+      }
+      const rawSched = window.localStorage.getItem(SCHEDULE_KEY);
+      if (rawSched) {
+        initialStatusSchedule = normalizeStatusScheduleConfig(JSON.parse(rawSched));
+      } else if (typeof window.AndroidApp?.getStatusScheduleConfigJson === 'function') {
+        const nativeSched = window.AndroidApp.getStatusScheduleConfigJson();
+        if (nativeSched) {
+          initialStatusSchedule = normalizeStatusScheduleConfig(JSON.parse(nativeSched));
+        }
       }
       const cached = window.localStorage.getItem(USER_SESSION_KEY);
       if (cached) {
@@ -427,7 +502,8 @@ function getInitialAuthState() {
     initialPink,
     initialAirplane,
     initialPrevStatus,
-    initialComunaAutoAlert
+    initialComunaAutoAlert,
+    initialStatusSchedule
   };
 }
 
@@ -632,6 +708,23 @@ function syncNativeComunaAutoAlert(enabled) {
   } catch (_) {}
 }
 
+function syncNativeStatusScheduleConfig(scheduleConfig) {
+  if (typeof window === 'undefined') return;
+  try {
+    const norm = normalizeStatusScheduleConfig(scheduleConfig);
+    const jsonStr = JSON.stringify(norm);
+    if (window.AndroidApp?.syncStatusScheduleConfig) {
+      window.AndroidApp.syncStatusScheduleConfig(jsonStr);
+    }
+    if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+      window.webkit.messageHandlers.iOSApp.postMessage({
+        action: 'syncStatusScheduleConfig',
+        config: norm
+      });
+    }
+  } catch (_) {}
+}
+
 function syncNativeStorageKey(key, valueStr) {
   if (typeof window === 'undefined' || !key) return;
   try {
@@ -679,6 +772,9 @@ if (initialAuth.initialPink && typeof document !== 'undefined' && document.docum
 }
 syncNativeAirplaneMode(initialAuth.initialAirplane);
 syncNativeComunaAutoAlert(initialAuth.initialComunaAutoAlert);
+if (initialAuth.initialStatusSchedule?.enabled) {
+  syncNativeStatusScheduleConfig(initialAuth.initialStatusSchedule);
+}
 
 export const useAuthStore = create((set, get) => ({
   user: initialAuth.initialUser,
@@ -690,10 +786,21 @@ export const useAuthStore = create((set, get) => ({
   isAirplaneMode: initialAuth.initialAirplane,
   previousStatusBeforeAirplane: initialAuth.initialPrevStatus,
   isComunaAutoAlertEnabled: initialAuth.initialComunaAutoAlert,
+  statusScheduleConfig: initialAuth.initialStatusSchedule,
 
   init: async () => {
     try {
-      const prefsStr = await AsyncStorage.getItem(PREFS_KEY);
+      const [prefsStr, schedStr] = await Promise.all([
+        AsyncStorage.getItem(PREFS_KEY),
+        AsyncStorage.getItem(SCHEDULE_KEY)
+      ]);
+      if (schedStr) {
+        try {
+          const parsedSched = normalizeStatusScheduleConfig(JSON.parse(schedStr));
+          set({ statusScheduleConfig: parsedSched });
+          syncNativeStatusScheduleConfig(parsedSched);
+        } catch (_) {}
+      }
       if (prefsStr) {
         const prefs = JSON.parse(prefsStr);
         const restoredPink = Boolean(prefs.isPinkMode);
@@ -997,16 +1104,165 @@ export const useAuthStore = create((set, get) => ({
     set({ isComunaAutoAlertEnabled: nextVal });
     syncNativeComunaAutoAlert(nextVal);
     try {
-      const { isDarkMode, isPinkMode, isAirplaneMode, previousStatusBeforeAirplane } = get();
+      const { isDarkMode, isPinkMode, isAirplaneMode, previousStatusBeforeAirplane, statusScheduleConfig } = get();
       const prefsPayload = JSON.stringify({
         isDarkMode,
         isPinkMode,
         isAirplaneMode,
         previousStatusBeforeAirplane,
-        isComunaAutoAlertEnabled: nextVal
+        isComunaAutoAlertEnabled: nextVal,
+        statusScheduleConfig
       });
       syncNativeStorageKey(PREFS_KEY, prefsPayload);
       await AsyncStorage.setItem(PREFS_KEY, prefsPayload);
+    } catch (_) {}
+  },
+
+  saveStatusScheduleConfig: async (rawNextConfig, { evaluateImmediate = true } = {}) => {
+    const nowTs = Date.now();
+    const normalized = normalizeStatusScheduleConfig({
+      ...(rawNextConfig || {}),
+      updatedAt: nowTs
+    });
+    set({ statusScheduleConfig: normalized });
+
+    try {
+      const schedJson = JSON.stringify(normalized);
+      syncNativeStorageKey(SCHEDULE_KEY, schedJson);
+      if (evaluateImmediate && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(SCHEDULE_APPLIED_SLOTS_KEY);
+      }
+      await AsyncStorage.setItem(SCHEDULE_KEY, schedJson);
+
+      const {
+        isDarkMode,
+        isPinkMode,
+        isAirplaneMode,
+        previousStatusBeforeAirplane,
+        isComunaAutoAlertEnabled
+      } = get();
+      const prefsPayload = JSON.stringify({
+        isDarkMode,
+        isPinkMode,
+        isAirplaneMode,
+        previousStatusBeforeAirplane,
+        isComunaAutoAlertEnabled: isComunaAutoAlertEnabled !== false,
+        statusScheduleConfig: normalized
+      });
+      syncNativeStorageKey(PREFS_KEY, prefsPayload);
+      await AsyncStorage.setItem(PREFS_KEY, prefsPayload);
+    } catch (_) {}
+
+    // En Android, `syncNativeStatusScheduleConfig` programa AlarmManager y aplica transición inmediata si corresponde
+    syncNativeStatusScheduleConfig(normalized);
+
+    // En iOS / Web (donde no existe AlarmManager nativo en segundo plano), evaluar también en JS
+    if (
+      evaluateImmediate &&
+      typeof window !== 'undefined' &&
+      !window.AndroidApp?.syncStatusScheduleConfig
+    ) {
+      get().evaluateForegroundStatusSchedule(true);
+    }
+
+    // Respaldo del horario en el perfil Firestore del bombero/funcionario (`personal/{idRegistro}.horarioAutomatico`)
+    const curUser = get().user;
+    const docId = String(curUser?.idRegistro || '').trim();
+    if (docId) {
+      try {
+        await ensureFirebaseAuth();
+        const db = getDb();
+        if (db) {
+          await setDoc(
+            doc(db, 'personal', docId),
+            {
+              horarioAutomatico: normalized,
+              _metaTimestamp: nowTs
+            },
+            { merge: true }
+          );
+        }
+      } catch (_) {}
+    }
+    return normalized;
+  },
+
+  evaluateForegroundStatusSchedule: (forceImmediate = false) => {
+    try {
+      // Si corre en Android con puente nativo, `SentinelStatusScheduleManager` lleva el control exacto para evitar doble disparo
+      if (typeof window !== 'undefined' && typeof window.AndroidApp?.syncStatusScheduleConfig === 'function') {
+        return;
+      }
+      const { user, isAirplaneMode, statusScheduleConfig } = get();
+      if (!user || isAirplaneMode || !statusScheduleConfig?.enabled) return;
+      const curEst = String(user.estado || '0-9').trim().toUpperCase();
+      if (curEst !== '0-9' && curEst !== '0-8') return;
+      const svc = String(user.enServicio || '0').trim();
+      const isAttending = Boolean(svc && svc !== '0' && !svc.startsWith('-'));
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const fmtDay = (d) => `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}`;
+
+      let appliedSlots = [];
+      try {
+        const rawSlots = typeof window !== 'undefined' ? window.localStorage?.getItem(SCHEDULE_APPLIED_SLOTS_KEY) : null;
+        if (rawSlots) appliedSlots = JSON.parse(rawSlots) || [];
+      } catch (_) {}
+      const rememberSlot = (slot) => {
+        const next = [...appliedSlots.filter((s) => s !== slot), slot].slice(-48);
+        try {
+          window.localStorage?.setItem(SCHEDULE_APPLIED_SLOTS_KEY, JSON.stringify(next));
+        } catch (_) {}
+      };
+
+      const rules = Array.isArray(statusScheduleConfig.rules) ? statusScheduleConfig.rules : [];
+      for (const r of rules) {
+        if (!r?.enabled || !Array.isArray(r.days)) continue;
+        const [sh, sm] = String(r.startTime || '08:00').split(':').map((x) => parseInt(x, 10) || 0);
+        const [eh, em] = String(r.endTime || '18:00').split(':').map((x) => parseInt(x, 10) || 0);
+        const overnight = eh * 60 + em <= sh * 60 + sm;
+
+        for (const dayOff of [-1, 0]) {
+          const base = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOff, 0, 0, 0, 0);
+          if (!r.days.includes(base.getDay())) continue;
+          const startDt = new Date(base.getFullYear(), base.getMonth(), base.getDate(), sh, sm, 0, 0);
+          const endDt = new Date(
+            base.getFullYear(),
+            base.getMonth(),
+            base.getDate() + (overnight ? 1 : 0),
+            eh,
+            em,
+            0,
+            0
+          );
+          const startSlot = `${fmtDay(startDt)}_${r.id}_START_${r.startTime}`;
+          const endSlot = `${fmtDay(endDt)}_${r.id}_END_${r.endTime}`;
+
+          if (nowMs >= startDt.getTime() && nowMs < endDt.getTime() && !appliedSlots.includes(startSlot)) {
+            if (forceImmediate || nowMs - startDt.getTime() <= 12 * 3600 * 1000) {
+              rememberSlot(startSlot);
+              if (!(r.targetStatus === '0-8' && isAttending) && curEst !== r.targetStatus) {
+                get().updateStatus(r.targetStatus);
+              }
+              return;
+            }
+          } else if (
+            r.revertOnEnd !== false &&
+            nowMs >= endDt.getTime() &&
+            nowMs - endDt.getTime() <= 4 * 3600 * 1000 &&
+            !appliedSlots.includes(endSlot)
+          ) {
+            rememberSlot(endSlot);
+            const rev = r.targetStatus === '0-8' ? '0-9' : '0-8';
+            if (!(rev === '0-8' && isAttending) && curEst !== rev) {
+              get().updateStatus(rev);
+            }
+            return;
+          }
+        }
+      }
     } catch (_) {}
   },
 
@@ -1184,6 +1440,15 @@ export const useAuthStore = create((set, get) => ({
           await AsyncStorage.setItem(USER_SESSION_KEY, serialized);
         } catch (e) {}
 
+        if (foundMatch.horarioAutomatico && typeof foundMatch.horarioAutomatico === 'object') {
+          const restoredSched = normalizeStatusScheduleConfig(foundMatch.horarioAutomatico);
+          set({ statusScheduleConfig: restoredSched });
+          syncNativeStorageKey(SCHEDULE_KEY, JSON.stringify(restoredSched));
+          AsyncStorage.setItem(SCHEDULE_KEY, JSON.stringify(restoredSched)).catch(() => {});
+          syncNativeStatusScheduleConfig(restoredSched);
+        } else {
+          syncNativeStatusScheduleConfig(get().statusScheduleConfig);
+        }
         set({ user: userObj, isAuthenticated: true, isLoading: false, error: '' });
         syncNativeUserSession(userObj);
         syncNativeComunaAutoAlert(get().isComunaAutoAlertEnabled !== false);
@@ -1899,6 +2164,9 @@ if (typeof window !== 'undefined' && !window.__SENTINEL_FCM_EVENT_BOUND__) {
   });
   let lastResumeTokenSyncTs = 0;
   window.addEventListener('sentinelAppResume', () => {
+    try {
+      useAuthStore.getState().evaluateForegroundStatusSchedule(false);
+    } catch (_) {}
     const now = Date.now();
     if (now - lastResumeTokenSyncTs < 15000) return;
     lastResumeTokenSyncTs = now;
@@ -1906,6 +2174,11 @@ if (typeof window !== 'undefined' && !window.__SENTINEL_FCM_EVENT_BOUND__) {
       useAuthStore.getState().syncFcmToken(window.__SENTINEL_FCM_TOKEN__, window.__SENTINEL_APNS_TOKEN__);
     }
   });
+  setInterval(() => {
+    try {
+      useAuthStore.getState().evaluateForegroundStatusSchedule(false);
+    } catch (_) {}
+  }, 30000);
   window.addEventListener('sentinelNativeStatusChange', (ev) => {
     try {
       const targetStatus = String(ev?.detail?.estado || '').trim().toUpperCase();

@@ -8,6 +8,8 @@ import {
 } from '../config/firebase';
 import {
   normalizeSaasClientDoc,
+  normalizeInstitutionType,
+  normalizeInstitutionModulesConfig,
   CHILE_COMUNAS_DIRECTORY,
   findChileComunaBySlugOrName,
   findNearestChileComunaOffline,
@@ -631,6 +633,17 @@ if (typeof window !== 'undefined') {
 
 export const useLicenseStore = create((set, get) => ({
   licenseKey: initialCached?.licenseKey || '',
+  tipoInstitucion: normalizeInstitutionType(
+    initialCached?.tipoInstitucion,
+    initialCached?.nombreMostrar || initialCached?.clientName
+  ),
+  modulosSistema: normalizeInstitutionModulesConfig(
+    initialCached?.modulosSistema,
+    normalizeInstitutionType(
+      initialCached?.tipoInstitucion,
+      initialCached?.nombreMostrar || initialCached?.clientName
+    )
+  ),
   clientName: initialCached?.clientName || '',
   nombreMostrar: initialCached?.nombreMostrar || '',
   logoUrl: initialCached?.logoUrl || '',
@@ -687,8 +700,14 @@ export const useLicenseStore = create((set, get) => ({
             cuartelLng: sanitizeCachedCoord(parsed.cuartelLng),
             authorized: true
           });
+          const parsedTipo = normalizeInstitutionType(
+            parsed.tipoInstitucion,
+            parsed.nombreMostrar || parsed.clientName
+          );
           set({
             licenseKey: parsed.licenseKey,
+            tipoInstitucion: parsedTipo,
+            modulosSistema: normalizeInstitutionModulesConfig(parsed.modulosSistema, parsedTipo),
             clientName: parsed.clientName || '',
             nombreMostrar: parsed.nombreMostrar || '',
             logoUrl: effectiveLogo,
@@ -881,8 +900,14 @@ export const useLicenseStore = create((set, get) => ({
           ? await resolveLocalLogoDataUri(rawRemoteLogo)
           : '';
 
+      const resolvedTipo = normalizeInstitutionType(
+        normalizedClient.tipoInstitucion,
+        normalizedClient.nombreMostrar || normalizedClient.nombreCliente
+      );
       const licenseData = {
         licenseKey: key,
+        tipoInstitucion: resolvedTipo,
+        modulosSistema: normalizeInstitutionModulesConfig(normalizedClient.modulosSistema, resolvedTipo),
         clientName: normalizedClient.nombreCliente || normalizedClient.nombreMostrar || key,
         nombreMostrar: normalizedClient.nombreMostrar || normalizedClient.nombreCliente || key,
         logoUrl: localLogoDataUri || rawRemoteLogo,
@@ -923,7 +948,11 @@ export const useLicenseStore = create((set, get) => ({
         const nextCuartelesJson = JSON.stringify(licenseData.cuarteles || null);
         const prevPhonesJson = JSON.stringify(cur.telefonosContacto || []);
         const nextPhonesJson = JSON.stringify(licenseData.telefonosContacto || []);
+        const prevModsJson = JSON.stringify(cur.modulosSistema || null);
+        const nextModsJson = JSON.stringify(licenseData.modulosSistema || null);
         const hasDiff =
+          cur.tipoInstitucion !== licenseData.tipoInstitucion ||
+          prevModsJson !== nextModsJson ||
           cur.cuartelLat !== licenseData.cuartelLat ||
           cur.cuartelLng !== licenseData.cuartelLng ||
           prevCuartelesJson !== nextCuartelesJson ||
@@ -980,6 +1009,8 @@ export const useLicenseStore = create((set, get) => ({
     } catch (e) {}
     set({
       licenseKey: '',
+      tipoInstitucion: 'BOMBEROS',
+      modulosSistema: normalizeInstitutionModulesConfig(null, 'BOMBEROS'),
       clientName: '',
       nombreMostrar: '',
       cuarteles: null,

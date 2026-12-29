@@ -40,7 +40,11 @@ import {
   buildCanonicalEvacuarMap,
   buildCanonicalOutboundCallOrderDoc,
   normalizePatientMonitorTelemetry,
-  extractIdentifiedPersonnelFromSalida
+  extractIdentifiedPersonnelFromSalida,
+  normalizeSaasClientDoc,
+  extractCleanSosComunaName,
+  normalizeSosComunaSlug,
+  buildInterInstitutionSupportReportDoc
 } from './sentinelCore';
 
 // ============================================================================
@@ -1552,6 +1556,153 @@ export async function releasePersonnelEnServicioForClosedDispatch(
 
   return { ok: true, releasedIds: ids };
 }
+
+// ============================================================================
+// 8. PUENTE TRANSVERSAL DE APOYO Y DESPACHO INTER-INSTITUCIONAL EN LA MISMA COMUNA
+//    (BOMBEROS <-> MUNICIPALIDAD <-> SERVICIOS DE EMERGENCIA — CERO HARDCODE)
+// ============================================================================
+
+const sisterInstitutionsCacheByKey = new Map();
+
+export async function findSisterInstitutionsInSameComuna(
+  centralDb,
+  { currentLicenseKey = '', comuna = '', forceRefresh = false } = {}
+) {
+  if (!centralDb) return [];
+  const cleanLic = String(currentLicenseKey || '').trim().toUpperCase();
+  const cleanComuna = extractCleanSosComunaName(comuna);
+  const comunaSlug = normalizeSosComunaSlug(cleanComuna);
+  if (!comunaSlug) return [];
+
+  const cacheKey = `${cleanLic}::${comunaSlug}`;
+  const cached = sisterInstitutionsCacheByKey.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.ts < 60_000) {
+    return cached.items;
+  }
+
+  try {
+    const snap = await getDocs(collection(centralDb, 'saas_clientes'));
+    const items = [];
+    snap.forEach((docSnap) => {
+      const id = String(docSnap.id || '').trim().toUpperCase();
+      if (!id || id === cleanLic || id.startsWith('SOS')) return;
+      const norm = normalizeSaasClientDoc(id, docSnap.data() || {});
+      if (!norm || norm.estadoSuscripcion === 'suspendido' || norm.estadoSuscripcion === 'inactivo') {
+        return;
+      }
+      if (!norm.firebaseConfig?.projectId) return;
+      const itemComunaSlug = normalizeSosComunaSlug(
+        extractCleanSosComunaName(norm.comuna || norm.nombreMostrar || norm.nombreCliente || '')
+      );
+      if (itemComunaSlug && itemComunaSlug === comunaSlug) {
+        items.push({
+          licencia: norm.licencia,
+          tipoInstitucion: norm.tipoInstitucion || 'BOMBEROS',
+          nombreMostrar: norm.nombreMostrar || norm.nombreCliente || norm.licencia,
+          nombreCliente: norm.nombreCliente || norm.nombreMostrar || norm.licencia,
+          comuna: norm.comuna,
+          logoUrl: norm.logoUrl || '',
+          firebaseConfig: norm.firebaseConfig,
+          telefonosContacto: norm.telefonosContacto || []
+        });
+      }
+    });
+    sisterInstitutionsCacheByKey.set(cacheKey, { ts: Date.now(), items });
+    return items;
+  } catch {
+    return cached?.items || [];
+  }
+}
+
+export async function emitInterInstitutionSupportRequestCrossSystem(centralDb, params = {}) {
+  if (!centralDb) return { ok: false, error: 'BD Central no conectada.' };
+  const targetLicense = String(params.licenciaDestino || '').trim().toUpperCase();
+  if (!targetLicense) {
+    return { ok: false, error: 'Seleccione la institución destino.' };
+  }
+
+  const reportDoc = buildInterInstitutionSupportReportDoc(params);
+  await setDoc(
+    doc(centralDb, 'saas_clientes', targetLicense, 'sos_roaming_reportes', reportDoc.idReporte),
+    reportDoc,
+    { merge: true }
+  );
+
+  // Espejo en la institución solicitante para trazabilidad en vivo del estado de respuesta
+  const originLicense = String(params.licenciaOrigen || '').trim().toUpperCase();
+  if (originLicense) {
+    await setDoc(
+      doc(centralDb, 'saas_clientes', originLicense, 'apoyos_interinstitucionales_enviados', reportDoc.idReporte),
+      {
+        ...reportDoc,
+        licenciaDestino: targetLicense
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  return { ok: true, report: reportDoc };
+}
+
+export async function respondInterInstitutionSupportRequestCrossSystem({
+  centralDb,
+  tenantDb = null,
+  targetLicenseKey = '',
+  report = null,
+  nuevoEstado = 'EN_CAMINO',
+  mensajeCentral = '',
+  idServicioVinculado = null,
+  respondidoPorInstitucion = '',
+  operadorNombre = ''
+} = {}) {
+  const idReporte = String(report?.idReporte || '').trim();
+  if (!centralDb || !idReporte) return { ok: false };
+  const nowMs = Date.now();
+  const cleanEst = String(nuevoEstado || 'EN_CAMINO').trim().toUpperCase();
+  const patch = {
+    estado: cleanEst === 'DESPACHADO' ? 'DESPACHADO' : cleanEst === 'RECHAZADO' ? 'FINALIZADO' : 'EN_ATENCION',
+    estadoRespuestaApoyo: cleanEst,
+    mensajeCentral:
+      String(mensajeCentral || '').trim() ||
+      (cleanEst === 'DESPACHADO' || cleanEst === 'EN_CAMINO'
+        ? `Apoyo confirmado en camino por ${respondidoPorInstitucion || 'Institución Hermana'}`
+        : cleanEst === 'RECHAZADO'
+          ? 'Sin disponibilidad actual para el apoyo solicitado'
+          : 'Solicitud en revisión'),
+    ...(idServicioVinculado ? { idServicioVinculado: String(idServicioVinculado).trim() } : {}),
+    respondidoPorInstitucion: String(respondidoPorInstitucion || '').trim().toUpperCase(),
+    atendidoPor: String(operadorNombre || '').trim().toUpperCase(),
+    respondidoAt: nowMs,
+    atendidoAt: nowMs,
+    ...(cleanEst === 'RECHAZADO' ? { finalizadoAt: nowMs, motivoCierre: 'SIN_DISPONIBILIDAD' } : {}),
+    _metaTimestamp: nowMs
+  };
+
+  if (tenantDb) {
+    await setDoc(doc(tenantDb, 'sos_reportes', idReporte), patch, { merge: true }).catch(() => {});
+  }
+
+  const destLic = String(report?.licenciaDestino || targetLicenseKey || '').trim().toUpperCase();
+  if (destLic) {
+    await setDoc(
+      doc(centralDb, 'saas_clientes', destLic, 'sos_roaming_reportes', idReporte),
+      patch,
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  const originLic = String(report?.licenciaInstitucionOrigen || '').trim().toUpperCase();
+  if (originLic) {
+    await setDoc(
+      doc(centralDb, 'saas_clientes', originLic, 'apoyos_interinstitucionales_enviados', idReporte),
+      patch,
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  return { ok: true, patch };
+}
+
 
 
 

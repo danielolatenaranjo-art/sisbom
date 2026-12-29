@@ -1,5 +1,6 @@
 const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} = require("firebase-functions/v2/firestore");
 const {onRequest} = require("firebase-functions/v2/https");
+const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {setGlobalOptions} = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
@@ -647,6 +648,81 @@ function resolveApnsSound(clave) {
   return "despacho.mp3";
 }
 
+let cachedCustomRadioDispatchCfg = null;
+let cachedCustomRadioDispatchTs = 0;
+
+function normalizeFunctionToneSlotId(rawKey = "") {
+  const c = String(rawKey || "").toUpperCase().trim();
+  if (!c) return "";
+  if (c.includes("FORESTAL")) return "ALARMA_FORESTAL";
+  if (c.includes("LLAMADO") && c.includes("COMANDANCIA")) return "LLAMADO_DE_COMANDANCIA";
+  return c.replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+}
+
+async function getCustomRadioDispatchCfg() {
+  const now = Date.now();
+  if (cachedCustomRadioDispatchCfg && (now - cachedCustomRadioDispatchTs) < 60000) {
+    return cachedCustomRadioDispatchCfg;
+  }
+  try {
+    const snap = await admin.firestore().collection("configuracion").doc("radio_despacho").get();
+    cachedCustomRadioDispatchCfg = snap.exists ? (snap.data() || {}) : {};
+    cachedCustomRadioDispatchTs = now;
+    return cachedCustomRadioDispatchCfg;
+  } catch (_) {
+    return cachedCustomRadioDispatchCfg || {};
+  }
+}
+
+async function resolveInstitutionApnsAndAndroidTone(clave, claveApoyo = "") {
+  const effectiveKey =
+    String(clave || "").toUpperCase().startsWith("10-12") && String(claveApoyo || "").trim()
+      ? String(claveApoyo).trim()
+      : String(clave || "").trim();
+  const fallbackBundled = resolveApnsSound(effectiveKey || clave);
+  const cfg = await getCustomRadioDispatchCfg();
+  const tonos = (cfg && typeof cfg.tonos === "object" && cfg.tonos) ? cfg.tonos : {};
+  const botones = Array.isArray(cfg && cfg.botonesConsola) ? cfg.botonesConsola : [];
+  const slotId = normalizeFunctionToneSlotId(effectiveKey);
+
+  let matched = (slotId && tonos[slotId]) ? tonos[slotId] : null;
+  if (!matched && slotId) {
+    matched = botones.find((b) => normalizeFunctionToneSlotId(b && (b.slotId || b.clave)) === slotId && (b.iosFileName || b.url)) || null;
+  }
+  if (!matched && tonos.TONO_BASE_DESPACHO && (tonos.TONO_BASE_DESPACHO.iosFileName || tonos.TONO_BASE_DESPACHO.url)) {
+    matched = tonos.TONO_BASE_DESPACHO;
+  }
+
+  if (matched && (matched.iosFileName || matched.url || matched.iosWavUrl)) {
+    return {
+      iosSound: String(matched.iosFileName || fallbackBundled).trim(),
+      customToneUrl: String(matched.url || matched.iosWavUrl || "").trim(),
+      customToneSlot: String(slotId || "TONO_BASE_DESPACHO")
+    };
+  }
+  return {
+    iosSound: fallbackBundled,
+    customToneUrl: "",
+    customToneSlot: ""
+  };
+}
+
+async function resolveInstitutionGlobalSlotSound(slotId, fallbackBundled) {
+  const cfg = await getCustomRadioDispatchCfg();
+  const tonos = (cfg && typeof cfg.tonos === "object" && cfg.tonos) ? cfg.tonos : {};
+  const item = tonos[slotId];
+  if (item && (item.iosFileName || item.url || item.iosWavUrl)) {
+    return {
+      iosSound: String(item.iosFileName || fallbackBundled).trim(),
+      customToneUrl: String(item.url || item.iosWavUrl || "").trim()
+    };
+  }
+  return {
+    iosSound: fallbackBundled,
+    customToneUrl: ""
+  };
+}
+
 function isValidFcmRegistrationToken(raw) {
   const tok = String(raw || "").trim();
   return tok.length > 60 && tok.includes(":");
@@ -988,6 +1064,10 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
         horaDespacho,
         createdAt: String(nowEpochMs)
       };
+      const escTone = await resolveInstitutionApnsAndAndroidTone(newClave);
+      if (escTone.customToneUrl) {
+        escData.customToneUrl = escTone.customToneUrl;
+      }
       await Promise.all([
         sendDirectFcmToAndroidUsers({
           data: escData,
@@ -998,7 +1078,7 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
         sendDirectApnsToIosUsers({
           title: `🔥 CAMBIO DE CLAVE A ${newClave}`,
           body: `${direccion} (${unidadesStr}) - ¡SE REQUIERE PERSONAL!`,
-          sound: resolveApnsSound(newClave),
+          sound: escTone.iosSound,
           category: "EMERGENCY_DISPATCH",
           collapseId: `esc_${dispatchId}_${newClave}`,
           respectStatus09ForSound: false,
@@ -1186,6 +1266,11 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
           body: instr
         };
 
+        const evacTone = await resolveInstitutionGlobalSlotSound("TONO_EVACUACION", "importante.mp3");
+        if (evacTone.customToneUrl) {
+          evacPayloadData.customToneUrl = evacTone.customToneUrl;
+        }
+
         await Promise.all([
           sendDirectFcmToAndroidUsers({
             data: evacPayloadData,
@@ -1197,7 +1282,7 @@ const onDispatchUpdated = onDocumentUpdated("despachos/{dispatchId}", async (eve
           sendDirectApnsToIosUsers({
             title: `🚨 EVACUACIÓN INMEDIATA (${clave})`,
             body: instr,
-            sound: "importante.mp3",
+            sound: evacTone.iosSound,
             category: "EMERGENCY_DISPATCH",
             interruptionLevel: "time-sensitive",
             relevanceScore: 1.0,
@@ -1320,6 +1405,13 @@ const onNewAlert = onDocumentWritten("alertas/{alertId}", async (event) => {
     body: mensaje
   };
 
+  const orderAlertTone = (isG3 || isG2)
+    ? await resolveInstitutionGlobalSlotSound("TONO_ORDEN_IMPORTANTE", "importante.mp3")
+    : {iosSound: "alertas.mp3", customToneUrl: ""};
+  if (orderAlertTone.customToneUrl) {
+    alertData.customToneUrl = orderAlertTone.customToneUrl;
+  }
+
   await Promise.all([
     sendDirectFcmToAndroidUsers({
       data: alertData,
@@ -1332,7 +1424,7 @@ const onNewAlert = onDocumentWritten("alertas/{alertId}", async (event) => {
     sendDirectApnsToIosUsers({
       title: isOrden ? `📋 ${titulo}` : `🔔 ALERTA GRADO ${grado}: ${titulo}`,
       body: mensaje,
-      sound: (isG3 || isG2) ? "importante.mp3" : "alertas.mp3",
+      sound: orderAlertTone.iosSound,
       category: "GENERAL_ALERT",
       interruptionLevel: (isG3 || isG2) ? "time-sensitive" : "active",
       relevanceScore: isG3 ? 1.0 : 0.8,
@@ -1581,7 +1673,8 @@ exports.enviarDespacho = onDocumentWritten({document: "despachos/{dispatchId}", 
     titleText = (clave === "10-12" && claveApoyo) ? `${clave} (${claveApoyo}) en ${direccion}` : `${clave} en ${direccion}`;
   }
 
-  const apnsSound = resolveApnsSound(clave);
+  const resolvedTone = await resolveInstitutionApnsAndAndroidTone(clave, claveApoyo);
+  const apnsSound = resolvedTone.iosSound;
 
   const dispatchData = {
     type: "DISPATCH",
@@ -1600,7 +1693,8 @@ exports.enviarDespacho = onDocumentWritten({document: "despachos/{dispatchId}", 
     body: String(bodyText),
     fechaDespacho,
     horaDespacho,
-    createdAt: String(createdAt)
+    createdAt: String(createdAt),
+    ...(resolvedTone.customToneUrl ? {customToneUrl: resolvedTone.customToneUrl} : {})
   };
 
   await Promise.all([
@@ -1653,10 +1747,12 @@ exports.enviarDespacho = onDocumentWritten({document: "despachos/{dispatchId}", 
     collectIds(fresh.noAsistentes);
 
     const freshClave = String(fresh.clave || clave || "10-0").trim();
+    const freshClaveApoyo = String(fresh.claveApoyo || claveApoyo || "").trim();
     const freshDir = String(fresh.direccion || fresh.lugar || direccion || "Ubicación en curso").trim();
     const freshUnidades = extractUnitsString(fresh) || unidades || "Unidades en despacho";
     const freshTitle = `${freshClave} en ${freshDir}`;
-    const freshSound = resolveApnsSound(freshClave);
+    const freshTone = await resolveInstitutionApnsAndAndroidTone(freshClave, freshClaveApoyo);
+    const freshSound = freshTone.iosSound;
 
     await sendDirectApnsToIosUsers({
       title: `🚨 ${freshTitle}`,
@@ -2717,6 +2813,318 @@ exports.verificarTokensFcmSos = onRequest({ cors: true }, async (req, res) => {
     return res.status(500).json({ ok: false, error: err.message || "Error verificando tokens." });
   }
 });
+
+// ============================================================================
+// 9. RESPALDO EN SERVIDOR DE CAMBIO DE HORARIO AUTOMÁTICO 0-8 / 0-9
+//    Garantiza ejecución puntual en iPhone con la app cerrada y en cualquier
+//    teléfono (iOS o Android) apagado o sin señal a la hora programada.
+//    Consulta únicamente documentos con `horarioAutomatico.enabled == true`.
+// ============================================================================
+function getChileCivilClockParts(nowDate = new Date()) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Santiago",
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  });
+  const map = {};
+  for (const part of fmt.formatToParts(nowDate)) {
+    if (part.type !== "literal") {
+      map[part.type] = part.value;
+    }
+  }
+  const year = parseInt(map.year, 10);
+  const month = parseInt(map.month, 10);
+  const day = parseInt(map.day, 10);
+  let hour = parseInt(map.hour, 10);
+  if (hour === 24) hour = 0;
+  const minute = parseInt(map.minute, 10);
+  const second = parseInt(map.second, 10);
+  const civilMs = Date.UTC(year, month - 1, day, hour, minute, second, 0);
+  return { year, month, day, hour, minute, second, civilMs };
+}
+
+function formatUtcCivilYyyyMmDd(civilUtcMs) {
+  const d = new Date(civilUtcMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}${m}${day}`;
+}
+
+function parseRuleHhMm(raw, fallbackHh, fallbackMm) {
+  const m = String(raw || "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) {
+    return {
+      hh: fallbackHh,
+      mm: fallbackMm,
+      norm: `${String(fallbackHh).padStart(2, "0")}:${String(fallbackMm).padStart(2, "0")}`
+    };
+  }
+  const hh = Math.max(0, Math.min(23, parseInt(m[1], 10)));
+  const mm = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+  return {
+    hh,
+    mm,
+    norm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`
+  };
+}
+
+exports.procesarHorariosAutomaticosPersonal = onSchedule(
+  {
+    schedule: "every 5 minutes",
+    timeZone: "America/Santiago",
+    maxInstances: 1
+  },
+  async () => {
+    const db = admin.firestore();
+    const snap = await db
+      .collection("personal")
+      .where("horarioAutomatico.enabled", "==", true)
+      .get();
+
+    if (snap.empty) {
+      return;
+    }
+
+    const realNowMs = Date.now();
+    const chileNow = getChileCivilClockParts(new Date(realNowMs));
+
+    for (const docSnap of snap.docs) {
+      try {
+        if (docSnap.id === "init") continue;
+        const p = docSnap.data() || {};
+        if (p.placeholder === true) continue;
+
+        const actStr = String(p.activo ?? "SI").trim().toUpperCase();
+        if (p.activo === false || actStr === "NO" || actStr === "0" || actStr === "INACTIVO") {
+          continue;
+        }
+        if (p.modoAvion === true || p.silencioAbsoluto === true) {
+          continue;
+        }
+
+        const sched = p.horarioAutomatico;
+        if (!sched || sched.enabled !== true || !Array.isArray(sched.rules) || sched.rules.length === 0) {
+          continue;
+        }
+
+        const curEst = String(p.estado || (p.disponible === false ? "0-8" : "0-9"))
+          .trim()
+          .toUpperCase();
+        // Jamás sobrescribir estados disciplinarios, médicos o licencias especiales
+        if (curEst !== "0-9" && curEst !== "0-8") {
+          continue;
+        }
+
+        const enSvc = String(p.enServicio || "0").trim();
+        const isAttendingEmergency = Boolean(enSvc && enSvc !== "0" && !enSvc.startsWith("-"));
+        const userId = String(p.idRegistro || docSnap.id || "").trim();
+        if (!userId) continue;
+
+        const effPlatform = resolveEffectivePlatform(p);
+        const appliedSlots = Array.isArray(sched.appliedSlots)
+          ? sched.appliedSlots.map((s) => String(s || "").trim()).filter(Boolean)
+          : [];
+
+        let matchedTransition = null;
+
+        for (let rIdx = 0; rIdx < sched.rules.length; rIdx++) {
+          const r = sched.rules[rIdx];
+          if (!r || r.enabled === false || !Array.isArray(r.days) || r.days.length === 0) {
+            continue;
+          }
+          const validDays = r.days
+            .map((d) => Number(d))
+            .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+          if (validDays.length === 0) continue;
+
+          const ruleId = String(r.id || `sch_${rIdx + 1}`).trim() || `sch_${rIdx + 1}`;
+          const startParsed = parseRuleHhMm(r.startTime, 8, 0);
+          const endParsed = parseRuleHhMm(r.endTime, 18, 0);
+          const targetStatus =
+            String(r.targetStatus || "0-8").trim().toUpperCase() === "0-9" ? "0-9" : "0-8";
+          const revertOnEnd = r.revertOnEnd !== false;
+          const overnight =
+            endParsed.hh * 60 + endParsed.mm <= startParsed.hh * 60 + startParsed.mm;
+
+          for (const dayOff of [-1, 0]) {
+            const baseMidUtc = Date.UTC(
+              chileNow.year,
+              chileNow.month - 1,
+              chileNow.day + dayOff,
+              0,
+              0,
+              0,
+              0
+            );
+            const baseDow = new Date(baseMidUtc).getUTCDay();
+            if (!validDays.includes(baseDow)) continue;
+
+            const startCivilMs = Date.UTC(
+              chileNow.year,
+              chileNow.month - 1,
+              chileNow.day + dayOff,
+              startParsed.hh,
+              startParsed.mm,
+              0,
+              0
+            );
+            const endCivilMs = Date.UTC(
+              chileNow.year,
+              chileNow.month - 1,
+              chileNow.day + dayOff + (overnight ? 1 : 0),
+              endParsed.hh,
+              endParsed.mm,
+              0,
+              0
+            );
+
+            const startSlot = `${formatUtcCivilYyyyMmDd(startCivilMs)}_${ruleId}_START_${startParsed.norm}`;
+            const endSlot = `${formatUtcCivilYyyyMmDd(endCivilMs)}_${ruleId}_END_${endParsed.norm}`;
+
+            if (
+              chileNow.civilMs >= startCivilMs &&
+              chileNow.civilMs < endCivilMs &&
+              !appliedSlots.includes(startSlot) &&
+              chileNow.civilMs - startCivilMs <= 12 * 3600 * 1000
+            ) {
+              // Dar 40s de margen en Android por si su AlarmManager local está ejecutando el cambio en ese instante
+              if (effPlatform === "android" && chileNow.civilMs - startCivilMs < 40 * 1000) {
+                continue;
+              }
+              matchedTransition = {
+                slotKey: startSlot,
+                desiredStatus: targetStatus,
+                phase: "START",
+                timeLabel: startParsed.norm
+              };
+              break;
+            }
+
+            if (
+              revertOnEnd &&
+              chileNow.civilMs >= endCivilMs &&
+              chileNow.civilMs - endCivilMs <= 4 * 3600 * 1000 &&
+              !appliedSlots.includes(endSlot)
+            ) {
+              if (effPlatform === "android" && chileNow.civilMs - endCivilMs < 40 * 1000) {
+                continue;
+              }
+              matchedTransition = {
+                slotKey: endSlot,
+                desiredStatus: targetStatus === "0-8" ? "0-9" : "0-8",
+                phase: "END",
+                timeLabel: endParsed.norm
+              };
+              break;
+            }
+          }
+
+          if (matchedTransition) break;
+        }
+
+        if (!matchedTransition) continue;
+
+        const nextAppliedSlots = [
+          ...appliedSlots.filter((s) => s !== matchedTransition.slotKey),
+          matchedTransition.slotKey
+        ].slice(-48);
+
+        // Si está en una emergencia activa y el horario intenta pasarlo a 0-8, registramos el slot pero respetamos su emergencia activa
+        if (matchedTransition.desiredStatus === "0-8" && isAttendingEmergency) {
+          await docSnap.ref.update({
+            "horarioAutomatico.appliedSlots": nextAppliedSlots,
+            "horarioAutomatico.lastEvaluatedAt": realNowMs
+          });
+          continue;
+        }
+
+        // Si el teléfono (ej. AlarmManager de Android) o el usuario ya tenía ese estado, solo marcamos el slot sin duplicar notificación
+        if (curEst === matchedTransition.desiredStatus) {
+          await docSnap.ref.update({
+            "horarioAutomatico.appliedSlots": nextAppliedSlots,
+            "horarioAutomatico.lastEvaluatedAt": realNowMs
+          });
+          continue;
+        }
+
+        const nextStatus = matchedTransition.desiredStatus;
+        const isDisp = nextStatus === "0-9";
+
+        await docSnap.ref.update({
+          estado: nextStatus,
+          disponible: isDisp,
+          _changedByCentral: false,
+          _changedByAutoSchedule: true,
+          _metaTimestamp: realNowMs,
+          "_fieldTimestamps.estado": realNowMs,
+          "_fieldTimestamps.disponible": realNowMs,
+          "horarioAutomatico.appliedSlots": nextAppliedSlots,
+          "horarioAutomatico.lastAutoAppliedAt": realNowMs,
+          "horarioAutomatico.lastAutoSlot": matchedTransition.slotKey
+        });
+
+        await db
+          .collection("historial_estados_personal")
+          .add({
+            idRegistro: userId,
+            idRadial: String(p.idRadial || "").trim(),
+            nombreBombero: String(p.nombreBombero || p.nombre || "").trim(),
+            compania: Number(p.compania || 1) || 1,
+            estadoAnterior: curEst,
+            estadoNuevo: nextStatus,
+            origen: "HORARIO_AUTOMATICO_CLOUD",
+            timestamp: realNowMs,
+            _metaTimestamp: realNowMs
+          })
+          .catch(() => {});
+
+        const notifTitle = "HORARIO AUTOMÁTICO";
+        const notifBody =
+          matchedTransition.phase === "END"
+            ? `Horario finalizado (${matchedTransition.timeLabel}): volviste automáticamente a ${nextStatus}.`
+            : `Horario programado (${matchedTransition.timeLabel}): tu estado cambió automáticamente a ${nextStatus}.`;
+
+        const statusData = {
+          title: notifTitle,
+          body: notifBody,
+          type: "STATUS_CHANGE",
+          newStatus: nextStatus,
+          idRegistro: userId,
+          autoSchedule: "true"
+        };
+
+        await Promise.all([
+          sendDirectFcmToAndroidUsers({
+            data: statusData,
+            priority: "high",
+            ttl: 4 * 3600 * 1000,
+            targetUserIds: [userId],
+            tag: `autosched_${userId}`
+          }),
+          sendDirectApnsToIosUsers({
+            title: notifTitle,
+            body: notifBody,
+            sound: "default",
+            category: "GENERAL_ALERT",
+            interruptionLevel: "time-sensitive",
+            collapseId: `autosched_${userId}`,
+            ttlSeconds: 4 * 3600,
+            targetUserIds: [userId],
+            data: statusData
+          })
+        ]);
+      } catch (personErr) {
+        console.warn("[procesarHorariosAutomaticosPersonal] user warning:", docSnap.id, personErr.message);
+      }
+    }
+  }
+);
 
 
 

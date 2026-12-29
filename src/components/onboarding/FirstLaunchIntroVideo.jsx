@@ -6,6 +6,7 @@ import { SENTINEL_LOGO_CONTOURS } from './sentinelLogoContours';
 
 export const INTRO_VIDEO_SEEN_KEY = '@sentinel_one_intro_video_seen_v3';
 export const GUIDED_TOUR_SEEN_KEY = '@sentinel_one_guided_tour_seen_v3';
+export const WHATS_NEW_AUTOCONFIG_SEEN_KEY = '@sentinel_one_whats_new_autoconfig_v2';
 
 export function isSentinelOneEcosystemMode() {
   try {

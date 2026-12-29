@@ -354,6 +354,124 @@ object SoundPlayer {
     var lastAlarmStartMs: Long = 0L
     private var alarmWakeLock: PowerManager.WakeLock? = null
 
+    private fun mapRawResourceNameToCustomSlots(rawEntryName: String): List<String> {
+        val n = rawEntryName.lowercase(Locale.ROOT)
+        return when (n) {
+            "c10_0" -> listOf("10_0", "TONO_BASE_DESPACHO")
+            "c10_1" -> listOf("10_1", "TONO_BASE_DESPACHO")
+            "c10_2" -> listOf("10_2", "TONO_BASE_DESPACHO")
+            "c10_2forestal" -> listOf("ALARMA_FORESTAL", "10_2", "TONO_BASE_DESPACHO")
+            "c10_3" -> listOf("10_3", "TONO_BASE_DESPACHO")
+            "c10_4" -> listOf("10_4", "TONO_BASE_DESPACHO")
+            "c10_5" -> listOf("10_5", "TONO_BASE_DESPACHO")
+            "c10_6" -> listOf("10_6", "TONO_BASE_DESPACHO")
+            "c10_7" -> listOf("10_7", "TONO_BASE_DESPACHO")
+            "c10_8" -> listOf("10_8", "TONO_BASE_DESPACHO")
+            "c10_9" -> listOf("10_9", "TONO_BASE_DESPACHO")
+            "c10_10" -> listOf("10_10", "TONO_BASE_DESPACHO")
+            "c10_12" -> listOf("10_12", "TONO_BASE_DESPACHO")
+            "c10_15" -> listOf("10_15", "TONO_BASE_DESPACHO")
+            "c10_30" -> listOf("10_30", "TONO_BASE_DESPACHO")
+            "c9_0" -> listOf("9_0", "TONO_BASE_DESPACHO")
+            "c_llamadocomandancia" -> listOf("LLAMADO_DE_COMANDANCIA", "TONO_BASE_DESPACHO")
+            "despacho" -> listOf("TONO_BASE_DESPACHO")
+            "importante", "alertas" -> listOf("TONO_ORDEN_IMPORTANTE")
+            "evacuacion" -> listOf("TONO_EVACUACION")
+            else -> emptyList()
+        }
+    }
+
+    private fun resolveCustomDownloadedToneFile(context: Context, resId: Int): File? {
+        return try {
+            val rawName = context.resources.getResourceEntryName(resId) ?: return null
+            val candidateSlots = mapRawResourceNameToCustomSlots(rawName)
+            if (candidateSlots.isEmpty()) return null
+            val prefs = context.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+            val mapJsonStr = prefs.getString("CUSTOM_TONES_MAP_JSON", null) ?: return null
+            val mapObj = org.json.JSONObject(mapJsonStr)
+            val dir = File(context.filesDir, "custom_tones")
+            for (slot in candidateSlots) {
+                val localFileName = mapObj.optString(slot, "")
+                if (localFileName.isNotEmpty()) {
+                    val f = File(dir, localFileName)
+                    if (f.exists() && f.length() > 256L) {
+                        return f
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun syncCustomInstitutionTones(context: Context, manifestJson: String?) {
+        if (manifestJson.isNullOrBlank()) return
+        val appContext = context.applicationContext
+        Thread {
+            try {
+                val root = org.json.JSONObject(manifestJson)
+                val entries = root.optJSONObject("entries") ?: org.json.JSONObject()
+                val dir = File(appContext.filesDir, "custom_tones")
+                if (!dir.exists()) dir.mkdirs()
+
+                val prefs = appContext.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val localMap = org.json.JSONObject()
+                val activeFiles = mutableSetOf<String>()
+
+                val keys = entries.keys()
+                while (keys.hasNext()) {
+                    val slotId = keys.next()
+                    val item = entries.optJSONObject(slotId) ?: continue
+                    val remoteUrl = item.optString("url", "").ifBlank { item.optString("iosWavUrl", "") }
+                    if (remoteUrl.isBlank()) continue
+                    val updatedAt = item.optLong("updatedAt", 0L)
+                    val ext = when {
+                        remoteUrl.contains(".wav", ignoreCase = true) -> "wav"
+                        remoteUrl.contains(".ogg", ignoreCase = true) -> "ogg"
+                        else -> "mp3"
+                    }
+                    val safeSlot = slotId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    val localName = "inst_${safeSlot}_${updatedAt}.${ext}"
+                    val destFile = File(dir, localName)
+                    if (!destFile.exists() || destFile.length() <= 256L) {
+                        try {
+                            val conn = (URL(remoteUrl).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 10000
+                                readTimeout = 15000
+                                instanceFollowRedirects = true
+                                requestMethod = "GET"
+                            }
+                            if (conn.responseCode in 200..299) {
+                                val bytes = conn.inputStream.use { it.readBytes() }
+                                if (bytes.size > 256) {
+                                    destFile.writeBytes(bytes)
+                                }
+                            }
+                            conn.disconnect()
+                        } catch (dlErr: Exception) {
+                            Log.w("SoundPlayer", "No se pudo descargar tono $slotId: ${dlErr.message}")
+                        }
+                    }
+                    if (destFile.exists() && destFile.length() > 256L) {
+                        localMap.put(slotId, localName)
+                        activeFiles.add(localName)
+                    }
+                }
+
+                prefs.edit().putString("CUSTOM_TONES_MAP_JSON", localMap.toString()).apply()
+
+                dir.listFiles()?.forEach { f ->
+                    if (f.isFile && !activeFiles.contains(f.name)) {
+                        try { f.delete() } catch (_: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("SoundPlayer", "Error sincronizando tonos institucionales: ${e.message}")
+            }
+        }.start()
+    }
+
     fun isAlarmProtectedFromAutoStop(windowMs: Long = 25_000L): Boolean {
         val elapsed = System.currentTimeMillis() - lastAlarmStartMs
         if (elapsed in 0..windowMs) return true
@@ -400,7 +518,7 @@ object SoundPlayer {
         }
 
         try {
-            val afd = appContext.resources.openRawResourceFd(resId) ?: return
+            val customToneFile = resolveCustomDownloadedToneFile(appContext, resId)
             val mp = MediaPlayer()
             val usage = if (forceMaxVolume) {
                 AudioAttributes.USAGE_ALARM
@@ -416,8 +534,13 @@ object SoundPlayer {
             try {
                 mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
             } catch (_: Exception) {}
-            mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
+            if (customToneFile != null) {
+                mp.setDataSource(customToneFile.absolutePath)
+            } else {
+                val afd = appContext.resources.openRawResourceFd(resId) ?: return
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+            }
             mp.isLooping = false
             mp.setVolume(1.0f, 1.0f)
             mp.setOnCompletionListener { player ->
@@ -622,7 +745,7 @@ object SoundPlayer {
         requestExclusiveAlarmAudioFocus(audioManager)
 
         try {
-            val afd = appContext.resources.openRawResourceFd(evacResId) ?: return
+            val customEvacFile = resolveCustomDownloadedToneFile(appContext, evacResId)
             val mp = MediaPlayer()
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -633,8 +756,13 @@ object SoundPlayer {
             try {
                 mp.setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
             } catch (_: Exception) {}
-            mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-            afd.close()
+            if (customEvacFile != null) {
+                mp.setDataSource(customEvacFile.absolutePath)
+            } else {
+                val afd = appContext.resources.openRawResourceFd(evacResId) ?: return
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+            }
             mp.isLooping = true
             mp.setVolume(1.0f, 1.0f)
             mp.prepare()
@@ -3599,6 +3727,9 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 try {
                     SentinelComunaGeofenceManager.syncGeofences(appCtx, force = true)
                 } catch (_: Throwable) {}
+                try {
+                    SentinelStatusScheduleManager.syncAlarms(appCtx, applyImmediateIfInsideWindow = false)
+                } catch (_: Throwable) {}
             }
             return
         }
@@ -3652,7 +3783,9 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     val esp = rawEspecial.trim()
                     if (esp.isEmpty() && (est == "0-8" || est == "0-9")) {
                         if (reminderCode == 101 || reminderCode == 102) {
-                            postNormalStateReminder(appCtx, reminderCode, est)
+                            if (!SentinelStatusScheduleManager.hasActiveRuleForToday(appCtx)) {
+                                postNormalStateReminder(appCtx, reminderCode, est)
+                            }
                         } else if (reminderCode == 103 && est == "0-8") {
                             postSilentNight2200Push(appCtx)
                         }
@@ -4447,6 +4580,102 @@ class MainActivity : ComponentActivity() {
             }
             sdkLatch.await(3500, java.util.concurrent.TimeUnit.MILLISECONDS)
             return anyDelivered.get()
+        }
+
+        fun executeAutomaticStatusChangeBlocking(
+            context: Context,
+            targetStatus: String,
+            motivo: String = "CAMBIO AUTOMÁTICO"
+        ): Boolean {
+            val cleanStatus = targetStatus.trim().uppercase(Locale.ROOT)
+            if (cleanStatus != "0-9" && cleanStatus != "0-8") return false
+            return try {
+                val appCtx = context.applicationContext
+                repairSisBomPrefsTypes(appCtx)
+                val prefs = appCtx.getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE)
+                val userId = prefs.safePrefString("USER_ID", "").trim()
+                if (userId.isEmpty()) return false
+
+                val accurateNow = resolveAccurateEpochMsBlocking()
+                val userName = prefs.safePrefString("USER_NOMBRE", "BOMBERO").trim().uppercase(Locale.ROOT)
+                val editor = prefs.edit()
+                    .putString("USER_ESTADO", cleanStatus)
+                    .putString("IS_UNAVAILABLE", (cleanStatus != "0-9").toString())
+                    .putString("USER_ESTADO_ESPECIAL", "")
+                    .putString("LAST_SELF_STATUS_CHANGE", cleanStatus)
+                    .putLong("LAST_SELF_STATUS_TIME", accurateNow)
+                if (cleanStatus == "0-9") {
+                    editor.putBoolean("MODO_AVION", false)
+                } else {
+                    editor.putString("USER_EN_SERVICIO", "0")
+                    SoundPlayer.stop(appCtx)
+                }
+                for (storageKey in arrayOf("fire_user", "WEBSTORAGE_@sentinel_one_v3_user_session")) {
+                    val rawJson = prefs.getString(storageKey, null)
+                    if (!rawJson.isNullOrBlank()) {
+                        try {
+                            val j = JSONObject(rawJson)
+                            j.put("estado", cleanStatus)
+                            j.put("estadoEspecial", "")
+                            if (cleanStatus == "0-8") j.put("enServicio", "0")
+                            j.put("_metaTimestamp", accurateNow)
+                            editor.putString(storageKey, j.toString())
+                        } catch (_: Exception) {}
+                    }
+                }
+                editor.apply()
+                NotificationHelper.ensureChannels(appCtx)
+                SentinelQuickTilesManager.syncQuickTileComponents(appCtx)
+                notifyWebViewStatusChange(cleanStatus, accurateNow)
+                DispatchForegroundService.evaluateLocationTrackingNow(appCtx)
+
+                val sdfF = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+                val sdfH = SimpleDateFormat("HH:mm", Locale.US)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                initializeDynamicFirebase(appCtx)
+                ensureAuthenticatedFirestore(appCtx) { authedDb ->
+                    val personUpdate = hashMapOf<String, Any>(
+                        "estado" to cleanStatus,
+                        "licenciaMedica" to "",
+                        "fechaSuspensionFin" to "",
+                        "permiso" to 0,
+                        "cds" to 0,
+                        "_changedByCentral" to false,
+                        "_metaTimestamp" to accurateNow,
+                        "_fieldTimestamps" to mapOf("estado" to accurateNow)
+                    )
+                    if (cleanStatus == "0-8") {
+                        personUpdate["enServicio"] = "0"
+                    }
+                    val histDoc = hashMapOf<String, Any>(
+                        "idRegistro" to userId,
+                        "nombreBombero" to userName,
+                        "estado" to cleanStatus,
+                        "motivo" to motivo,
+                        "origen" to "BOMBERO_AUTO",
+                        "timestamp" to accurateNow,
+                        "fechaStr" to sdfF.format(Date(accurateNow)),
+                        "horaStr" to sdfH.format(Date(accurateNow)),
+                        "_metaTimestamp" to accurateNow
+                    )
+                    authedDb.collection("personal").document(userId)
+                        .collection("estados").document(accurateNow.toString())
+                        .set(histDoc, SetOptions.merge())
+                    if (cleanStatus == "0-8") {
+                        try {
+                            getActiveRtdb(appCtx)?.getReference("telemetria/bomberos/$userId")?.removeValue()
+                        } catch (_: Throwable) {}
+                    }
+                    authedDb.collection("personal").document(userId)
+                        .set(personUpdate, SetOptions.merge())
+                        .addOnCompleteListener { latch.countDown() }
+                }
+                latch.await(3800, java.util.concurrent.TimeUnit.MILLISECONDS)
+                true
+            } catch (t: Throwable) {
+                Log.w("SentinelAutoStatus", "Error en executeAutomaticStatusChangeBlocking: ${t.message}")
+                false
+            }
         }
 
         fun notifyWebViewStatusChange(newStatus: String, ts: Long) {
@@ -7259,6 +7488,11 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun syncCustomInstitutionTones(manifestJson: String?) {
+            SoundPlayer.syncCustomInstitutionTones(context, manifestJson)
+        }
+
+        @JavascriptInterface
         fun getEcosystemAppMode(): String {
             return getEcosystemAppMode(context)
         }
@@ -7575,6 +7809,16 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun isComunaAutoAlertEnabled(): Boolean {
             return SentinelComunaGeofenceManager.isAutoAlertEnabled(context)
+        }
+
+        @JavascriptInterface
+        fun syncStatusScheduleConfig(configJson: String?) {
+            SentinelStatusScheduleManager.updateConfigFromWeb(context, configJson)
+        }
+
+        @JavascriptInterface
+        fun getStatusScheduleConfigJson(): String {
+            return SentinelStatusScheduleManager.getStoredConfigJson(context)
         }
 
         @JavascriptInterface
@@ -8202,6 +8446,11 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun printHtmlDocument(jobName: String?, htmlContent: String?) {
             performNativePrintHtmlDocument(jobName, htmlContent)
+        }
+
+        @JavascriptInterface
+        fun syncCustomInstitutionTones(manifestJson: String?) {
+            SoundPlayer.syncCustomInstitutionTones(context, manifestJson)
         }
 
         @JavascriptInterface

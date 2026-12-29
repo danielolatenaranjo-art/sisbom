@@ -364,21 +364,21 @@ object SentinelComunaGeofenceManager {
                     .setCircularRegion(cfg.centerLat, cfg.centerLng, cfg.innerRadiusMeters)
                     .setExpirationDuration(Geofence.NEVER_EXPIRE)
                     .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER)
-                    .setNotificationResponsiveness(45_000)
+                    .setNotificationResponsiveness(15_000)
                     .build(),
                 Geofence.Builder()
                     .setRequestId(GEOFENCE_ID_OUTER_1)
                     .setCircularRegion(cfg.centerLat, cfg.centerLng, cfg.outerRadiusMeters)
                     .setExpirationDuration(Geofence.NEVER_EXPIRE)
                     .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_EXIT)
-                    .setNotificationResponsiveness(45_000)
+                    .setNotificationResponsiveness(15_000)
                     .build(),
                 Geofence.Builder()
                     .setRequestId(GEOFENCE_ID_OUTER_2)
                     .setCircularRegion(cfg.centerLat, cfg.centerLng, cfg.outerFarRadiusMeters)
                     .setExpirationDuration(Geofence.NEVER_EXPIRE)
                     .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_EXIT)
-                    .setNotificationResponsiveness(45_000)
+                    .setNotificationResponsiveness(15_000)
                     .build()
             )
 
@@ -576,12 +576,13 @@ object SentinelComunaGeofenceManager {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val actionStr = if (isExitTo08) "ACTION_SET_STATUS_08" else "ACTION_SET_STATUS_09"
-            val actionLabel = if (isExitTo08) "CAMBIAR A 0-8" else "CAMBIAR A 0-9"
+            // El cambio a 0-8 / 0-9 ya se efectuó automáticamente: el botón ofrece revertirlo en 1 toque si lo desea
+            val actionStr = if (isExitTo08) "ACTION_SET_STATUS_09" else "ACTION_SET_STATUS_08"
+            val actionLabel = if (isExitTo08) "VOLVER A 0-9" else "MANTENER 0-8"
             val actionIcon = if (isExitTo08) {
-                android.R.drawable.ic_menu_close_clear_cancel
-            } else {
                 android.R.drawable.checkbox_on_background
+            } else {
+                android.R.drawable.ic_menu_close_clear_cancel
             }
 
             val statusActionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
@@ -596,11 +597,11 @@ object SentinelComunaGeofenceManager {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
-            val title = if (isExitTo08) "Fuera de la comuna" else "De regreso en la comuna"
+            val title = if (isExitTo08) "Fuera de la comuna • Estado 0-8" else "En la comuna • Estado 0-9"
             val body = if (isExitTo08) {
-                "Saliste de la comuna, ¿cambiar a 0-8?"
+                "Saliste de la comuna. Tu estado cambió automáticamente a 0-8."
             } else {
-                "Volviste a la comuna, ¿cambiar a 0-9?"
+                "Volviste a la comuna. Tu estado cambió automáticamente a 0-9."
             }
 
             val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
@@ -817,6 +818,12 @@ class SentinelComunaGeofenceReceiver : BroadcastReceiver() {
                             val isAttendingEmergency =
                                 svc.isNotEmpty() && svc != "0" && !svc.startsWith("-")
                             if (est == "0-9" && !isAttendingEmergency) {
+                                prefs.edit().putBoolean("COMUNA_AUTO_SWITCHED_TO_08", true).apply()
+                                MainActivity.executeAutomaticStatusChangeBlocking(
+                                    appCtx,
+                                    "0-8",
+                                    "SALIDA AUTOMÁTICA DE COMUNA"
+                                )
                                 SentinelComunaGeofenceManager.postComunaPromptNotification(
                                     appCtx,
                                     isExitTo08 = true
@@ -824,10 +831,22 @@ class SentinelComunaGeofenceReceiver : BroadcastReceiver() {
                             }
                         } else {
                             if (est == "0-8") {
-                                SentinelComunaGeofenceManager.postComunaPromptNotification(
+                                val inScheduled08 = SentinelStatusScheduleManager.isCurrentlyInScheduledStatusWindow(
                                     appCtx,
-                                    isExitTo08 = false
+                                    "0-8"
                                 )
+                                prefs.edit().putBoolean("COMUNA_AUTO_SWITCHED_TO_08", false).apply()
+                                if (!inScheduled08) {
+                                    MainActivity.executeAutomaticStatusChangeBlocking(
+                                        appCtx,
+                                        "0-9",
+                                        "REGRESO AUTOMÁTICO A COMUNA"
+                                    )
+                                    SentinelComunaGeofenceManager.postComunaPromptNotification(
+                                        appCtx,
+                                        isExitTo08 = false
+                                    )
+                                }
                             }
                         }
                     }

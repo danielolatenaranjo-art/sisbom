@@ -220,6 +220,10 @@
             android:name=".SentinelComunaGeofenceReceiver"
             android:enabled="true"
             android:exported="false" />
+        <receiver
+            android:name=".SentinelStatusScheduleReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <!-- Quick Settings Tile 1 (Disponible para TODOS los bomberos): Cambiar Estado 0-9 / 0-8 -->
         <service
