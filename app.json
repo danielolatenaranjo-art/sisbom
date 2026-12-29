@@ -14,7 +14,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.misisbom.sisbom.NFR3L3CC3L",
-      "buildNumber": "3071",
+      "buildNumber": "3072",
       "infoPlist": {
         "CFBundleDisplayName": "SENTINEL",
         "NSLocationWhenInUseUsageDescription": "SENTINEL ONE utiliza su ubicación para rutar la respuesta hacia la emergencia de bomberos y confirmar llegada al cuartel.",
@@ -22,7 +22,6 @@
         "UIBackgroundModes": [
           "location",
           "remote-notification",
-          "audio",
           "fetch"
         ]
       }

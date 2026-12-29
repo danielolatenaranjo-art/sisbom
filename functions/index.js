@@ -143,7 +143,8 @@ async function sendDirectApnsToDevice(
   return {delivered: false, status: prodRes.status, body: String(prodRes.body || prodRes.reason || ""), via: "none"};
 }
 
-const APNS_CRITICAL_ALERTS_ENABLED = String(process.env.APNS_CRITICAL_ALERTS_ENABLED || "").trim().toLowerCase() === "true";
+const APNS_CRITICAL_ALERTS_ENABLED =
+  String(process.env.APNS_CRITICAL_ALERTS_ENABLED || "true").trim().toLowerCase() !== "false";
 
 function buildApnsApsObject({
   title,
@@ -154,7 +155,11 @@ function buildApnsApsObject({
   relevanceScore = 1.0,
   includeSound = true
 }) {
-  const safeLevel = APNS_CRITICAL_ALERTS_ENABLED && includeSound
+  const isEmergencyCriticalCategory =
+    String(category || "").trim().toUpperCase() === "EMERGENCY_DISPATCH";
+  const useCriticalAlert =
+    APNS_CRITICAL_ALERTS_ENABLED && isEmergencyCriticalCategory && Boolean(includeSound);
+  const safeLevel = useCriticalAlert
     ? "critical"
     : (interruptionLevel === "passive"
         ? "passive"
@@ -171,7 +176,7 @@ function buildApnsApsObject({
     "content-available": 1
   };
   if (includeSound && sound) {
-    aps.sound = APNS_CRITICAL_ALERTS_ENABLED
+    aps.sound = useCriticalAlert
       ? {critical: 1, name: String(sound), volume: 1.0}
       : String(sound);
   }

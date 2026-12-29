@@ -59,7 +59,7 @@ targets:
         CFBundleName: "SENTINEL"
         CFBundleDisplayName: "SENTINEL"
         CFBundleShortVersionString: "3.3.15"
-        CFBundleVersion: "3071"
+        CFBundleVersion: "3072"
         UILaunchStoryboardName: LaunchScreen
         UILaunchScreen: {}
         UIRequiresFullScreen: true
@@ -73,7 +73,6 @@ targets:
         UIBackgroundModes:
           - fetch
           - remote-notification
-          - audio
           - location
         NSLocationWhenInUseUsageDescription: "SENTINEL ONE requiere acceso a su ubicación para calcular distancias a emergencias y coordinar al personal."
         NSLocationAlwaysAndWhenInUseUsageDescription: "SENTINEL ONE requiere acceso permanente a su ubicación para alertas de despacho y seguimiento de emergencias en tiempo real."

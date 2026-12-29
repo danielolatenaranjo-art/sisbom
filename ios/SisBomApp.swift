@@ -119,8 +119,14 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
     func requestNotificationsPermission() {
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                var opts: UNAuthorizationOptions = [.alert, .badge, .sound]
+            let needsCriticalUpgrade = (
+                settings.authorizationStatus != .notDetermined &&
+                settings.criticalAlertSetting == .notSupported &&
+                !UserDefaults.standard.bool(forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1")
+            )
+            if settings.authorizationStatus == .notDetermined || needsCriticalUpgrade {
+                UserDefaults.standard.set(true, forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1")
+                var opts: UNAuthorizationOptions = [.alert, .badge, .sound, .criticalAlert]
                 if #available(iOS 15.0, *) {
                     opts.insert(.timeSensitive)
                 }
@@ -164,8 +170,14 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         }
 
         center.getNotificationSettings { settings in
-            if settings.authorizationStatus == .notDetermined {
-                var opts: UNAuthorizationOptions = [.alert, .badge, .sound]
+            let needsCriticalUpgrade = (
+                settings.authorizationStatus != .notDetermined &&
+                settings.criticalAlertSetting == .notSupported &&
+                !UserDefaults.standard.bool(forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1")
+            )
+            if settings.authorizationStatus == .notDetermined || needsCriticalUpgrade {
+                UserDefaults.standard.set(true, forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1")
+                var opts: UNAuthorizationOptions = [.alert, .badge, .sound, .criticalAlert]
                 if #available(iOS 15.0, *) {
                     opts.insert(.timeSensitive)
                 }
@@ -2418,14 +2430,18 @@ final class IOSRealtimeService {
         content.body = body
         content.userInfo = userInfo
         content.categoryIdentifier = "EMERGENCY_DISPATCH"
+        let hasAudibleEmergencySound = (soundName != nil && !(soundName ?? "").isEmpty) || playDefaultIfNil
         if #available(iOS 15.0, *) {
-            content.interruptionLevel = .timeSensitive
+            content.interruptionLevel = hasAudibleEmergencySound ? .critical : .timeSensitive
             content.relevanceScore = 1.0
         }
         if let sName = soundName, !sName.isEmpty {
-            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: sName))
+            content.sound = UNNotificationSound.criticalSoundNamed(
+                UNNotificationSoundName(rawValue: sName),
+                withAudioVolume: 1.0
+            )
         } else if playDefaultIfNil {
-            content.sound = .default
+            content.sound = UNNotificationSound.defaultCriticalSound(withAudioVolume: 1.0)
         } else {
             content.sound = nil
         }
@@ -3436,6 +3452,20 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                 settings.authorizationStatus == .ephemeral
             )
             UserDefaults.standard.set(isGranted, forKey: "IOS_NOTIF_GRANTED")
+            if isGranted && settings.criticalAlertSetting == .notSupported && !UserDefaults.standard.bool(forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1") {
+                UserDefaults.standard.set(true, forKey: "IOS_CRITICAL_ALERT_PROMPTED_V1")
+                var opts: UNAuthorizationOptions = [.alert, .badge, .sound, .criticalAlert]
+                if #available(iOS 15.0, *) {
+                    opts.insert(.timeSensitive)
+                }
+                center.requestAuthorization(options: opts) { _, _ in
+                    DispatchQueue.main.async {
+                        application.registerForRemoteNotifications()
+                    }
+                    IOSLocationService.shared.syncPermissionsToWebView()
+                }
+                return
+            }
             DispatchQueue.main.async {
                 application.registerForRemoteNotifications()
             }

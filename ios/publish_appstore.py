@@ -29,7 +29,7 @@ PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
 TARGET_VERSION = "3.3.15"
-TARGET_BUILD_NUMBER = "3070"
+TARGET_BUILD_NUMBER = "3072"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -47,9 +47,9 @@ COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
     "SENTINEL V.3.3.15:\n"
-    "- Aviso inteligente 0-8 / 0-9 al salir o volver a la comuna con geocerca pasiva de mínimo consumo de batería.\n"
-    "- Control estricto de visibilidad operativa de unidades y flota según rol activo.\n"
-    "- Catálogo dinámico de botones de emergencia (Bomberos y Municipales) y mejoras de estabilidad y sincronización en SENTINEL SOS y SCI."
+    "- Soporte oficial de Alertas Críticas (Critical Alerts) para despachos de emergencia (en estado 0-9) y sirenas de evacuación inmediata.\n"
+    "- Aviso inteligente 0-8 / 0-9 al salir o volver a la comuna con geocerca pasiva de mínimo consumo de batería y control estricto de visibilidad de unidades.\n"
+    "- Catálogo dinámico de botones de emergencia (Bomberos y Municipales) y mejoras de estabilidad en SENTINEL SOS y SCI."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -81,12 +81,14 @@ REVIEW_NOTES = (
     "- To prevent any confusion, we renamed the initial input field on iOS from 'Clave de Licencia' to "
     "'Código de Institución' (Organization/Workspace ID). It is strictly a multi-tenant routing code that connects the "
     "app to the firefighter's specific Fire Department server prior to sign-in.\n\n"
-    "2. Guideline 2.5.4 (Background Audio Removed):\n"
+    "2. Guideline 2.5.4 (Background Audio Removed) & Approved Critical Alerts Entitlement (Request ID: S927RJ3627):\n"
     "- We have completely removed 'audio' from UIBackgroundModes in Info.plist and removed the silent background "
     "audio keep-alive mechanism from SisBomApp.swift.\n"
-    "- Background emergency dispatch alerts are delivered strictly via standard APNs push notifications "
-    "('remote-notification'). Background 'location' is used exclusively when a firefighter taps 'ASISTIR' on an "
-    "active dispatch to share their en-route position with Command.\n\n"
+    "- Apple granted the official Critical Alerts entitlement (com.apple.developer.usernotifications.critical-alerts, "
+    "Request ID S927RJ3627) to this App ID. Critical Alerts are used strictly for urgent life-safety emergency fire/rescue "
+    "dispatch alarms (only when a responder has set status to 0-9 Available) and immediate scene/community evacuation sirens "
+    "(never for chat, administrative notices, or informational updates). Background 'location' is used for active emergency "
+    "turnout routing and passive low-power municipal region monitoring.\n\n"
     "DEMO ACCOUNT TESTING STEPS:\n"
     "1. On first launch, a brief (~8 second) silent logo animation transitions smoothly into the initial screen.\n"
     "2. In 'Código de Institución', enter: PRUEBA and tap 'Conectar' (connects to our demo Fire Department workspace).\n"
