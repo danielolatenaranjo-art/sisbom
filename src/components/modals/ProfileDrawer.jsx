@@ -27,12 +27,13 @@ import {
   HeartPulse,
   Crosshair,
   Sparkles,
-  Smartphone
+  Smartphone,
+  MapPin
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { useAuthStore, formatProfilePhotoUrl } from '../../store/useAuthStore';
 import { SENTINEL_ONE_VERSION_DISPLAY } from '../../config/version';
-import { triggerClickSpark } from '../reactbits/ReactBitsKit';
+import { triggerClickSpark, emitSentinelToast } from '../reactbits/ReactBitsKit';
 import { SentinelSlideButton } from '../common/SentinelSlideButton';
 import { useLicenseStore } from '../../store/useLicenseStore';
 import { useDispatchStore } from '../../store/useDispatchStore';
@@ -116,7 +117,9 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
     isPinkMode = false,
     setPinkMode,
     isAirplaneMode, 
-    setAirplaneMode, 
+    setAirplaneMode,
+    isComunaAutoAlertEnabled = true,
+    setComunaAutoAlertEnabled,
     changePassword,
     refreshUserProfile
   } = useAuthStore();
@@ -692,6 +695,105 @@ export const ProfileDrawer = ({ visible, onClose, onOpenSentinelMed }) => {
                   />
                 </TouchableOpacity>
               </View>
+
+              <TouchableOpacity
+                dataSet={{ rbTheme: '1' }}
+                style={[
+                  styles.unifiedBtn,
+                  {
+                    marginTop: 8,
+                    justifyContent: 'space-between',
+                    paddingHorizontal: 14
+                  },
+                  isComunaAutoAlertEnabled !== false
+                    ? {
+                        backgroundColor: isPinkMode
+                          ? 'rgba(236, 72, 153, 0.22)'
+                          : isDarkMode
+                            ? 'rgba(16, 185, 129, 0.14)'
+                            : 'rgba(16, 185, 129, 0.12)',
+                        borderColor: isPinkMode
+                          ? 'rgba(244, 114, 182, 0.62)'
+                          : isDarkMode
+                            ? 'rgba(52, 211, 153, 0.45)'
+                            : 'rgba(5, 150, 105, 0.36)'
+                      }
+                    : unifiedBtnSurface
+                ]}
+                onPress={(e) => {
+                  const nextActive = !(isComunaAutoAlertEnabled !== false);
+                  triggerHaptic('medium');
+                  triggerClickSpark(e, nextActive ? '#10B981' : '#94A3B8');
+                  if (typeof setComunaAutoAlertEnabled === 'function') {
+                    setComunaAutoAlertEnabled(nextActive);
+                  }
+                  try {
+                    emitSentinelToast?.(
+                      nextActive
+                        ? 'Aviso automático fuera de comuna activado'
+                        : 'Aviso automático fuera de comuna desactivado',
+                      nextActive ? 'success' : 'info'
+                    );
+                  } catch (_) {}
+                }}
+                accessibilityLabel="Aviso automático 0-8 / 0-9 al salir o volver a la comuna"
+                activeOpacity={0.82}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 8 }}>
+                  <MapPin
+                    size={16}
+                    color={
+                      isComunaAutoAlertEnabled !== false
+                        ? isPinkMode
+                          ? '#F472B6'
+                          : isDarkMode
+                            ? '#34D399'
+                            : '#059669'
+                        : unifiedMutedText
+                    }
+                    style={styles.btnIconLeft}
+                  />
+                  <Text
+                    style={[styles.unifiedBtnText, { color: unifiedPrimaryText }]}
+                    numberOfLines={1}
+                  >
+                    AVISO 0-8 / 0-9 COMUNA
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                    borderRadius: 999,
+                    backgroundColor:
+                      isComunaAutoAlertEnabled !== false
+                        ? isPinkMode
+                          ? 'rgba(236, 72, 153, 0.30)'
+                          : 'rgba(16, 185, 129, 0.22)'
+                        : isDarkMode
+                          ? 'rgba(148, 163, 184, 0.16)'
+                          : 'rgba(15, 23, 42, 0.08)'
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 9.5,
+                      fontWeight: '900',
+                      letterSpacing: 0.5,
+                      color:
+                        isComunaAutoAlertEnabled !== false
+                          ? isPinkMode
+                            ? '#FBCFE8'
+                            : isDarkMode
+                              ? '#6EE7B7'
+                              : '#047857'
+                          : unifiedMutedText
+                    }}
+                  >
+                    {isComunaAutoAlertEnabled !== false ? 'ACTIVO' : 'OFF'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
 
               {/* SECCIÓN 3: SEGURIDAD (CAMBIAR CONTRASEÑA) */}
               <Text style={styles.sectionTitle}>SEGURIDAD</Text>

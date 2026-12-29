@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.14"
-TARGET_BUILD_NUMBER = "3068"
+TARGET_VERSION = "3.3.15"
+TARGET_BUILD_NUMBER = "3070"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,10 +46,10 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.14:\n"
-    "- Nuevo módulo móvil de Sistema de Comando de Incidentes (SCI) activable por despacho y rediseño de Pestaña Recursos.\n"
-    "- Solicitud de despacho y alertamiento comunitario SOS con Roaming Comunal en las 346 comunas de Chile y directorio de emergencia compacto.\n"
-    "- Apertura remota de portón multicanal instantánea y optimización de sincronización y modos visuales."
+    "SENTINEL V.3.3.15:\n"
+    "- Aviso inteligente 0-8 / 0-9 al salir o volver a la comuna con geocerca pasiva de mínimo consumo de batería.\n"
+    "- Control estricto de visibilidad operativa de unidades y flota según rol activo.\n"
+    "- Catálogo dinámico de botones de emergencia (Bomberos y Municipales) y mejoras de estabilidad y sincronización en SENTINEL SOS y SCI."
 )
 
 PROMOTIONAL_TEXT_ES = (
@@ -484,8 +484,8 @@ def main():
 
         tf_whats_new = (
             f"SENTINEL V.{TARGET_VERSION} (Build {TARGET_BUILD_NUMBER} - TestFlight): "
-            "Nueva Ficha Clínica de Brigadieres (Brigada Juvenil y Apoderados) independiente del padrón de Bomberos en SENTINEL MED, "
-            "mejoras en controles rápidos de estado 0-9 / 0-8 y apertura segura de portón, sincronización en tiempo real y audio operativo al 100%."
+            "Aviso automático 0-8 / 0-9 por geocerca comunal de cero consumo continuo, control estricto de visibilidad de unidades por rol, "
+            "catálogo dinámico de botones de alerta Bomberos y Municipales en SENTINEL SOS y audio operativo al 100%."
         )
         _, bbl_res = api_request("GET", f"/v1/builds/{b_id}/betaBuildLocalizations", token=token)
         existing_locales = {}
@@ -1147,6 +1147,14 @@ def main():
         )
         if st_nv in (200, 201):
             version_id = nv_res["data"]["id"]
+        else:
+            time.sleep(4)
+            _, ver_retry = api_request("GET", f"/v1/apps/{app_id}/appStoreVersions?limit=10", token=token)
+            for v in ver_retry.get("data", []):
+                st_v = v.get("attributes", {}).get("appStoreState") or v.get("attributes", {}).get("appVersionState")
+                if v.get("attributes", {}).get("versionString") == TARGET_VERSION or st_v in editable_states:
+                    version_id = v["id"]
+                    break
 
     print(f"📝 Actualizando VersionString, Copyright y ReleaseType en versión {TARGET_VERSION} (id={version_id})...")
     ver_patch = {

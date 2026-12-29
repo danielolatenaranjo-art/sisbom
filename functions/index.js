@@ -1,4 +1,5 @@
 const {onDocumentCreated, onDocumentUpdated, onDocumentWritten} = require("firebase-functions/v2/firestore");
+const {onRequest} = require("firebase-functions/v2/https");
 const {setGlobalOptions} = require("firebase-functions/v2");
 const admin = require("firebase-admin");
 const crypto = require("crypto");
@@ -2047,20 +2048,27 @@ async function sendPushToSosCommunityUsers({
 
   const androidTokensSet = new Set();
   const iosTargetsMap = new Map();
+  const fcmOwnerMap = new Map();
+  const apnsOwnerMap = new Map();
 
   for (const rawUser of sosUsers) {
     const u = rawUser && typeof rawUser.data === "function" ? (rawUser.data() || {}) : (rawUser || {});
     if (!u || u.activo === false) continue;
 
+    const uidSos = String(u.idUsuarioSos || "").trim();
+    const uComunaSlug = String(u.comunaSlug || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const uLastVer = String(u.appVersion || u.ultimoAppVersion || "").trim();
+
     const rawDevice = String(u.deviceId || "").trim();
     const rawFcm = String(u.tokenFcm || "").trim();
+    const rawApnsField = String(u.apnsToken || "").trim().toLowerCase();
     const lowerDevice = rawDevice.toLowerCase();
 
-    let cleanApns = "";
-    if (lowerDevice.startsWith("apns:")) {
+    let cleanApns = /^[0-9a-f]{64}$/.test(rawApnsField) ? rawApnsField : "";
+    if (!cleanApns && lowerDevice.startsWith("apns:")) {
       const candidate = lowerDevice.slice(5).trim();
       if (/^[0-9a-f]{64}$/.test(candidate)) cleanApns = candidate;
-    } else if (/^[0-9a-f]{64}$/.test(lowerDevice)) {
+    } else if (!cleanApns && /^[0-9a-f]{64}$/.test(lowerDevice)) {
       cleanApns = lowerDevice;
     }
 
@@ -2070,6 +2078,14 @@ async function sendPushToSosCommunityUsers({
     const extraFcmList = Array.isArray(u.tokensFcm)
       ? u.tokensFcm.map((t) => String(t || "").trim()).filter((t) => isValidFcmRegistrationToken(t))
       : [];
+
+    if (uidSos) {
+      if (cleanApns) apnsOwnerMap.set(cleanApns, { idUsuarioSos: uidSos, comunaSlug: uComunaSlug, ultimoAppVersion: uLastVer });
+      if (validFcm) fcmOwnerMap.set(validFcm, { idUsuarioSos: uidSos, comunaSlug: uComunaSlug, ultimoAppVersion: uLastVer });
+      extraFcmList.forEach((tok) => {
+        fcmOwnerMap.set(tok, { idUsuarioSos: uidSos, comunaSlug: uComunaSlug, ultimoAppVersion: uLastVer });
+      });
+    }
 
     if (cleanApns || lowerDevice === "ios") {
       const key = cleanApns ? `apns:${cleanApns}` : (validFcm ? `fcm:${validFcm}` : "");
@@ -2091,6 +2107,7 @@ async function sendPushToSosCommunityUsers({
   }
 
   const androidTokens = Array.from(androidTokensSet);
+  const uninstalledOwnersMap = new Map();
   let androidOk = 0;
   let androidFail = 0;
   let iosApnsOk = 0;
@@ -2115,6 +2132,21 @@ async function sendPushToSosCommunityUsers({
           });
           androidOk += Number(batchRes.successCount || 0);
           androidFail += Number(batchRes.failureCount || 0);
+          if (Array.isArray(batchRes.responses)) {
+            batchRes.responses.forEach((resp, idx) => {
+              if (!resp || resp.success) return;
+              const code = String((resp.error && resp.error.code) || "");
+              if (
+                code === "messaging/registration-token-not-registered" ||
+                code === "messaging/invalid-registration-token"
+              ) {
+                const owner = fcmOwnerMap.get(chunk[idx]);
+                if (owner && owner.idUsuarioSos) {
+                  uninstalledOwnersMap.set(owner.idUsuarioSos, owner);
+                }
+              }
+            });
+          }
         } catch (err) {
           console.warn("[SOS Android Multicast] Error:", err.message);
           androidFail += chunk.length;
@@ -2139,6 +2171,7 @@ async function sendPushToSosCommunityUsers({
     tasks.push(
       Promise.all(
         Array.from(iosTargetsMap.values()).map(async (target) => {
+          let apnsUnregistered = false;
           if (target.hasApns) {
             const res = await sendDirectApnsToDevice(
               target.cleanApns,
@@ -2151,6 +2184,14 @@ async function sendPushToSosCommunityUsers({
             if (res && res.delivered) {
               iosApnsOk += 1;
               return;
+            }
+            if (
+              res &&
+              (res.status === 410 ||
+                String(res.body || "").includes("Unregistered") ||
+                String(res.body || "").includes("BadDeviceToken"))
+            ) {
+              apnsUnregistered = true;
             }
           }
           if (target.hasFcm) {
@@ -2172,6 +2213,11 @@ async function sendPushToSosCommunityUsers({
               iosFcmOk += 1;
               return;
             }
+          } else if (apnsUnregistered && target.cleanApns) {
+            const owner = apnsOwnerMap.get(target.cleanApns);
+            if (owner && owner.idUsuarioSos) {
+              uninstalledOwnersMap.set(owner.idUsuarioSos, owner);
+            }
           }
           iosFail += 1;
         })
@@ -2180,6 +2226,62 @@ async function sendPushToSosCommunityUsers({
   }
 
   await Promise.all(tasks);
+
+  if (uninstalledOwnersMap.size > 0) {
+    const nowMs = Date.now();
+    const db = admin.firestore();
+    await Promise.all(
+      Array.from(uninstalledOwnersMap.values()).map(async (owner) => {
+        const patch = {
+          appInstalada: false,
+          appEstadoInstalacion: "DESINSTALADA",
+          appDesinstaladaAt: nowMs,
+          appVerificadaAt: nowMs,
+          ...(owner.ultimoAppVersion ? { ultimoAppVersion: owner.ultimoAppVersion } : {}),
+          deviceId: "",
+          apnsToken: "",
+          tokenFcm: "",
+          tokensFcm: [],
+          _metaTimestamp: nowMs
+        };
+        await db.collection("usuarios_sos").doc(owner.idUsuarioSos).set(patch, { merge: true }).catch(() => {});
+        if (owner.comunaSlug) {
+          const maskParams = [
+            "appInstalada",
+            "appEstadoInstalacion",
+            "appDesinstaladaAt",
+            "appVerificadaAt",
+            "deviceId",
+            "apnsToken",
+            "tokenFcm",
+            "tokensFcm",
+            "_metaTimestamp",
+            ...(owner.ultimoAppVersion ? ["ultimoAppVersion"] : [])
+          ]
+            .map((f) => `updateMask.fieldPaths=${encodeURIComponent(f)}`)
+            .join("&");
+          const centralUrl = `https://firestore.googleapis.com/v1/projects/sisbom-central/databases/(default)/documents/comunidades_sos/${encodeURIComponent(owner.comunaSlug)}/usuarios_sos/${encodeURIComponent(owner.idUsuarioSos)}?${maskParams}`;
+          const fields = {
+            appInstalada: { booleanValue: false },
+            appEstadoInstalacion: { stringValue: "DESINSTALADA" },
+            appDesinstaladaAt: { integerValue: String(nowMs) },
+            appVerificadaAt: { integerValue: String(nowMs) },
+            deviceId: { stringValue: "" },
+            apnsToken: { stringValue: "" },
+            tokenFcm: { stringValue: "" },
+            tokensFcm: { arrayValue: { values: [] } },
+            _metaTimestamp: { integerValue: String(nowMs) },
+            ...(owner.ultimoAppVersion ? { ultimoAppVersion: { stringValue: String(owner.ultimoAppVersion) } } : {})
+          };
+          await fetch(centralUrl, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fields })
+          }).catch(() => {});
+        }
+      })
+    );
+  }
 
   console.info("[SOS Community Push Summary]", JSON.stringify({
     type,
@@ -2544,6 +2646,73 @@ exports.sincronizarEstadoAuthUsuarioSos = onDocumentWritten("usuarios_sos/{idUsu
   }
   return null;
 });
+
+// 8F. VERIFICACIÓN SILENCIOSA `dryRun: true` (`validate_only`) DE TOKENS FCM SOS (0 NOTIFICACIONES / $0 COSTO)
+exports.verificarTokensFcmSos = onRequest({ cors: true }, async (req, res) => {
+  if (req.method === "OPTIONS") {
+    return res.status(204).send("");
+  }
+  try {
+    const body = typeof req.body === "object" && req.body !== null ? req.body : {};
+    const rawTokens = Array.isArray(body.tokens) ? body.tokens : [];
+    const tokens = Array.from(
+      new Set(
+        rawTokens
+          .map((t) => String(t || "").trim())
+          .filter((t) => t.length > 20)
+      )
+    ).slice(0, 300);
+
+    const results = {};
+    const chunkSize = 25;
+    for (let i = 0; i < tokens.length; i += chunkSize) {
+      const slice = tokens.slice(i, i + chunkSize);
+      await Promise.all(
+        slice.map(async (tok) => {
+          try {
+            await admin.messaging().send(
+              {
+                token: tok,
+                data: { type: "SOS_DRY_RUN_INSTALL_CHECK" }
+              },
+              true
+            );
+            results[tok] = "VALID";
+          } catch (err) {
+            const code = String((err && err.code) || "");
+            const msg = String((err && err.message) || "");
+            if (
+              code === "messaging/registration-token-not-registered" ||
+              code === "messaging/invalid-registration-token" ||
+              msg.includes("Requested entity was not found") ||
+              msg.includes("NotRegistered") ||
+              msg.includes("UNREGISTERED")
+            ) {
+              results[tok] = "UNREGISTERED";
+            } else if (
+              code === "messaging/mismatched-credential" ||
+              msg.includes("SenderId mismatch")
+            ) {
+              results[tok] = "SENDER_MISMATCH";
+            } else {
+              results[tok] = "TRANSIENT_ERROR";
+            }
+          }
+        })
+      );
+    }
+
+    return res.status(200).json({
+      ok: true,
+      projectId: process.env.GCLOUD_PROJECT || "",
+      results
+    });
+  } catch (err) {
+    console.error("[verificarTokensFcmSos] Error:", err);
+    return res.status(500).json({ ok: false, error: err.message || "Error verificando tokens." });
+  }
+});
+
 
 
 

@@ -197,6 +197,7 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         }
         syncPermissionsToWebView()
         updateStandbyKeepAlive()
+        syncComunaRegionMonitoring(force: false)
     }
 
     func currentSynchronousPerms() -> (fine: Bool, bg: Bool, notif: Bool, locNotDetermined: Bool, notifNotDetermined: Bool) {
@@ -454,6 +455,322 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
                 URLSession.shared.dataTask(with: req) { _, _, _ in }.resume()
             }
         }
+    }
+
+    // ========================================================================
+    // GEOCERCA COMUNAL PASIVA DE CERO CONSUMO DE BATERÍA (CLCircularRegion)
+    // ========================================================================
+    private var activeComunaGeofenceSig: String = ""
+    private var lastComunaRegistrationMs: Int64 = 0
+    private static let kComunaRegionInner = "sentinel_comuna_inner"
+    private static let kComunaRegionOuter1 = "sentinel_comuna_outer_1"
+    private static let kComunaRegionOuter2 = "sentinel_comuna_outer_2"
+    private static let kComunaExitNotifId = "sentinel_comuna_exit_08"
+    private static let kComunaEnterNotifId = "sentinel_comuna_enter_09"
+    private static let kComunaCooldownMs: Int64 = 10 * 60 * 1000
+
+    func isComunaAutoAlertEnabled() -> Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "COMUNA_AUTO_ALERT_ENABLED") == nil {
+            return true // Activado de fábrica por defecto
+        }
+        return defaults.bool(forKey: "COMUNA_AUTO_ALERT_ENABLED")
+    }
+
+    func setComunaAutoAlertEnabled(_ enabled: Bool) {
+        let defaults = UserDefaults.standard
+        defaults.set(enabled, forKey: "COMUNA_AUTO_ALERT_ENABLED")
+        if !enabled {
+            Self.cancelComunaStatusNotifications()
+            stopComunaRegionMonitoring(clearPresence: false)
+        } else {
+            syncComunaRegionMonitoring(force: true)
+        }
+    }
+
+    static func cancelComunaStatusNotifications() {
+        let ids = [kComunaExitNotifId, kComunaEnterNotifId]
+        let center = UNUserNotificationCenter.current()
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    func updateComunaGeofenceConfig(_ configDict: [String: Any]?) {
+        let defaults = UserDefaults.standard
+        guard let cfg = configDict,
+              let jsonData = try? JSONSerialization.data(withJSONObject: cfg),
+              let jsonStr = String(data: jsonData, encoding: .utf8),
+              !jsonStr.isEmpty else {
+            defaults.removeObject(forKey: "COMUNA_GEO_CONFIG_JSON")
+            stopComunaRegionMonitoring(clearPresence: true)
+            return
+        }
+
+        let prevLic: String = {
+            guard let prevRaw = defaults.string(forKey: "COMUNA_GEO_CONFIG_JSON"),
+                  let d = prevRaw.data(using: .utf8),
+                  let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return "" }
+            return AppDelegate.stringFromAny(obj["licenseKey"]).uppercased()
+        }()
+        let nextLic = AppDelegate.stringFromAny(cfg["licenseKey"]).uppercased()
+        if !prevLic.isEmpty && !nextLic.isEmpty && prevLic != nextLic {
+            defaults.set("UNKNOWN", forKey: "COMUNA_PRESENCE_STATE")
+        }
+        defaults.set(jsonStr, forKey: "COMUNA_GEO_CONFIG_JSON")
+        syncComunaRegionMonitoring(force: false)
+    }
+
+    func stopComunaRegionMonitoring(clearPresence: Bool = false) {
+        activeComunaGeofenceSig = ""
+        lastComunaRegistrationMs = 0
+        if clearPresence {
+            UserDefaults.standard.set("UNKNOWN", forKey: "COMUNA_PRESENCE_STATE")
+        }
+        for region in manager.monitoredRegions {
+            if region.identifier.hasPrefix("sentinel_comuna_") {
+                manager.stopMonitoring(for: region)
+            }
+        }
+    }
+
+    private func resolveComunaConfigDict() -> [String: Any]? {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: "COMUNA_GEO_CONFIG_JSON"),
+           let data = raw.data(using: .utf8),
+           let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            return dict
+        }
+        return nil
+    }
+
+    func syncComunaRegionMonitoring(force: Bool = false) {
+        let defaults = UserDefaults.standard
+        let ecoMode = (defaults.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased()
+        let userId = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ecoMode == "ONE", !userId.isEmpty, isComunaAutoAlertEnabled() else {
+            stopComunaRegionMonitoring(clearPresence: false)
+            return
+        }
+        guard CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else { return }
+
+        let authStatus: CLAuthorizationStatus
+        if #available(iOS 14.0, *) {
+            authStatus = manager.authorizationStatus
+        } else {
+            authStatus = CLLocationManager.authorizationStatus()
+        }
+        guard authStatus == .authorizedAlways else { return }
+
+        guard let cfg = resolveComunaConfigDict() else { return }
+        let lat = (cfg["centerLat"] as? Double) ?? (cfg["centerLat"] as? NSNumber)?.doubleValue ?? 0.0
+        let lng = (cfg["centerLng"] as? Double) ?? (cfg["centerLng"] as? NSNumber)?.doubleValue ?? 0.0
+        guard abs(lat) > 0.05, abs(lng) > 0.05 else { return }
+
+        let licKey = AppDelegate.stringFromAny(cfg["licenseKey"]).uppercased()
+        let comunaSlug = Self.normalizeComunaSlugIos(AppDelegate.stringFromAny(cfg["comunaSlug"], fallback: "COMUNA"))
+        let maxR = max(5000.0, manager.maximumRegionMonitoringDistance)
+        let innerR = min(maxR, max(1800.0, (cfg["innerRadiusMeters"] as? Double) ?? (cfg["innerRadiusMeters"] as? NSNumber)?.doubleValue ?? 3600.0))
+        let outer1R = min(maxR, max(innerR + 1200.0, (cfg["outerRadiusMeters"] as? Double) ?? (cfg["outerRadiusMeters"] as? NSNumber)?.doubleValue ?? 5600.0))
+        let outer2R = min(maxR, max(outer1R + 1500.0, (cfg["outerFarRadiusMeters"] as? Double) ?? (cfg["outerFarRadiusMeters"] as? NSNumber)?.doubleValue ?? 8200.0))
+
+        let sig = String(format: "%@|%@|%.5f|%.5f|%.0f|%.0f|%.0f", licKey, comunaSlug, lat, lng, innerR, outer1R, outer2R)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        if !force && sig == activeComunaGeofenceSig && (nowMs - lastComunaRegistrationMs) < 6 * 60 * 60 * 1000 {
+            return
+        }
+
+        for existing in manager.monitoredRegions where existing.identifier.hasPrefix("sentinel_comuna_") {
+            manager.stopMonitoring(for: existing)
+        }
+
+        let center = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        let regInner = CLCircularRegion(center: center, radius: innerR, identifier: Self.kComunaRegionInner)
+        regInner.notifyOnEntry = true
+        regInner.notifyOnExit = false
+
+        let regOuter1 = CLCircularRegion(center: center, radius: outer1R, identifier: Self.kComunaRegionOuter1)
+        regOuter1.notifyOnEntry = false
+        regOuter1.notifyOnExit = true
+
+        let regOuter2 = CLCircularRegion(center: center, radius: outer2R, identifier: Self.kComunaRegionOuter2)
+        regOuter2.notifyOnEntry = false
+        regOuter2.notifyOnExit = true
+
+        manager.startMonitoring(for: regInner)
+        manager.startMonitoring(for: regOuter1)
+        manager.startMonitoring(for: regOuter2)
+        activeComunaGeofenceSig = sig
+        lastComunaRegistrationMs = nowMs
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.manager.requestState(for: regOuter1)
+            self?.manager.requestState(for: regInner)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        guard region.identifier == Self.kComunaRegionOuter1 || region.identifier == Self.kComunaRegionOuter2 else { return }
+        handleComunaExitCandidate(regionId: region.identifier)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        guard region.identifier == Self.kComunaRegionInner else { return }
+        handleComunaReturnConfirmed()
+    }
+
+    func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        if region.identifier == Self.kComunaRegionOuter1 && state == .outside {
+            handleComunaExitCandidate(regionId: region.identifier)
+        } else if region.identifier == Self.kComunaRegionInner && state == .inside {
+            let prev = (UserDefaults.standard.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
+            if prev == "UNKNOWN" {
+                UserDefaults.standard.set("INSIDE", forKey: "COMUNA_PRESENCE_STATE")
+            } else if prev == "OUTSIDE" {
+                handleComunaReturnConfirmed()
+            }
+        }
+    }
+
+    private static func normalizeComunaSlugIos(_ raw: String) -> String {
+        let stripped = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "^(comuna\\s+de\\s+|municipalidad\\s+de\\s+|ilustre\\s+municipalidad\\s+de\\s+)", with: "", options: [.regularExpression, .caseInsensitive])
+            .uppercased()
+        let enyeProtected = stripped.replacingOccurrences(of: "Ñ", with: "__ENYE__")
+        let folded = enyeProtected.folding(options: .diacriticInsensitive, locale: Locale(identifier: "es_CL"))
+            .replacingOccurrences(of: "__ENYE__", with: "Ñ")
+        let slug = folded.replacingOccurrences(of: "[^A-Z0-9Ñ]", with: "", options: .regularExpression)
+        switch slug {
+        case "MARCHIGUE": return "MARCHIHUE"
+        case "SANVICENTEDETAGUATAGUA": return "SANVICENTE"
+        case "LLAYLLAY": return "LLAILLAY"
+        case "CALERA": return "LACALERA"
+        default: return slug
+        }
+    }
+
+    private func handleComunaExitCandidate(regionId: String) {
+        let defaults = UserDefaults.standard
+        guard (defaults.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased() == "ONE",
+              isComunaAutoAlertEnabled(),
+              let cfg = resolveComunaConfigDict() else { return }
+
+        let homeSlug = Self.normalizeComunaSlugIos(AppDelegate.stringFromAny(cfg["comunaSlug"]))
+        let cLat = (cfg["centerLat"] as? Double) ?? (cfg["centerLat"] as? NSNumber)?.doubleValue ?? 0.0
+        let cLng = (cfg["centerLng"] as? Double) ?? (cfg["centerLng"] as? NSNumber)?.doubleValue ?? 0.0
+        let outerFarR = (cfg["outerFarRadiusMeters"] as? Double) ?? (cfg["outerFarRadiusMeters"] as? NSNumber)?.doubleValue ?? 8200.0
+        let homeLoc = CLLocation(latitude: cLat, longitude: cLng)
+        let currentLoc = manager.location
+
+        let confirmExitBlock: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            let prev = (defaults.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
+            defaults.set("OUTSIDE", forKey: "COMUNA_PRESENCE_STATE")
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.kComunaEnterNotifId])
+            guard prev != "OUTSIDE" else { return }
+            self.evaluateAndPostComunaPrompt(isExitTo08: true)
+        }
+
+        if regionId == Self.kComunaRegionOuter2 {
+            confirmExitBlock()
+            return
+        }
+
+        guard let loc = currentLoc, abs(loc.timestamp.timeIntervalSinceNow) < 300 else {
+            confirmExitBlock()
+            return
+        }
+        let distHome = loc.distance(from: homeLoc)
+        if loc.horizontalAccuracy > 2800 && distHome < outerFarR + 1500 {
+            return
+        }
+        if distHome >= outerFarR {
+            confirmExitBlock()
+            return
+        }
+
+        CLGeocoder().reverseGeocodeLocation(loc) { placemarks, _ in
+            if let pm = placemarks?.first {
+                for cand in [pm.locality, pm.subAdministrativeArea].compactMap({ $0 }) {
+                    let slug = Self.normalizeComunaSlugIos(cand)
+                    if slug.count >= 3 && !homeSlug.isEmpty && homeSlug != "COMUNA" {
+                        let same = (slug == homeSlug) ||
+                            (slug.replacingOccurrences(of: "Ñ", with: "N") == homeSlug.replacingOccurrences(of: "Ñ", with: "N"))
+                        if same && distHome < outerFarR {
+                            return
+                        }
+                        if !same {
+                            confirmExitBlock()
+                            return
+                        }
+                    }
+                }
+            }
+            if let neighbors = cfg["neighbors"] as? [[String: Any]], !neighbors.isEmpty {
+                var minNb = Double.greatestFiniteMagnitude
+                for nb in neighbors {
+                    let nLat = (nb["lat"] as? Double) ?? (nb["lat"] as? NSNumber)?.doubleValue ?? 0.0
+                    let nLng = (nb["lng"] as? Double) ?? (nb["lng"] as? NSNumber)?.doubleValue ?? 0.0
+                    if abs(nLat) > 0.05 && abs(nLng) > 0.05 {
+                        let d = loc.distance(from: CLLocation(latitude: nLat, longitude: nLng))
+                        if d < minNb { minNb = d }
+                    }
+                }
+                if minNb <= distHome * 1.12 {
+                    confirmExitBlock()
+                    return
+                }
+            }
+            confirmExitBlock()
+        }
+    }
+
+    private func handleComunaReturnConfirmed() {
+        let defaults = UserDefaults.standard
+        guard (defaults.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased() == "ONE",
+              isComunaAutoAlertEnabled() else { return }
+        let prev = (defaults.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
+        defaults.set("INSIDE", forKey: "COMUNA_PRESENCE_STATE")
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.kComunaExitNotifId])
+        guard prev == "OUTSIDE" else { return }
+        evaluateAndPostComunaPrompt(isExitTo08: false)
+    }
+
+    private func evaluateAndPostComunaPrompt(isExitTo08: Bool) {
+        let defaults = UserDefaults.standard
+        guard !IOSDispatchTimeValidator.isSilentUserRoleOrSpecialStatus(defaults) else { return }
+        let userId = (defaults.string(forKey: "USER_ID") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !userId.isEmpty else { return }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let cooldownKey = isExitTo08 ? "COMUNA_LAST_EXIT_NOTIF_MS" : "COMUNA_LAST_ENTER_NOTIF_MS"
+        let lastMs = Int64(defaults.double(forKey: cooldownKey))
+        guard (nowMs - lastMs) >= Self.kComunaCooldownMs else { return }
+
+        let est = (defaults.string(forKey: "USER_ESTADO") ?? "0-9").trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let svc = (defaults.string(forKey: "USER_EN_SERVICIO") ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if isExitTo08 {
+            let isAttending = !svc.isEmpty && svc != "0" && !svc.hasPrefix("-")
+            guard est == "0-9" && !isAttending else { return }
+        } else {
+            guard est == "0-8" else { return }
+        }
+
+        defaults.set(Double(nowMs), forKey: cooldownKey)
+        let content = UNMutableNotificationContent()
+        content.title = isExitTo08 ? "Fuera de la comuna" : "De regreso en la comuna"
+        content.body = isExitTo08
+            ? "Saliste de la comuna, ¿cambiar a 0-8?"
+            : "Volviste a la comuna, ¿cambiar a 0-9?"
+        content.sound = .default
+        content.categoryIdentifier = isExitTo08 ? "STATUS_REMINDER_TO_08" : "STATUS_REMINDER_TO_09"
+        if #available(iOS 15.0, *) {
+            content.interruptionLevel = .timeSensitive
+        }
+
+        let notifId = isExitTo08 ? Self.kComunaExitNotifId : Self.kComunaEnterNotifId
+        let req = UNNotificationRequest(identifier: notifId, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(req, withCompletionHandler: nil)
     }
 }
 
@@ -2913,6 +3230,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
 
         resolveAccurateEpochMs(explicitTs: nil) { nowMs in
+            IOSLocationService.cancelComunaStatusNotifications()
             defaults.set(cleanStatus, forKey: "USER_ESTADO")
             defaults.set("", forKey: "USER_ESTADO_ESPECIAL")
             defaults.set(cleanStatus, forKey: "LAST_SELF_STATUS_CHANGE")
@@ -4439,6 +4757,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                 AppDelegate.scheduleDailyReminders()
                 IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                 IOSLocationService.shared.updateStandbyKeepAlive()
+                IOSLocationService.shared.syncComunaRegionMonitoring(force: false)
                 let isAirplaneSession = defaults.bool(forKey: "MODO_AVION") || silencioAbs
                 if !isAirplaneSession && !enServicio.isEmpty && enServicio != "0" && !enServicio.hasPrefix("-") {
                     IOSLocationService.shared.startTracking(
@@ -4472,6 +4791,8 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
             IOSSoundPlayer.shared.stop()
             IOSSoundPlayer.shared.stopBackgroundKeepAlive()
             IOSLocationService.shared.stopTracking()
+            IOSLocationService.cancelComunaStatusNotifications()
+            IOSLocationService.shared.stopComunaRegionMonitoring(clearPresence: true)
         case "setCentralOperatorMode":
             let active = (dict["active"] as? Bool) ?? false
             defaults.set(active, forKey: "IS_CENTRAL_ACTIVE")
@@ -4496,6 +4817,7 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                 IOSSoundPlayer.shared.stop()
                 IOSSoundPlayer.shared.stopBackgroundKeepAlive()
                 IOSLocationService.shared.stopTracking()
+                IOSLocationService.cancelComunaStatusNotifications()
             } else {
                 IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                 IOSLocationService.shared.updateStandbyKeepAlive()
@@ -4522,10 +4844,17 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                     }
                 }
                 Self.refreshBootUserScript(on: AppDelegate.sharedWebView)
+                IOSLocationService.cancelComunaStatusNotifications()
                 AppDelegate.scheduleDailyReminders()
                 IOSSoundPlayer.shared.updateBackgroundKeepAlive()
                 IOSLocationService.shared.updateStandbyKeepAlive()
             }
+        case "syncComunaGeofenceConfig":
+            let cfgDict = dict["config"] as? [String: Any]
+            IOSLocationService.shared.updateComunaGeofenceConfig(cfgDict)
+        case "setComunaAutoAlertEnabled":
+            let active = (dict["active"] as? Bool) ?? true
+            IOSLocationService.shared.setComunaAutoAlertEnabled(active)
         case "acknowledgeDispatch":
             let dispatchId = AppDelegate.stringFromAny(dict["dispatchId"]).trimmingCharacters(in: .whitespacesAndNewlines)
             let declined = (dict["declined"] as? Bool) ?? false
@@ -4625,18 +4954,24 @@ final class SentinelWebBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
                 ?? defaults.string(forKey: "APNS_DEVICE_TOKEN_HEX")
                 ?? SentinelKeychain.get("apns_token_hex")
                 ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let appVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "3.3.15"
+            let activePid = FirebaseApp.app()?.options.projectID ?? ""
             let emitSosTokens: (String) -> Void = { fcmTok in
                 DispatchQueue.main.async {
                     guard let wv = AppDelegate.sharedWebView else { return }
                     let safeFcm = fcmTok.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                     let safeApns = apnsHex.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    let safeVer = appVer.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+                    let safePid = activePid.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
                     let js = """
                     (function() {
                         try {
+                            window.__SENTINEL_PLATFORM__ = "ios";
+                            window.__SENTINEL_APP_VERSION__ = "\(safeVer)";
                             window.__SENTINEL_APNS_TOKEN__ = "\(safeApns)";
                             window.__SENTINEL_FCM_TOKEN__ = "\(safeFcm)";
                             window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', {
-                                detail: { tokenFcm: "\(safeFcm)", apnsToken: "\(safeApns)", platform: "ios" }
+                                detail: { tokenFcm: "\(safeFcm)", apnsToken: "\(safeApns)", platform: "ios", appVersion: "\(safeVer)", fcmProjectId: "\(safePid)" }
                             }));
                         } catch (e) {}
                     })();

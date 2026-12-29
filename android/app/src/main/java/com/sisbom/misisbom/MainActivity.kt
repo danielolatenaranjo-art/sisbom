@@ -3596,6 +3596,9 @@ class DailyReminderReceiver : BroadcastReceiver() {
                 try {
                     MainActivity.registerFcmTokenInFirestore(appCtx, userId)
                 } catch (_: Throwable) {}
+                try {
+                    SentinelComunaGeofenceManager.syncGeofences(appCtx, force = true)
+                } catch (_: Throwable) {}
             }
             return
         }
@@ -3833,6 +3836,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             "ACTION_SET_STATUS_09", "ACTION_SET_STATUS_08" -> {
                 val targetStatus = if (action == "ACTION_SET_STATUS_09") "0-9" else "0-8"
                 notificationManager.cancel(notifId)
+                SentinelComunaGeofenceManager.cancelComunaStatusNotifications(context)
                 val appCtx = context.applicationContext
                 val pendingResult = goAsync()
                 Thread {
@@ -5187,6 +5191,9 @@ class MainActivity : ComponentActivity() {
     ) { _ ->
         notifyWebViewPermissionsChanged()
         pushNavGpsRequirementStatusToWebView()
+        if (getEcosystemAppMode(this) == "ONE") {
+            SentinelComunaGeofenceManager.syncGeofences(this, force = true)
+        }
         if (getEcosystemAppMode(this) == "NAV" && hasStrictNavGpsRequirements()) {
             NavGpsTrackingService.startService(this)
         }
@@ -6005,6 +6012,7 @@ class MainActivity : ComponentActivity() {
             val savedUserId = getSharedPreferences("SisBomPrefs", Context.MODE_PRIVATE).getString("USER_ID", null)
             if (!savedUserId.isNullOrBlank()) {
                 startDispatchForegroundServiceSafely()
+                SentinelComunaGeofenceManager.syncGeofences(this, force = false)
             }
         }
         SentinelQuickTilesManager.syncQuickTileComponents(this)
@@ -7431,6 +7439,7 @@ class MainActivity : ComponentActivity() {
                 registerFcmTokenInFirestore(context, userId)
                 NotificationHelper.ensureChannels(context)
                 SentinelQuickTilesManager.syncQuickTileComponents(context)
+                SentinelComunaGeofenceManager.syncGeofences(context, force = false)
                 startDispatchForegroundServiceSafely()
                 DispatchForegroundService.evaluateLocationTrackingNow(context)
                 scheduleDailyReminder()
@@ -7456,6 +7465,8 @@ class MainActivity : ComponentActivity() {
                     .putBoolean("IS_CENTRAL_ACTIVE", false)
                     .apply()
                 SentinelQuickTilesManager.syncQuickTileComponents(context)
+                SentinelComunaGeofenceManager.cancelComunaStatusNotifications(context)
+                SentinelComunaGeofenceManager.removeGeofences(context, clearPresence = true)
 
                 if (!oldUserId.isNullOrBlank()) {
                     val fm = getSafeFirebaseMessaging(context)
@@ -7546,8 +7557,24 @@ class MainActivity : ComponentActivity() {
                 edit.putString("USER_EN_SERVICIO", "0")
             }
             edit.apply()
+            SentinelComunaGeofenceManager.cancelComunaStatusNotifications(context)
             SentinelQuickTilesManager.syncQuickTileComponents(context)
             DispatchForegroundService.evaluateLocationTrackingNow(context)
+        }
+
+        @JavascriptInterface
+        fun syncComunaGeofenceConfig(configJson: String?) {
+            SentinelComunaGeofenceManager.updateConfigFromWeb(context, configJson)
+        }
+
+        @JavascriptInterface
+        fun setComunaAutoAlertEnabled(enabled: Boolean) {
+            SentinelComunaGeofenceManager.setAutoAlertEnabled(context, enabled)
+        }
+
+        @JavascriptInterface
+        fun isComunaAutoAlertEnabled(): Boolean {
+            return SentinelComunaGeofenceManager.isAutoAlertEnabled(context)
         }
 
         @JavascriptInterface
@@ -7818,6 +7845,15 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun getAppVersionName(): String {
+            return try {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "3.3.15"
+            } catch (_: Exception) {
+                "3.3.15"
+            }
+        }
+
+        @JavascriptInterface
         fun requestSosPushTokens(configJson: String?) {
             try {
                 if (!configJson.isNullOrBlank()) {
@@ -7834,6 +7870,7 @@ class MainActivity : ComponentActivity() {
                 val activePid = currentTenantProjectId ?: try { FirebaseApp.getInstance().options.projectId ?: "" } catch (_: Exception) { "" }
                 val storedTokenPid = prefs.getString("FCM_TOKEN_PROJECT_ID", "") ?: ""
                 val fmSafe = getSafeFirebaseMessaging(context) ?: return
+                val currentVer = getAppVersionName()
 
                 val emitTokenToWeb: (String) -> Unit = { tok ->
                     if (tok.isNotBlank()) {
@@ -7843,8 +7880,10 @@ class MainActivity : ComponentActivity() {
                         runOnUiThread {
                             try {
                                 val safeTok = JSONObject.quote(tok)
+                                val safeVer = JSONObject.quote(currentVer)
+                                val safePid = JSONObject.quote(activePid)
                                 webView?.evaluateJavascript(
-                                    "window.__SENTINEL_FCM_TOKEN__ = $safeTok; window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', { detail: { tokenFcm: $safeTok, apnsToken: '', platform: 'android' } }));",
+                                    "window.__SENTINEL_APP_VERSION__ = $safeVer; window.__SENTINEL_PLATFORM__ = 'android'; window.__SENTINEL_FCM_TOKEN__ = $safeTok; window.dispatchEvent(new CustomEvent('sentinelNativePushTokens', { detail: { tokenFcm: $safeTok, apnsToken: '', platform: 'android', appVersion: $safeVer, fcmProjectId: $safePid } }));",
                                     null
                                 )
                             } catch (_: Exception) {}

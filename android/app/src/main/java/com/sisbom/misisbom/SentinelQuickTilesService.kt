@@ -608,6 +608,7 @@ class SentinelStatusTileService : TileService() {
         )
         refreshTileFromLocalPrefs()
         NotificationHelper.ensureChannels(appCtx)
+        SentinelComunaGeofenceManager.cancelComunaStatusNotifications(appCtx)
         MainActivity.notifyWebViewStatusChange(targetStatus, optimisticTs)
         DispatchForegroundService.evaluateLocationTrackingNow(appCtx)
 

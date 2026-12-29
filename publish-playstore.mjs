@@ -123,7 +123,7 @@ export async function uploadAabToPlayConsole({
   track = trackArg,
   releaseStatus = statusArg,
   appTitle = 'SENTINEL',
-  releaseNotes = 'SENTINEL V.3.3.14: Nuevo módulo móvil complementario de Sistema de Comando de Incidentes (SCI) por despacho activo, rediseño de Pestaña Recursos y Solicitud de Despacho con Roaming Comunal en las 346 comunas de Chile, apertura remota de portón multicanal instantánea (1 toque en Centro de Control) y nueva interfaz unificada de SENTINEL SOS con directorio de emergencia compacto y base de datos centralizada.'
+  releaseNotes = 'SENTINEL V.3.3.15: Aviso automático 0-8 / 0-9 por geocerca comunal de bajo consumo, control estricto de visibilidad operativa de unidades, optimización en SENTINEL NAV (centro asistencial 6-15 más cercano, recálculo vial con rumbo en avance y estabilidad visual en tablets) y catálogo dinámico de botones de emergencia Bomberos y Municipales en SENTINEL SOS.'
 } = {}) {
   console.log('====================================================');
   console.log(' SUBIDA DIRECTA A GOOGLE PLAY CONSOLE (SIN GITHUB)');
@@ -297,7 +297,7 @@ export async function uploadAabToPlayConsole({
     track,
     releases: [
       {
-        name: `3.3.14 (${versionCode})`,
+        name: `3.3.15 (${versionCode})`,
         versionCodes: [String(versionCode)],
         status,
         releaseNotes: [

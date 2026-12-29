@@ -390,6 +390,7 @@ function getInitialAuthState() {
   let initialPink = false;
   let initialAirplane = false;
   let initialPrevStatus = '0-9';
+  let initialComunaAutoAlert = true;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const prefsStr = window.localStorage.getItem(PREFS_KEY);
@@ -399,6 +400,7 @@ function getInitialAuthState() {
         initialPink = Boolean(prefs.isPinkMode);
         initialAirplane = Boolean(prefs.isAirplaneMode);
         initialPrevStatus = prefs.previousStatusBeforeAirplane || '0-9';
+        initialComunaAutoAlert = prefs.isComunaAutoAlertEnabled !== false;
       }
       const cached = window.localStorage.getItem(USER_SESSION_KEY);
       if (cached) {
@@ -424,7 +426,8 @@ function getInitialAuthState() {
     initialDark,
     initialPink,
     initialAirplane,
-    initialPrevStatus
+    initialPrevStatus,
+    initialComunaAutoAlert
   };
 }
 
@@ -613,6 +616,22 @@ function syncNativeAirplaneMode(active) {
   } catch (_) {}
 }
 
+function syncNativeComunaAutoAlert(enabled) {
+  if (typeof window === 'undefined') return;
+  const active = enabled !== false;
+  try {
+    if (window.AndroidApp?.setComunaAutoAlertEnabled) {
+      window.AndroidApp.setComunaAutoAlertEnabled(Boolean(active));
+    }
+    if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+      window.webkit.messageHandlers.iOSApp.postMessage({
+        action: 'setComunaAutoAlertEnabled',
+        active: Boolean(active)
+      });
+    }
+  } catch (_) {}
+}
+
 function syncNativeStorageKey(key, valueStr) {
   if (typeof window === 'undefined' || !key) return;
   try {
@@ -659,6 +678,7 @@ if (initialAuth.initialPink && typeof document !== 'undefined' && document.docum
   } catch (_) {}
 }
 syncNativeAirplaneMode(initialAuth.initialAirplane);
+syncNativeComunaAutoAlert(initialAuth.initialComunaAutoAlert);
 
 export const useAuthStore = create((set, get) => ({
   user: initialAuth.initialUser,
@@ -669,6 +689,7 @@ export const useAuthStore = create((set, get) => ({
   isPinkMode: initialAuth.initialPink,
   isAirplaneMode: initialAuth.initialAirplane,
   previousStatusBeforeAirplane: initialAuth.initialPrevStatus,
+  isComunaAutoAlertEnabled: initialAuth.initialComunaAutoAlert,
 
   init: async () => {
     try {
@@ -676,17 +697,22 @@ export const useAuthStore = create((set, get) => ({
       if (prefsStr) {
         const prefs = JSON.parse(prefsStr);
         const restoredPink = Boolean(prefs.isPinkMode);
+        const restoredComunaAlert = prefs.isComunaAutoAlertEnabled !== false;
         set({
           isDarkMode: prefs.isDarkMode !== false,
           isPinkMode: restoredPink,
           isAirplaneMode: Boolean(prefs.isAirplaneMode),
-          previousStatusBeforeAirplane: prefs.previousStatusBeforeAirplane || '0-9'
+          previousStatusBeforeAirplane: prefs.previousStatusBeforeAirplane || '0-9',
+          isComunaAutoAlertEnabled: restoredComunaAlert
         });
+        syncNativeComunaAutoAlert(restoredComunaAlert);
         if (typeof document !== 'undefined' && document.documentElement) {
           try {
             document.documentElement.classList.toggle('sentinel-pink-mode', restoredPink);
           } catch (_) {}
         }
+      } else {
+        syncNativeComunaAutoAlert(get().isComunaAutoAlertEnabled !== false);
       }
 
       const cached = await AsyncStorage.getItem(USER_SESSION_KEY);
@@ -701,6 +727,7 @@ export const useAuthStore = create((set, get) => ({
           set({ user: parsed, isAuthenticated: true });
           syncNativeUserSession(parsed);
           syncNativeAirplaneMode(get().isAirplaneMode);
+          syncNativeComunaAutoAlert(get().isComunaAutoAlertEnabled !== false);
           setTimeout(() => {
             get().syncFcmToken(
               typeof window !== 'undefined' ? window.__SENTINEL_FCM_TOKEN__ : '',
@@ -897,12 +924,13 @@ export const useAuthStore = create((set, get) => ({
     }, false, isDark);
     setTimeout(() => {
       try {
-        const { isAirplaneMode, previousStatusBeforeAirplane } = get();
+        const { isAirplaneMode, previousStatusBeforeAirplane, isComunaAutoAlertEnabled } = get();
         const prefsPayload = JSON.stringify({
           isDarkMode: isDark,
           isPinkMode: false,
           isAirplaneMode,
-          previousStatusBeforeAirplane
+          previousStatusBeforeAirplane,
+          isComunaAutoAlertEnabled: isComunaAutoAlertEnabled !== false
         });
         syncNativeStorageKey(PREFS_KEY, prefsPayload);
         AsyncStorage.setItem(PREFS_KEY, prefsPayload).catch(() => {});
@@ -918,12 +946,13 @@ export const useAuthStore = create((set, get) => ({
     }, isPink, nextDark);
     setTimeout(() => {
       try {
-        const { isAirplaneMode, previousStatusBeforeAirplane } = get();
+        const { isAirplaneMode, previousStatusBeforeAirplane, isComunaAutoAlertEnabled } = get();
         const prefsPayload = JSON.stringify({
           isDarkMode: nextDark,
           isPinkMode: isPink,
           isAirplaneMode,
-          previousStatusBeforeAirplane
+          previousStatusBeforeAirplane,
+          isComunaAutoAlertEnabled: isComunaAutoAlertEnabled !== false
         });
         syncNativeStorageKey(PREFS_KEY, prefsPayload);
         AsyncStorage.setItem(PREFS_KEY, prefsPayload).catch(() => {});
@@ -950,14 +979,35 @@ export const useAuthStore = create((set, get) => ({
     }
 
     try {
-      const { isDarkMode, isPinkMode } = get();
-      await AsyncStorage.setItem(PREFS_KEY, JSON.stringify({
+      const { isDarkMode, isPinkMode, isComunaAutoAlertEnabled } = get();
+      const prefsPayload = JSON.stringify({
         isDarkMode,
         isPinkMode,
         isAirplaneMode: isAir,
-        previousStatusBeforeAirplane: prevStatus
-      }));
+        previousStatusBeforeAirplane: prevStatus,
+        isComunaAutoAlertEnabled: isComunaAutoAlertEnabled !== false
+      });
+      syncNativeStorageKey(PREFS_KEY, prefsPayload);
+      await AsyncStorage.setItem(PREFS_KEY, prefsPayload);
     } catch (e) {}
+  },
+
+  setComunaAutoAlertEnabled: async (enabled) => {
+    const nextVal = Boolean(enabled);
+    set({ isComunaAutoAlertEnabled: nextVal });
+    syncNativeComunaAutoAlert(nextVal);
+    try {
+      const { isDarkMode, isPinkMode, isAirplaneMode, previousStatusBeforeAirplane } = get();
+      const prefsPayload = JSON.stringify({
+        isDarkMode,
+        isPinkMode,
+        isAirplaneMode,
+        previousStatusBeforeAirplane,
+        isComunaAutoAlertEnabled: nextVal
+      });
+      syncNativeStorageKey(PREFS_KEY, prefsPayload);
+      await AsyncStorage.setItem(PREFS_KEY, prefsPayload);
+    } catch (_) {}
   },
 
   // Sincroniza en tiempo real los datos del usuario logueado cuando cambia la colección 'personal'
@@ -1136,6 +1186,7 @@ export const useAuthStore = create((set, get) => ({
 
         set({ user: userObj, isAuthenticated: true, isLoading: false, error: '' });
         syncNativeUserSession(userObj);
+        syncNativeComunaAutoAlert(get().isComunaAutoAlertEnabled !== false);
         setTimeout(() => {
           get().syncFcmToken(
             typeof window !== 'undefined' ? window.__SENTINEL_FCM_TOKEN__ : '',
@@ -1187,11 +1238,13 @@ export const useAuthStore = create((set, get) => ({
         set({ isAirplaneMode: false });
         syncNativeAirplaneMode(false);
         try {
-          const { isDarkMode, previousStatusBeforeAirplane } = get();
+          const { isDarkMode, isPinkMode, previousStatusBeforeAirplane, isComunaAutoAlertEnabled } = get();
           const prefsStr = JSON.stringify({
             isDarkMode,
+            isPinkMode,
             isAirplaneMode: false,
-            previousStatusBeforeAirplane
+            previousStatusBeforeAirplane,
+            isComunaAutoAlertEnabled: isComunaAutoAlertEnabled !== false
           });
           syncNativeStorageKey(PREFS_KEY, prefsStr);
           AsyncStorage.setItem(PREFS_KEY, prefsStr).catch(() => {});

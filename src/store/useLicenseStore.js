@@ -6,7 +6,14 @@ import {
   parseFirestoreValue,
   fetchFirestoreWithAuth
 } from '../config/firebase';
-import { normalizeSaasClientDoc } from '../shared/sentinelCore';
+import {
+  normalizeSaasClientDoc,
+  CHILE_COMUNAS_DIRECTORY,
+  findChileComunaBySlugOrName,
+  findNearestChileComunaOffline,
+  normalizeSosComunaSlug,
+  calculateHaversineDistanceMeters
+} from '../shared/sentinelCore';
 
 const CACHE_KEY = '@sentinel_one_v3_license_cache';
 const LOGO_DATA_URI_KEY = '@sentinel_one_v3_logo_data_uri';
@@ -464,9 +471,150 @@ function syncNativeFirebaseConfig(fbConfig) {
   } catch (_) {}
 }
 
+function extractCandidateComunaText(licenseState) {
+  const explicitComuna = String(licenseState?.comuna || '').trim();
+  if (explicitComuna) return explicitComuna;
+  const rawNames = [licenseState?.nombreMostrar, licenseState?.clientName];
+  for (const raw of rawNames) {
+    const s = String(raw || '').trim();
+    if (!s) continue;
+    const stripped = s
+      .replace(/^(cuerpo\s+de\s+bomberos\s+de\s+|bomberos\s+de\s+|cb\s+|ilustre\s+municipalidad\s+de\s+|municipalidad\s+de\s+)/i, '')
+      .trim();
+    if (stripped && stripped.length >= 3) return stripped;
+  }
+  return '';
+}
+
+function buildComunaGeofencePayload(licenseState) {
+  if (!licenseState || !licenseState.authorized || !licenseState.licenseKey) return null;
+  const licKey = String(licenseState.licenseKey || '').trim().toUpperCase();
+  if (!licKey || licKey.startsWith('SOS') || licKey.startsWith('SENTINEL')) return null;
+
+  const stationPoints = [];
+  const mainLat = parseValidCoord(licenseState.cuartelLat);
+  const mainLng = parseValidCoord(licenseState.cuartelLng);
+  if (mainLat !== null && mainLng !== null) {
+    stationPoints.push({ lat: mainLat, lng: mainLng });
+  }
+  if (licenseState.cuarteles && typeof licenseState.cuarteles === 'object') {
+    Object.values(licenseState.cuarteles).forEach((c) => {
+      const cLat = parseValidCoord(c?.lat);
+      const cLng = parseValidCoord(c?.lng);
+      if (cLat !== null && cLng !== null) {
+        stationPoints.push({ lat: cLat, lng: cLng });
+      }
+    });
+  }
+
+  const refCoord = stationPoints[0] || null;
+  const candidateText = extractCandidateComunaText(licenseState);
+  let comunaEntry = candidateText ? findChileComunaBySlugOrName(candidateText, refCoord) : null;
+  if (!comunaEntry && candidateText) {
+    comunaEntry = findChileComunaBySlugOrName(candidateText, null);
+  }
+  if (!comunaEntry && refCoord) {
+    comunaEntry = findNearestChileComunaOffline(refCoord.lat, refCoord.lng);
+  }
+
+  let centerLat = null;
+  let centerLng = null;
+  if (stationPoints.length > 0) {
+    const sum = stationPoints.reduce(
+      (acc, p) => ({ lat: acc.lat + p.lat, lng: acc.lng + p.lng }),
+      { lat: 0, lng: 0 }
+    );
+    centerLat = Number((sum.lat / stationPoints.length).toFixed(6));
+    centerLng = Number((sum.lng / stationPoints.length).toFixed(6));
+  } else if (comunaEntry) {
+    centerLat = Number(comunaEntry.lat);
+    centerLng = Number(comunaEntry.lng);
+  }
+
+  if (!Number.isFinite(centerLat) || !Number.isFinite(centerLng)) return null;
+
+  const comunaName = String(comunaEntry?.n || candidateText || 'COMUNA').trim().toUpperCase();
+  const comunaSlug = String(comunaEntry?.s || normalizeSosComunaSlug(comunaName) || licKey).trim().toUpperCase();
+
+  let maxStationDistMeters = 0;
+  stationPoints.forEach((p) => {
+    const d = calculateHaversineDistanceMeters(centerLat, centerLng, p.lat, p.lng);
+    if (Number.isFinite(d) && d > maxStationDistMeters) {
+      maxStationDistMeters = d;
+    }
+  });
+  if (comunaEntry) {
+    const dCentroid = calculateHaversineDistanceMeters(centerLat, centerLng, comunaEntry.lat, comunaEntry.lng);
+    if (Number.isFinite(dCentroid) && dCentroid < 10000 && dCentroid > maxStationDistMeters) {
+      maxStationDistMeters = dCentroid;
+    }
+  }
+
+  const neighbors = [];
+  if (Array.isArray(CHILE_COMUNAS_DIRECTORY)) {
+    for (const item of CHILE_COMUNAS_DIRECTORY) {
+      if (!item || item.s === comunaSlug) continue;
+      const dist = calculateHaversineDistanceMeters(centerLat, centerLng, item.lat, item.lng);
+      if (Number.isFinite(dist) && dist > 500 && dist <= 65000) {
+        neighbors.push({
+          name: item.n,
+          slug: item.s,
+          lat: item.lat,
+          lng: item.lng,
+          distMeters: Math.round(dist)
+        });
+      }
+    }
+    neighbors.sort((a, b) => a.distMeters - b.distMeters);
+  }
+  const topNeighbors = neighbors.slice(0, 10);
+  const nearestNeighborDist = topNeighbors[0]?.distMeters || 12000;
+
+  const innerRadiusMeters = Math.round(
+    Math.max(maxStationDistMeters + 1800, Math.min(6000, Math.max(2800, nearestNeighborDist * 0.44)))
+  );
+  const outerRadiusMeters = Math.round(
+    Math.max(innerRadiusMeters + 1600, Math.min(9200, Math.max(4600, nearestNeighborDist * 0.68)))
+  );
+  const outerFarRadiusMeters = Math.round(
+    Math.max(outerRadiusMeters + 2600, Math.min(15500, Math.max(7200, nearestNeighborDist * 0.98)))
+  );
+
+  return {
+    licenseKey: licKey,
+    comunaName,
+    comunaSlug,
+    centerLat,
+    centerLng,
+    innerRadiusMeters,
+    outerRadiusMeters,
+    outerFarRadiusMeters,
+    neighbors: topNeighbors
+  };
+}
+
+export function syncNativeComunaGeofence(licenseState) {
+  if (typeof window === 'undefined') return;
+  try {
+    const payload = buildComunaGeofencePayload(licenseState);
+    if (window.AndroidApp?.syncComunaGeofenceConfig) {
+      window.AndroidApp.syncComunaGeofenceConfig(payload ? JSON.stringify(payload) : '');
+    }
+    if (window.webkit?.messageHandlers?.iOSApp?.postMessage) {
+      window.webkit.messageHandlers.iOSApp.postMessage({
+        action: 'syncComunaGeofenceConfig',
+        config: payload || null
+      });
+    }
+  } catch (_) {}
+}
+
 const initialCached = getInitialCachedLicense();
 if (initialCached?.firebaseConfig) {
   syncNativeFirebaseConfig(initialCached.firebaseConfig);
+}
+if (initialCached?.authorized) {
+  syncNativeComunaGeofence(initialCached);
 }
 
 // Listener para recibir el logo descargado de forma nativa en Android o iOS (sin CORS) y persistirlo permanentemente
@@ -533,6 +681,12 @@ export const useLicenseStore = create((set, get) => ({
           // Hidratar inmediatamente con lo que ya tengamos para que el Loader muestre el escudo al instante (0ms)
           syncNativeFirebaseConfig(parsed.firebaseConfig);
           notifyNativeClientLicenseActive(true, parsed.licenseKey);
+          syncNativeComunaGeofence({
+            ...parsed,
+            cuartelLat: sanitizeCachedCoord(parsed.cuartelLat),
+            cuartelLng: sanitizeCachedCoord(parsed.cuartelLng),
+            authorized: true
+          });
           set({
             licenseKey: parsed.licenseKey,
             clientName: parsed.clientName || '',
@@ -760,6 +914,7 @@ export const useLicenseStore = create((set, get) => ({
 
       syncNativeFirebaseConfig(clientFbConfig);
       notifyNativeClientLicenseActive(true, key);
+      syncNativeComunaGeofence(licenseData);
 
       // En modo silencioso, actualizar el store únicamente si algún dato real cambió (prevención total de re-renders innecesarios o bucles)
       if (silent) {
@@ -813,6 +968,7 @@ export const useLicenseStore = create((set, get) => ({
   resetLicense: async () => {
     try {
       notifyNativeClientLicenseActive(false, '');
+      syncNativeComunaGeofence(null);
       syncNativeStorageKey(CACHE_KEY, null);
       syncNativeStorageKey(LOGO_DATA_URI_KEY, null);
       syncNativeStorageKey(LOGO_SOURCE_URL_KEY, null);

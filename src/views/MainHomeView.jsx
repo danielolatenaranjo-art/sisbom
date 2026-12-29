@@ -659,8 +659,8 @@ export const MainHomeView = ({
     setBottomNavStretchTick((n) => n + 1);
   };
 
-  const myRadial = String(user?.idRadial || '23').trim();
-  const radialNum = parseInt(myRadial.replace(/\D/g, ''), 10) || 23;
+  const myRadial = String(user?.idRadial ?? '').trim();
+  const radialNum = parseInt(myRadial.replace(/\D/g, ''), 10) || 0;
   const userEstado = String(user?.estado || '0-9').trim().toUpperCase();
   const is09 = userEstado === '0-9';
   const is08 = userEstado === '0-8';
@@ -913,17 +913,7 @@ export const MainHomeView = ({
     };
   }, [cadDraftId, sentinelLinkPhoneDigits, formCallerPhone]);
 
-  // Visibilidad y facultades de Comandante (`idRadial == "1"` o `modoAdmin: true` en `personal/{idRegistro}`)
-  const isModoAdmin = useMemo(() => {
-    if (hasAdminModeFlag(user)) return true;
-    const myRegId = String(user?.idRegistro || '').trim();
-    if (myRegId && Array.isArray(firefightersList)) {
-      const liveMe = firefightersList.find((f) => String(f?.idRegistro || '').trim() === myRegId);
-      if (liveMe && hasAdminModeFlag(liveMe)) return true;
-    }
-    return false;
-  }, [user, firefightersList]);
-
+  // Visibilidad y facultades estrictas de Comandante (`idRadial == "1"`), `modoAdmin: true` en vivo, u `Operador CAD` activo
   const liveCurrentUser = useMemo(() => {
     const myRegId = String(user?.idRegistro || '').trim();
     if (myRegId && Array.isArray(firefightersList)) {
@@ -933,7 +923,22 @@ export const MainHomeView = ({
     return user;
   }, [user, firefightersList]);
 
-  const isStrictCommander = Boolean(hasCommanderPrivileges(user) || isModoAdmin || myRadial === '1');
+  const isModoAdmin = useMemo(() => {
+    const myRegId = String(user?.idRegistro || '').trim();
+    if (myRegId && Array.isArray(firefightersList)) {
+      const liveMe = firefightersList.find((f) => String(f?.idRegistro || '').trim() === myRegId);
+      if (liveMe && (liveMe.modoAdmin !== undefined || liveMe.ModoAdmin !== undefined || liveMe.modoadmin !== undefined)) {
+        return hasAdminModeFlag(liveMe);
+      }
+    }
+    return hasAdminModeFlag(liveCurrentUser);
+  }, [user, firefightersList, liveCurrentUser]);
+
+  const isStrictCommander = Boolean(
+    isCanonicalCommander(liveCurrentUser) ||
+      isModoAdmin ||
+      String(liveCurrentUser?.idRadial ?? myRadial).trim() === '1'
+  );
   const showSciTab = Boolean(isStrictCommander && isSciTabActive);
   const showDisponiblesTab = Boolean(isMeCentralOperator || isStrictCommander);
   const visibleTabs = [
@@ -944,6 +949,29 @@ export const MainHomeView = ({
     'asistencia',
     ...(showDisponiblesTab ? ['disponibles'] : [])
   ];
+
+  useEffect(() => {
+    if (!showDisponiblesTab) {
+      lastActiveSalidaUnitsRef.current = [];
+      if (isCommanderGpsModalOpen) setIsCommanderGpsModalOpen(false);
+      if (selectedBomberoModal) setSelectedBomberoModal(null);
+      if (isCommanderFleetExpanded) setIsCommanderFleetExpanded(false);
+      if (isPersonalExpanded) setIsPersonalExpanded(false);
+      if (showCentralConsole) setShowCentralConsole(false);
+      if (currentTab === 'disponibles') {
+        triggerLeafStageTransition('left');
+        setCurrentTab('actividad');
+      }
+    }
+  }, [
+    showDisponiblesTab,
+    currentTab,
+    isCommanderGpsModalOpen,
+    selectedBomberoModal,
+    isCommanderFleetExpanded,
+    isPersonalExpanded,
+    showCentralConsole
+  ]);
 
   useEffect(() => {
     if (!showSciTab) {
@@ -2329,7 +2357,7 @@ export const MainHomeView = ({
 
     switch (tab) {
       case 'actividad':
-        if (isMeCentralOperator || showCentralConsole) {
+        if (isMeCentralOperator || (isStrictCommander && showCentralConsole)) {
           prefix = 'CENTRAL DE ';
           highlight = 'DESPACHO CAD';
         } else {
@@ -2676,6 +2704,8 @@ export const MainHomeView = ({
   }, [commanderFleetList, openBitacorasList, commanderActiveDispatches]);
 
   const renderActiveSalidaUnitsCard = () => {
+    if (!showDisponiblesTab) return null;
+
     const hasActiveSalidas = Array.isArray(activeSalidaUnitsList) && activeSalidaUnitsList.length > 0;
     if (hasActiveSalidas) {
       lastActiveSalidaUnitsRef.current = activeSalidaUnitsList;
@@ -2689,6 +2719,7 @@ export const MainHomeView = ({
     }
 
     const openUnitOnNormalMap = (unitId) => {
+      if (!showDisponiblesTab) return;
       triggerHaptic('medium');
       if (typeof ensureFullPersonalDirectoryLoaded === 'function') {
         ensureFullPersonalDirectoryLoaded();
@@ -3421,7 +3452,9 @@ export const MainHomeView = ({
   const renderActividadTab = () => {
     const formattedOpName = formatOperatorCadName(centralOperatorName || 'SIN OPERADOR');
     const hasOperator = formattedOpName !== 'SIN OPERADOR';
-    const showCadDispatchPanel = Boolean(isMeCentralOperator || showCentralConsole);
+    const showCadDispatchPanel = Boolean(
+      isMeCentralOperator || (isStrictCommander && showCentralConsole)
+    );
     const activeProtocolRec = cadSelectedKey
       ? getRecommendedUnitsForKey(cadSelectedKey, cadActiveCompanies)
       : { label: 'Estándar', units: [] };
@@ -8494,9 +8527,11 @@ export const MainHomeView = ({
   };
 
   // =========================================================================
-  // 5. PESTAÑA DISPONIBLES (TabScreens.kt líneas 1022-1197)
+  // 5. PESTAÑA DISPONIBLES / RECURSOS (Exclusiva Comandante idRadial == 1, Modo Admin y Operador CAD activo)
   // =========================================================================
   const renderDisponiblesTab = () => {
+    if (!showDisponiblesTab) return null;
+
     const active09Count = displayedFirefighters.filter(
       (f) => String(f.estado || '').trim().toUpperCase() === '0-9'
     ).length;
@@ -9477,15 +9512,15 @@ export const MainHomeView = ({
         onClose={() => setSentinelSciModalVisible(false)}
       />
 
-      {/* MODAL GPS DE UNIDADES Y PERSONAL EN SERVICIO (SIEMPRE PANTALLA COMPLETA — INSTANCIA ÚNICA) */}
-      {showDisponiblesTab || activeSalidaUnitsList.length > 0 || isCommanderGpsModalOpen ? (
+      {/* MODAL GPS DE UNIDADES Y PERSONAL EN SERVICIO (EXCLUSIVO COMANDANTE, MODO ADMIN Y OPERADOR CAD) */}
+      {showDisponiblesTab ? (
         <CommanderTacticalNavMap
-          visible={isCommanderGpsModalOpen}
+          visible={Boolean(showDisponiblesTab && isCommanderGpsModalOpen)}
           onClose={() => setIsCommanderGpsModalOpen(false)}
           fleetList={commanderFleetList}
           activeDispatches={commanderActiveDispatches}
           openBitacorasList={openBitacorasList}
-          firefightersList={showDisponiblesTab ? allFirefighters : []}
+          firefightersList={allFirefighters}
           cuartelLat={cuartelLat}
           cuartelLng={cuartelLng}
           cuarteles={cuarteles}
@@ -9495,10 +9530,10 @@ export const MainHomeView = ({
         />
       ) : null}
 
-      {/* MODAL DETALLE DE BOMBERO (DISPONIBLES) */}
+      {/* MODAL DETALLE DE BOMBERO (EXCLUSIVO COMANDANTE, MODO ADMIN Y OPERADOR CAD) */}
       <FirefighterModal
-        visible={Boolean(activeSelectedBomberoModal)}
-        bombero={activeSelectedBomberoModal}
+        visible={Boolean(showDisponiblesTab && activeSelectedBomberoModal)}
+        bombero={showDisponiblesTab ? activeSelectedBomberoModal : null}
         onClose={() => setSelectedBomberoModal(null)}
       />
 

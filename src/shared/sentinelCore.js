@@ -6650,6 +6650,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-0',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
+    icono: 'FLAME',
     color: '#ef4444'
   },
   {
@@ -6659,6 +6660,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: 'ALARMA FORESTAL',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
+    icono: 'TREES',
     color: '#f97316'
   },
   {
@@ -6668,6 +6670,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-2',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
+    icono: 'TREES',
     color: '#f59e0b'
   },
   {
@@ -6677,6 +6680,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-4',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
+    icono: 'CAR',
     color: '#ef4444'
   },
   {
@@ -6686,6 +6690,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-3',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'CRITICA',
+    icono: 'USER_CHECK',
     color: '#ec4899'
   },
   {
@@ -6695,6 +6700,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-6',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
+    icono: 'WIND',
     color: '#eab308'
   },
   {
@@ -6704,6 +6710,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-1',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
+    icono: 'CAR',
     color: '#f97316'
   },
   {
@@ -6713,6 +6720,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-7',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'MEDIA',
+    icono: 'ZAP',
     color: '#38bdf8'
   },
   {
@@ -6722,6 +6730,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     claveSugeridaCad: '10-5',
     destinoEntidad: 'BOMBEROS',
     prioridad: 'ALTA',
+    icono: 'SHIELD_ALERT',
     color: '#a855f7'
   },
   {
@@ -6732,6 +6741,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'BOMBEROS',
     enabledByDefault: true,
     prioridad: 'MEDIA',
+    icono: 'ALERT',
     color: '#64748b'
   },
   {
@@ -6742,6 +6752,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'ALTA',
+    icono: 'SHIELD',
     color: '#0284c7'
   },
   {
@@ -6752,6 +6763,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'MEDIA',
+    icono: 'TREES',
     color: '#d97706'
   },
   {
@@ -6762,6 +6774,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'ALTA',
+    icono: 'DROPLETS',
     color: '#0ea5e9'
   },
   {
@@ -6772,6 +6785,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'CRITICA',
+    icono: 'HEART_PULSE',
     color: '#10b981'
   },
   {
@@ -6782,6 +6796,7 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'ALTA',
+    icono: 'USER_CHECK',
     color: '#ec4899'
   },
   {
@@ -6792,9 +6807,165 @@ export const SOS_INCIDENT_CATEGORIES = [
     destinoEntidad: 'MUNICIPALIDAD',
     enabledByDefault: false,
     prioridad: 'MEDIA',
+    icono: 'CONSTRUCTION',
     color: '#6366f1'
   }
 ];
+
+export const SOS_BUTTON_ICON_OPTIONS = [
+  { id: 'FLAME', label: 'Fuego / Incendio' },
+  { id: 'TREES', label: 'Forestal / Árbol / Pastizal' },
+  { id: 'CAR', label: 'Vehículo / Tránsito' },
+  { id: 'USER_CHECK', label: 'Rescate / Persona / Vecino' },
+  { id: 'WIND', label: 'Gas / Humo / Olor' },
+  { id: 'ZAP', label: 'Eléctrico / Cables' },
+  { id: 'SHIELD_ALERT', label: 'Material Peligroso / Alerta' },
+  { id: 'SHIELD', label: 'Seguridad Ciudadana' },
+  { id: 'DROPLETS', label: 'Agua / Inundación' },
+  { id: 'HEART_PULSE', label: 'Salud / Urgencia Médica' },
+  { id: 'CONSTRUCTION', label: 'Vía Pública / Ruta / Obra' },
+  { id: 'ALERT', label: 'General / Otra Emergencia' }
+];
+
+export const SOS_CAD_KEY_OPTIONS = [
+  '10-0',
+  '10-1',
+  '10-2',
+  '10-3',
+  '10-4',
+  '10-5',
+  '10-6',
+  '10-7',
+  '10-8',
+  '10-9',
+  '10-10',
+  '10-11',
+  '10-12',
+  'ALARMA FORESTAL'
+];
+
+export function normalizeSosCategoryButtonItem(raw = {}, index = 0) {
+  if (!raw || typeof raw !== 'object') return null;
+
+  const rawIdCandidate = String(raw.id || '').trim().toUpperCase();
+  const baseDefault = rawIdCandidate
+    ? SOS_INCIDENT_CATEGORIES.find((c) => c.id === rawIdCandidate) || null
+    : null;
+
+  const rawDest = String(
+    raw.destinoEntidad || baseDefault?.destinoEntidad || 'BOMBEROS'
+  )
+    .trim()
+    .toUpperCase();
+  const destinoEntidad = rawDest === 'MUNICIPALIDAD' ? 'MUNICIPALIDAD' : 'BOMBEROS';
+
+  const nombreComunidad = String(
+    raw.nombreComunidad ?? raw.nombre ?? raw.label ?? baseDefault?.nombreComunidad ?? ''
+  ).trim();
+  if (!nombreComunidad) return null;
+
+  let cleanId = rawIdCandidate.replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
+  if (!cleanId || cleanId.length < 2) {
+    const slugName = nombreComunidad
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 38);
+    const prefix = destinoEntidad === 'MUNICIPALIDAD' ? 'BTN_MUNI' : 'BTN_BOMB';
+    cleanId = `${prefix}_${slugName || 'ALERTA'}_${index + 1}`.slice(0, 64);
+  }
+
+  const descripcionComunidad =
+    String(
+      raw.descripcionComunidad ??
+        raw.descripcion ??
+        baseDefault?.descripcionComunidad ??
+        (destinoEntidad === 'MUNICIPALIDAD'
+          ? 'Alerta comunitaria dirigida a Seguridad y Emergencia Municipal'
+          : 'Alerta comunitaria dirigida a la Central de Alarmas de Bomberos')
+    ).trim() ||
+    (destinoEntidad === 'MUNICIPALIDAD'
+      ? 'Alerta comunitaria dirigida a Seguridad y Emergencia Municipal'
+      : 'Alerta comunitaria dirigida a la Central de Alarmas de Bomberos');
+
+  const rawClave = String(
+    raw.claveSugeridaCad ??
+      baseDefault?.claveSugeridaCad ??
+      (destinoEntidad === 'MUNICIPALIDAD' ? '10-9' : '10-8')
+  )
+    .trim()
+    .toUpperCase();
+  const claveSugeridaCad =
+    rawClave || (destinoEntidad === 'MUNICIPALIDAD' ? '10-9' : '10-8');
+
+  const rawPrio = String(raw.prioridad || baseDefault?.prioridad || 'ALTA')
+    .trim()
+    .toUpperCase();
+  const prioridad =
+    rawPrio === 'CRITICA' || rawPrio === 'MEDIA' || rawPrio === 'ALTA'
+      ? rawPrio
+      : 'ALTA';
+
+  const validIcons = new Set(SOS_BUTTON_ICON_OPTIONS.map((i) => i.id));
+  const rawIcon = String(raw.icono || baseDefault?.icono || '')
+    .trim()
+    .toUpperCase();
+  const icono = validIcons.has(rawIcon)
+    ? rawIcon
+    : destinoEntidad === 'MUNICIPALIDAD'
+      ? 'SHIELD'
+      : 'ALERT';
+
+  const rawColor = String(raw.color || baseDefault?.color || '').trim();
+  const color = /^#[0-9a-fA-F]{3,8}$/.test(rawColor)
+    ? rawColor
+    : destinoEntidad === 'MUNICIPALIDAD'
+      ? '#0284c7'
+      : '#ef4444';
+
+  const enabledByDefault =
+    raw.enabledByDefault !== undefined
+      ? Boolean(raw.enabledByDefault)
+      : baseDefault?.enabledByDefault !== undefined
+        ? Boolean(baseDefault.enabledByDefault)
+        : destinoEntidad !== 'MUNICIPALIDAD';
+
+  return {
+    id: cleanId,
+    nombreComunidad,
+    descripcionComunidad,
+    claveSugeridaCad,
+    destinoEntidad,
+    enabledByDefault,
+    prioridad,
+    icono,
+    color
+  };
+}
+
+export function resolveComunaSosCategoriesCatalog(comunaConfigDoc = null) {
+  if (
+    comunaConfigDoc &&
+    Array.isArray(comunaConfigDoc.catalogoBotones) &&
+    comunaConfigDoc.catalogoBotones.length > 0
+  ) {
+    const seen = new Set();
+    const list = [];
+    comunaConfigDoc.catalogoBotones.forEach((item, idx) => {
+      const norm = normalizeSosCategoryButtonItem(item, idx);
+      if (norm && !seen.has(norm.id)) {
+        seen.add(norm.id);
+        list.push(norm);
+      }
+    });
+    if (list.length > 0) return list;
+  }
+  return SOS_INCIDENT_CATEGORIES.map((c, idx) => normalizeSosCategoryButtonItem(c, idx)).filter(
+    Boolean
+  );
+}
 
 export const DEFAULT_ENABLED_SOS_CATEGORY_IDS = SOS_INCIDENT_CATEGORIES.filter(
   (c) => c.enabledByDefault !== false
@@ -6880,16 +7051,24 @@ export function buildCanonicalComunaSosConfigDoc(comunaSlugOrName = '', raw = {}
   );
   const comunaSlug = normalizeSosComunaSlug(raw.comunaSlug || cleanComunaNombre || comunaSlugOrName);
 
-  const validCatIds = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
+  const catalogoBotones = resolveComunaSosCategoriesCatalog(raw);
+  const validCatIds = new Set(catalogoBotones.map((c) => c.id));
   const incomingBtns = Array.isArray(raw.botonesHabilitados)
     ? raw.botonesHabilitados
         .map((id) => String(id || '').trim().toUpperCase())
         .filter((id) => validCatIds.has(id))
     : null;
+  const fallbackDefaultIds = catalogoBotones
+    .filter((c) => c.enabledByDefault !== false)
+    .map((c) => c.id);
   const botonesHabilitados =
     incomingBtns && incomingBtns.length > 0
       ? Array.from(new Set(incomingBtns))
-      : [...DEFAULT_ENABLED_SOS_CATEGORY_IDS];
+      : fallbackDefaultIds.length > 0
+        ? fallbackDefaultIds
+        : catalogoBotones[0]
+          ? [catalogoBotones[0].id]
+          : [...DEFAULT_ENABLED_SOS_CATEGORY_IDS];
 
   const telefonosEmergencia = Array.isArray(raw.telefonosEmergencia)
     ? raw.telefonosEmergencia
@@ -6900,6 +7079,7 @@ export function buildCanonicalComunaSosConfigDoc(comunaSlugOrName = '', raw = {}
   return {
     comunaSlug,
     comunaNombre: cleanComunaNombre || comunaSlug,
+    catalogoBotones,
     botonesHabilitados,
     telefonosEmergencia,
     updatedBy: String(raw.updatedBy || 'SENTINEL CORE').trim().toUpperCase(),
@@ -6920,7 +7100,8 @@ export function normalizeComunaSosConfigDoc(comunaSlugOrName = '', raw = {}) {
 }
 
 export function resolveAllowedSosCategoriesForUser(userDoc = null, comunaConfigDoc = null) {
-  const validCatIds = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
+  const catalog = resolveComunaSosCategoriesCatalog(comunaConfigDoc);
+  const validCatIds = new Set(catalog.map((c) => c.id));
   let allowedIds = null;
 
   if (
@@ -6946,24 +7127,44 @@ export function resolveAllowedSosCategoriesForUser(userDoc = null, comunaConfigD
     }
   }
 
+  const defaultCatalogIds = catalog
+    .filter((c) => c.enabledByDefault !== false)
+    .map((c) => c.id);
   const finalSet = new Set(
-    allowedIds && allowedIds.length > 0 ? allowedIds : DEFAULT_ENABLED_SOS_CATEGORY_IDS
+    allowedIds && allowedIds.length > 0
+      ? allowedIds
+      : defaultCatalogIds.length > 0
+        ? defaultCatalogIds
+        : catalog[0]
+          ? [catalog[0].id]
+          : DEFAULT_ENABLED_SOS_CATEGORY_IDS
   );
-  const filtered = SOS_INCIDENT_CATEGORIES.filter((c) => finalSet.has(c.id));
+  const filtered = catalog.filter((c) => finalSet.has(c.id));
   return filtered.length > 0
     ? filtered
-    : SOS_INCIDENT_CATEGORIES.filter((c) => DEFAULT_ENABLED_SOS_CATEGORY_IDS.includes(c.id));
+    : catalog.length > 0
+      ? [catalog[0]]
+      : SOS_INCIDENT_CATEGORIES.filter((c) => DEFAULT_ENABLED_SOS_CATEGORY_IDS.includes(c.id));
 }
 
-export function resolveSosIncidentCategory(categoryIdOrName = '') {
+export function resolveSosIncidentCategory(categoryIdOrName = '', comunaConfigDoc = null) {
   const clean = String(categoryIdOrName || '').trim().toUpperCase();
+  const catalog = resolveComunaSosCategoriesCatalog(comunaConfigDoc);
   return (
+    catalog.find(
+      (c) =>
+        c.id === clean ||
+        c.nombreComunidad.toUpperCase() === clean ||
+        c.claveSugeridaCad === clean
+    ) ||
     SOS_INCIDENT_CATEGORIES.find(
       (c) =>
         c.id === clean ||
         c.nombreComunidad.toUpperCase() === clean ||
         c.claveSugeridaCad === clean
-    ) || SOS_INCIDENT_CATEGORIES[SOS_INCIDENT_CATEGORIES.length - 1]
+    ) ||
+    catalog[catalog.length - 1] ||
+    SOS_INCIDENT_CATEGORIES[SOS_INCIDENT_CATEGORIES.length - 1]
   );
 }
 
@@ -7000,13 +7201,17 @@ export function buildCanonicalSosUserDoc(raw = {}) {
     dirRaw.comuna || raw.comuna || raw.comunaSlug || ''
   );
   const resolvedComunaSlug = normalizeSosComunaSlug(raw.comunaSlug || resolvedComuna);
-  const validCatSet = new Set(SOS_INCIDENT_CATEGORIES.map((c) => c.id));
   const botonesPermitidos = Array.isArray(raw.botonesPermitidos)
     ? Array.from(
         new Set(
           raw.botonesPermitidos
-            .map((id) => String(id || '').trim().toUpperCase())
-            .filter((id) => validCatSet.has(id))
+            .map((id) =>
+              String(id || '')
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9_-]/g, '')
+            )
+            .filter((id) => id.length >= 2 && id.length <= 64)
         )
       )
     : [];
@@ -7048,7 +7253,19 @@ export function buildCanonicalSosUserDoc(raw = {}) {
     authUid: String(raw.authUid || '').trim(),
     authUidCentral: String(raw.authUidCentral || '').trim(),
     deviceId: String(raw.deviceId || '').trim(),
+    apnsToken: (() => {
+      const explicitApns = String(raw.apnsToken || '').trim().toLowerCase();
+      if (/^[0-9a-f]{64}$/.test(explicitApns)) return explicitApns;
+      const devLower = String(raw.deviceId || '').trim().toLowerCase();
+      if (devLower.startsWith('apns:')) {
+        const cand = devLower.slice(5).trim();
+        if (/^[0-9a-f]{64}$/.test(cand)) return cand;
+      }
+      if (/^[0-9a-f]{64}$/.test(devLower)) return devLower;
+      return '';
+    })(),
     tokenFcm: String(raw.tokenFcm || '').trim(),
+    tokenFcmProjectId: String(raw.tokenFcmProjectId || '').trim(),
     tokensFcm: Array.from(
       new Set(
         [
@@ -7059,6 +7276,71 @@ export function buildCanonicalSosUserDoc(raw = {}) {
           .filter((t) => t.length > 20)
       )
     ).slice(-8),
+    appPlatform: (() => {
+      const plat = String(raw.appPlatform || raw.platform || '').trim().toLowerCase();
+      if (plat === 'ios' || plat === 'iphone' || plat === 'ipad') return 'ios';
+      if (plat === 'android') return 'android';
+      if (plat === 'web') return 'web';
+      const devLower = String(raw.deviceId || '').trim().toLowerCase();
+      if (devLower === 'ios' || devLower.startsWith('apns:') || /^[0-9a-f]{64}$/.test(devLower)) return 'ios';
+      if (devLower === 'android') return 'android';
+      return '';
+    })(),
+    appVersion: String(raw.appVersion || raw.versionApp || '')
+      .trim()
+      .replace(/^[vV]\.?\s*/, ''),
+    ultimoAppVersion: String(
+      raw.ultimoAppVersion || raw.appVersion || raw.versionApp || ''
+    )
+      .trim()
+      .replace(/^[vV]\.?\s*/, ''),
+    appEstadoInstalacion: (() => {
+      const explicit = String(raw.appEstadoInstalacion || '').trim().toUpperCase();
+      if (explicit === 'INSTALADA' || explicit === 'DESINSTALADA' || explicit === 'SIN_INSTALAR') {
+        return explicit;
+      }
+      const cleanFcm = String(raw.tokenFcm || '').trim();
+      const cleanDev = String(raw.deviceId || '').trim();
+      const hasTok =
+        cleanFcm.length > 20 ||
+        cleanDev === 'android' ||
+        cleanDev === 'ios' ||
+        cleanDev.toLowerCase().startsWith('apns:') ||
+        (Array.isArray(raw.tokensFcm) && raw.tokensFcm.some((t) => String(t || '').trim().length > 20));
+      if (raw.appDesinstaladaAt && !hasTok && raw.appInstalada !== true) {
+        return 'DESINSTALADA';
+      }
+      if (raw.appInstalada === true || hasTok || String(raw.appVersion || '').trim()) {
+        return 'INSTALADA';
+      }
+      if (raw.ultimoAccesoAt && raw.appInstalada === false) {
+        return 'DESINSTALADA';
+      }
+      return 'SIN_INSTALAR';
+    })(),
+    appInstalada: (() => {
+      const explicit = String(raw.appEstadoInstalacion || '').trim().toUpperCase();
+      if (explicit === 'DESINSTALADA' || explicit === 'SIN_INSTALAR') return false;
+      if (explicit === 'INSTALADA') return true;
+      if (raw.appInstalada !== undefined && raw.appInstalada !== null) return Boolean(raw.appInstalada);
+      const cleanFcm = String(raw.tokenFcm || '').trim();
+      const cleanDev = String(raw.deviceId || '').trim();
+      return Boolean(
+        cleanFcm.length > 20 ||
+          cleanDev === 'android' ||
+          cleanDev === 'ios' ||
+          cleanDev.toLowerCase().startsWith('apns:') ||
+          (Array.isArray(raw.tokensFcm) && raw.tokensFcm.some((t) => String(t || '').trim().length > 20)) ||
+          String(raw.appVersion || '').trim()
+      );
+    })(),
+    appInstaladaAt: raw.appInstaladaAt
+      ? Number(raw.appInstaladaAt)
+      : raw.ultimoAccesoAt
+        ? Number(raw.ultimoAccesoAt)
+        : null,
+    appDesinstaladaAt: raw.appDesinstaladaAt ? Number(raw.appDesinstaladaAt) : null,
+    appVerificadaAt: raw.appVerificadaAt ? Number(raw.appVerificadaAt) : null,
     creadoPor: String(raw.creadoPor || 'COMANDANCIA').trim().toUpperCase(),
     createdAt: Number(raw.createdAt || nowMs),
     ultimoAccesoAt: raw.ultimoAccesoAt ? Number(raw.ultimoAccesoAt) : null,
@@ -7125,7 +7407,15 @@ export function generateUniqueCanonicalSosReportId(idUsuarioSos = '', dateObj = 
  */
 export function buildCanonicalSosReportDoc(raw = {}) {
   const nowMs = Number(raw.createdAt || Date.now()) || Date.now();
-  const cat = resolveSosIncidentCategory(raw.tipoIncidenteId || raw.tipoIncidenteNombre || raw.claveSugeridaCad);
+  const cat = resolveSosIncidentCategory(
+    raw.tipoIncidenteId || raw.tipoIncidenteNombre || raw.claveSugeridaCad,
+    raw.comunaSosConfig || null
+  );
+  const cleanExplicitTipoId = String(raw.tipoIncidenteId || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 64);
   const idReporte = String(raw.idReporte || raw.id || `SOS-${new Date(nowMs).getFullYear()}-${String(nowMs).slice(-5)}`).trim();
 
   const geoIncRaw = raw.geoIncidente && typeof raw.geoIncidente === 'object' ? raw.geoIncidente : {};
@@ -7171,9 +7461,9 @@ export function buildCanonicalSosReportDoc(raw = {}) {
       raw.comunaOrigenReportante || repRaw.comunaOrigen || ''
     ),
     estado: String(raw.estado || 'PENDIENTE').trim().toUpperCase(),
-    tipoIncidenteId: cat.id,
+    tipoIncidenteId: cleanExplicitTipoId || cat.id,
     tipoIncidenteNombre: String(raw.tipoIncidenteNombre || cat.nombreComunidad).trim().toUpperCase(),
-    claveSugeridaCad: String(raw.claveSugeridaCad || cat.claveSugeridaCad).trim().toUpperCase(),
+    claveSugeridaCad: String(raw.claveSugeridaCad || cat.claveSugeridaCad || '10-8').trim().toUpperCase(),
     direccionIncidente: String(raw.direccionIncidente || '').trim().toUpperCase(),
     referenciaIncidente: String(raw.referenciaIncidente || '').trim().toUpperCase(),
     detalle: String(raw.detalle || '').trim().toUpperCase(),
@@ -8494,6 +8784,167 @@ export function resolvePersonnelAppVersionInfo(person = {}, latestExpectedVersio
     isLegacyUnversioned: false,
     badgeText: 'SIN APP',
     shortBadgeText: 'SIN APP'
+  };
+}
+
+/**
+ * Resuelve de forma transversal el estado de instalación (`INSTALADA` | `DESINSTALADA` | `SIN_INSTALAR`),
+ * sistema operativo (`Android` / `iOS`) y versión de la aplicación en cada vecino de `SENTINEL SOS`,
+ * reutilizable en `SENTINEL SOS ADMIN` y `SENTINEL CORE`.
+ */
+export function resolveSosUserAppInstallInfo(user = {}, latestExpectedVersion = '') {
+  if (!user || typeof user !== 'object') {
+    return {
+      installState: 'SIN_INSTALAR',
+      isInstalled: false,
+      isUninstalled: false,
+      isNeverInstalled: true,
+      os: '',
+      osLabel: '',
+      version: '',
+      lastKnownVersion: '',
+      displayVersion: 'SIN INSTALAR',
+      isLatest: false,
+      isLegacyUnversioned: false,
+      badgeText: 'SIN INSTALAR',
+      shortBadgeText: 'SIN INSTALAR'
+    };
+  }
+
+  const rawVer = String(user.appVersion ?? user.versionApp ?? '')
+    .trim()
+    .replace(/^[vV]\.?\s*/, '');
+  const lastKnownVer = String(user.ultimoAppVersion ?? rawVer ?? '')
+    .trim()
+    .replace(/^[vV]\.?\s*/, '');
+
+  const rawPlat = String(user.appPlatform ?? user.platform ?? '').trim().toLowerCase();
+  const rawDev = String(user.deviceId ?? '').trim();
+  const devLower = rawDev.toLowerCase();
+  const cleanApns = String(user.apnsToken ?? '').trim().toLowerCase();
+  const hasApns =
+    /^[0-9a-f]{64}$/.test(cleanApns) ||
+    (devLower.startsWith('apns:') && /^[0-9a-f]{64}$/.test(devLower.slice(5).trim())) ||
+    /^[0-9a-f]{64}$/.test(devLower);
+
+  const cleanFcm = String(user.tokenFcm ?? '').trim();
+  const hasTokenArray =
+    Array.isArray(user.tokensFcm) &&
+    user.tokensFcm.some((t) => String(t || '').trim().length > 20);
+  const hasActiveDeviceOrToken = Boolean(
+    cleanFcm.length > 20 ||
+      hasTokenArray ||
+      hasApns ||
+      devLower === 'android' ||
+      devLower === 'ios' ||
+      rawDev.length > 20
+  );
+
+  let os = '';
+  let osLabel = '';
+  if (rawPlat === 'ios' || rawPlat === 'iphone' || rawPlat === 'ipad' || (!rawPlat && (hasApns || devLower === 'ios'))) {
+    os = 'ios';
+    osLabel = 'iOS';
+  } else if (rawPlat === 'android' || (!rawPlat && (devLower === 'android' || cleanFcm.length > 20 || hasTokenArray))) {
+    os = 'android';
+    osLabel = 'Android';
+  } else if (rawPlat === 'web') {
+    os = 'web';
+    osLabel = 'Web';
+  }
+
+  const explicitState = String(user.appEstadoInstalacion || '').trim().toUpperCase();
+  const cleanExpected = String(latestExpectedVersion || '')
+    .trim()
+    .replace(/^[vV]\.?\s*/, '');
+
+  const isUninstalled =
+    explicitState === 'DESINSTALADA' ||
+    (!hasActiveDeviceOrToken &&
+      explicitState !== 'INSTALADA' &&
+      (Boolean(user.appDesinstaladaAt) || (Boolean(user.ultimoAccesoAt) && user.appInstalada === false)));
+
+  if (isUninstalled) {
+    const prevVerTxt = lastKnownVer ? `V.${lastKnownVer}` : '';
+    const detailParts = ['DESINSTALADA'];
+    if (osLabel) detailParts.push(osLabel);
+    if (prevVerTxt) detailParts.push(`(${prevVerTxt})`);
+    return {
+      installState: 'DESINSTALADA',
+      isInstalled: false,
+      isUninstalled: true,
+      isNeverInstalled: false,
+      os,
+      osLabel,
+      version: '',
+      lastKnownVersion: lastKnownVer,
+      displayVersion: prevVerTxt || 'DESINSTALADA',
+      isLatest: false,
+      isLegacyUnversioned: false,
+      badgeText: detailParts.join(' • '),
+      shortBadgeText: prevVerTxt ? `DESINSTALADA (${prevVerTxt})` : 'DESINSTALADA'
+    };
+  }
+
+  const isInstalled =
+    explicitState === 'INSTALADA' ||
+    user.appInstalada === true ||
+    hasActiveDeviceOrToken ||
+    Boolean(rawVer);
+
+  if (isInstalled) {
+    if (rawVer) {
+      const displayVersion = `V.${rawVer}`;
+      const isLatest = cleanExpected ? rawVer === cleanExpected : true;
+      return {
+        installState: 'INSTALADA',
+        isInstalled: true,
+        isUninstalled: false,
+        isNeverInstalled: false,
+        os,
+        osLabel,
+        version: rawVer,
+        lastKnownVersion: rawVer,
+        displayVersion,
+        isLatest,
+        isLegacyUnversioned: false,
+        badgeText: osLabel ? `INSTALADA • ${osLabel} ${displayVersion}` : `INSTALADA • ${displayVersion}`,
+        shortBadgeText: osLabel ? `${osLabel} • ${displayVersion}` : displayVersion
+      };
+    }
+
+    const fallbackOs = osLabel || 'Móvil';
+    return {
+      installState: 'INSTALADA',
+      isInstalled: true,
+      isUninstalled: false,
+      isNeverInstalled: false,
+      os: os || 'mobile',
+      osLabel: fallbackOs,
+      version: '',
+      lastKnownVersion: lastKnownVer,
+      displayVersion: '<=V.3.3.14',
+      isLatest: false,
+      isLegacyUnversioned: true,
+      badgeText: `INSTALADA • ${fallbackOs} (<=V.3.3.14)`,
+      shortBadgeText: `${fallbackOs} • <=V.3.3.14`
+    };
+  }
+
+  return {
+    installState: 'SIN_INSTALAR',
+    isInstalled: false,
+    isUninstalled: false,
+    isNeverInstalled: true,
+    os: '',
+    osLabel: '',
+    version: '',
+    lastKnownVersion: lastKnownVer,
+    displayVersion: 'SIN INSTALAR',
+    isLatest: false,
+    isLegacyUnversioned: false,
+    badgeText: 'SIN INSTALAR',
+    shortBadgeText: 'SIN INSTALAR'
   };
 }
 
