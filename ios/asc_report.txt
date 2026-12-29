@@ -4,7 +4,7 @@
 🏷️ Configurando Categoría Principal (UTILITIES) en AppInfo id=ceb57e69-de1b-4bf2-8a23-043eb7ef4555 (state=READY_FOR_SALE)...
 ⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfos/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
   "errors" : [ {
-    "id" : "f4b1b24f-1740-4405-b9cc-4e2eee6d2646",
+    "id" : "7b06162f-2592-4f69-b667-42e8130dd5e1",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID_STATE",
     "title" : "A relationship value is not acceptable for the current resource state.",
@@ -12,7 +12,7 @@
       "pointer" : "/data/relationships/primaryCategory"
     }
   }, {
-    "id" : "a161501a-8a3f-40e5-bfad-413ac98a7bc0",
+    "id" : "2e3bfd30-b4b7-439c-b8ff-16b3a8a65bcb",
     "status" : "409",
     "code" : "ENTITY_ERROR.RELATIONSHIP.INVALID_STATE",
     "title" : "A relationship value is not acceptable for the current resource state.",
@@ -23,7 +23,7 @@
 }
 ⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfoLocalizations/3fc0ce15-a8d3-4d4b-9baa-c1713d0433eb: {
   "errors" : [ {
-    "id" : "bfc6ded1-b18f-4ecc-b328-1b8397748e40",
+    "id" : "2e182048-b328-430d-aa0f-92e524f507ec",
     "status" : "409",
     "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_STATE",
     "title" : "There is a problem with the request entity",
@@ -36,7 +36,7 @@
 🔞 Completando Clasificación por Edades (AgeRatingDeclaration id=ceb57e69-de1b-4bf2-8a23-043eb7ef4555)...
 ⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
   "errors" : [ {
-    "id" : "9ed61584-a4f0-4e9a-b5f9-6d5a6bcae35e",
+    "id" : "0bc32322-297d-4b87-88bb-5c30055e02a1",
     "status" : "409",
     "code" : "STATE_ERROR",
     "title" : "The request cannot be fulfilled because of the state of another resource.",
@@ -45,7 +45,7 @@
 }
 ⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/ceb57e69-de1b-4bf2-8a23-043eb7ef4555: {
   "errors" : [ {
-    "id" : "c3c3e16a-ba05-45b1-a69d-13a227e2aee7",
+    "id" : "7af033f9-44c3-44d3-8d50-e98557a4ea96",
     "status" : "409",
     "code" : "STATE_ERROR",
     "title" : "The request cannot be fulfilled because of the state of another resource.",
@@ -53,3 +53,93 @@
   } ]
 }
    ✅ AgeRatingDeclaration actualizado (HTTP 409).
+📝 Actualizando VersionString, Copyright y ReleaseType en versión 3.3.16 (id=a1a4d562-2203-4b39-b8e4-d3445f312263)...
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfoLocalizations/3fc0ce15-a8d3-4d4b-9baa-c1713d0433eb: {
+  "errors" : [ {
+    "id" : "eab95884-168c-44e1-abdd-70a30a782da4",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_STATE",
+    "title" : "There is a problem with the request entity",
+    "detail" : "The field 'name' can not be modified in the current state.",
+    "source" : {
+      "pointer" : "/data/attributes/name"
+    }
+  }, {
+    "id" : "5b1c546f-fa22-4a1d-b0ba-8d45f2080d55",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID.INVALID_STATE",
+    "title" : "There is a problem with the request entity",
+    "detail" : "The field 'privacyPolicyUrl' can not be modified in the current state.",
+    "source" : {
+      "pointer" : "/data/attributes/privacyPolicyUrl"
+    }
+  } ]
+}
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/appInfoLocalizations/386156f9-bff4-4b54-a2f1-91140b7b666f: {
+  "errors" : [ {
+    "id" : "8a9f9e01-6bde-43e6-a4a1-21f661051cbd",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE.DIFFERENT_ACCOUNT",
+    "title" : "The provided entity includes an attribute with a value that has already been used on a different account.",
+    "detail" : "The app name you entered is already being used. If you have trademark rights to this name and would like it released for your use, submit a claim.",
+    "source" : {
+      "pointer" : "/data/attributes/name"
+    }
+  } ]
+}
+🔞 Completando AgeRatingDeclaration de la versión (id=a1a4d562-2203-4b39-b8e4-d3445f312263)...
+⚠️ HTTP 404 en PATCH https://api.appstoreconnect.apple.com/v1/ageRatingDeclarations/a1a4d562-2203-4b39-b8e4-d3445f312263: {
+  "errors" : [ {
+    "id" : "3796c1c9-7766-429a-8c29-1d88ba96e763",
+    "status" : "404",
+    "code" : "NOT_FOUND",
+    "title" : "The specified resource does not exist",
+    "detail" : "There is no resource of type 'ageRatingDeclarations' with id 'a1a4d562-2203-4b39-b8e4-d3445f312263'"
+  } ]
+}
+   ✅ AgeRatingDeclaration de versión respondido con HTTP 404
+💲 Configurando Precio Gratis ($0.00) en App Store Connect (/v1/appPriceSchedules)...
+   ✅ Precio Gratis ($0.00) configurado (HTTP 201).
+🌐 Configurando URL de Soporte, Textos y Capturas para es-ES (id=fb32c25a-fb5a-4f55-989d-763228f50409)...
+⚠️ HTTP 409 en POST https://api.appstoreconnect.apple.com/v1/appScreenshotSets: {
+  "errors" : [ {
+    "id" : "e3c630b5-62d6-4c26-998e-7e0454e06e10",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.TYPE",
+    "title" : "An attribute in the provided entity has the wrong type",
+    "detail" : "'APP_IPHONE_69' is not a valid value for the attribute 'screenshotDisplayType'. Expected one of: 'APP_IPHONE_67', 'APP_WATCH_ULTRA', 'APP_IPHONE_65', 'APP_IPHONE_61', 'IMESSAGE_APP_IPHONE_58', 'IMESSAGE_APP_IPHONE_55', 'APP_WATCH_SERIES_10', 'IMESSAGE_APP_IPAD_105', 'IMESSAGE_APP_IPAD_PRO_3GEN_129', 'APP_IPAD_PRO_3GEN_11', 'APP_IPHONE_35', 'IMESSAGE_APP_IPAD_PRO_3GEN_11', 'IMESSAGE_APP_IPAD_97', 'APP_WATCH_SERIES_7', 'APP_IPAD_PRO_129', 'APP_WATCH_SERIES_3', 'APP_WATCH_SERIES_4', 'APP_IPHONE_58', 'APP_APPLE_VISION_PRO', 'APP_IPHONE_55', 'APP_IPAD_PRO_3GEN_129', 'APP_DESKTOP', 'APP_IPAD_97', 'APP_APPLE_TV', 'IMESSAGE_APP_IPHONE_47', 'APP_IPAD_105', 'IMESSAGE_APP_IPHONE_DUO', 'IMESSAGE_APP_IPHONE_40', 'IMESSAGE_APP_IPHONE_67', 'IMESSAGE_APP_IPHONE_65', 'APP_IPHONE_DUO', 'IMESSAGE_APP_IPHONE_61', 'APP_IPHONE_47', 'IMESSAGE_APP_IPAD_PRO_129', 'APP_IPHONE_40'",
+    "source" : {
+      "pointer" : "/data/attributes/screenshotDisplayType"
+    }
+  } ]
+}
+ℹ️ DisplayType APP_IPHONE_69 omitido por ASC (HTTP 409).
+👤 Configurando datos de contacto y cuenta demo para el Revisor de Apple...
+⚠️ HTTP 409 en PATCH https://api.appstoreconnect.apple.com/v1/builds/04ba0089-23b4-4921-8025-55b605a7bb3e: {
+  "errors" : [ {
+    "id" : "3b97b371-b262-43e7-9834-e740d1caf722",
+    "status" : "409",
+    "code" : "ENTITY_ERROR.ATTRIBUTE.INVALID",
+    "title" : "The provided entity includes an attribute with an invalid value",
+    "detail" : "You cannot update when the value is already set.",
+    "source" : {
+      "pointer" : "/data/attributes/usesNonExemptEncryption"
+    }
+  } ]
+}
+✅ Build 3074 vinculado a la versión 3.3.16.
+🚀 Enviando versión 3.3.16 a Revisión de App Store...
+🎉 ¡APLICACIÓN ENVIADA EXITOSAMENTE A REVISIÓN DE APP STORE PARA PRODUCCIÓN!
+🏁 Estado final de la versión 3.3.16: {
+  "platform": "IOS",
+  "versionString": "3.3.16",
+  "appStoreState": "WAITING_FOR_REVIEW",
+  "appVersionState": "WAITING_FOR_REVIEW",
+  "copyright": "2026 Sistema Sentinel - Cuerpos de Bomberos",
+  "reviewType": "APP_STORE",
+  "releaseType": "AFTER_APPROVAL",
+  "earliestReleaseDate": null,
+  "usesIdfa": null,
+  "downloadable": true,
+  "createdDate": "2026-12-29T13:37:12-08:00"
+}
