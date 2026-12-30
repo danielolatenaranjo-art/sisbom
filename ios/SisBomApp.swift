@@ -479,7 +479,7 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
     private static let kComunaRegionOuter2 = "sentinel_comuna_outer_2"
     private static let kComunaExitNotifId = "sentinel_comuna_exit_08"
     private static let kComunaEnterNotifId = "sentinel_comuna_enter_09"
-    private static let kComunaCooldownMs: Int64 = 10 * 60 * 1000
+    private static let kComunaCooldownMs: Int64 = 2 * 60 * 1000
 
     func isComunaAutoAlertEnabled() -> Bool {
         let defaults = UserDefaults.standard
@@ -588,6 +588,9 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         let sig = String(format: "%@|%@|%.5f|%.5f|%.0f|%.0f|%.0f", licKey, comunaSlug, lat, lng, innerR, outer1R, outer2R)
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
         if !force && sig == activeComunaGeofenceSig && (nowMs - lastComunaRegistrationMs) < 6 * 60 * 60 * 1000 {
+            for existing in manager.monitoredRegions where existing.identifier.hasPrefix("sentinel_comuna_") {
+                manager.requestState(for: existing)
+            }
             return
         }
 
@@ -601,11 +604,11 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         regInner.notifyOnExit = false
 
         let regOuter1 = CLCircularRegion(center: center, radius: outer1R, identifier: Self.kComunaRegionOuter1)
-        regOuter1.notifyOnEntry = false
+        regOuter1.notifyOnEntry = true
         regOuter1.notifyOnExit = true
 
         let regOuter2 = CLCircularRegion(center: center, radius: outer2R, identifier: Self.kComunaRegionOuter2)
-        regOuter2.notifyOnEntry = false
+        regOuter2.notifyOnEntry = true
         regOuter2.notifyOnExit = true
 
         manager.startMonitoring(for: regInner)
@@ -615,6 +618,7 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         lastComunaRegistrationMs = nowMs
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.manager.requestState(for: regOuter2)
             self?.manager.requestState(for: regOuter1)
             self?.manager.requestState(for: regInner)
         }
@@ -626,8 +630,11 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
-        guard region.identifier == Self.kComunaRegionInner else { return }
-        handleComunaReturnConfirmed()
+        if region.identifier == Self.kComunaRegionInner {
+            handleComunaReturnConfirmed()
+        } else if region.identifier == Self.kComunaRegionOuter1 || region.identifier == Self.kComunaRegionOuter2 {
+            handleComunaEnterCandidate(regionId: region.identifier)
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
@@ -635,10 +642,17 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
             handleComunaExitCandidate(regionId: region.identifier)
         } else if region.identifier == Self.kComunaRegionInner && state == .inside {
             let prev = (UserDefaults.standard.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
-            if prev == "UNKNOWN" {
+            let autoSwitched = UserDefaults.standard.bool(forKey: "COMUNA_AUTO_SWITCHED_TO_08")
+            if prev == "UNKNOWN" && !autoSwitched {
                 UserDefaults.standard.set("INSIDE", forKey: "COMUNA_PRESENCE_STATE")
-            } else if prev == "OUTSIDE" {
+            } else if prev == "OUTSIDE" || autoSwitched {
                 handleComunaReturnConfirmed()
+            }
+        } else if (region.identifier == Self.kComunaRegionOuter1 || region.identifier == Self.kComunaRegionOuter2) && state == .inside {
+            let prev = (UserDefaults.standard.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
+            let autoSwitched = UserDefaults.standard.bool(forKey: "COMUNA_AUTO_SWITCHED_TO_08")
+            if prev == "OUTSIDE" || autoSwitched {
+                handleComunaEnterCandidate(regionId: region.identifier)
             }
         }
     }
@@ -736,14 +750,73 @@ final class IOSLocationService: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private func handleComunaEnterCandidate(regionId: String) {
+        let defaults = UserDefaults.standard
+        guard (defaults.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased() == "ONE",
+              isComunaAutoAlertEnabled(),
+              let cfg = resolveComunaConfigDict() else { return }
+
+        let homeSlug = Self.normalizeComunaSlugIos(AppDelegate.stringFromAny(cfg["comunaSlug"]))
+        let cLat = (cfg["centerLat"] as? Double) ?? (cfg["centerLat"] as? NSNumber)?.doubleValue ?? 0.0
+        let cLng = (cfg["centerLng"] as? Double) ?? (cfg["centerLng"] as? NSNumber)?.doubleValue ?? 0.0
+        let innerR = (cfg["innerRadiusMeters"] as? Double) ?? (cfg["innerRadiusMeters"] as? NSNumber)?.doubleValue ?? 3600.0
+        let outerR = (cfg["outerRadiusMeters"] as? Double) ?? (cfg["outerRadiusMeters"] as? NSNumber)?.doubleValue ?? 5600.0
+        let homeLoc = CLLocation(latitude: cLat, longitude: cLng)
+
+        guard let loc = manager.location, abs(loc.timestamp.timeIntervalSinceNow) < 600 else {
+            if regionId == Self.kComunaRegionInner {
+                handleComunaReturnConfirmed()
+            }
+            return
+        }
+
+        let distHome = loc.distance(from: homeLoc)
+        if distHome <= innerR * 1.15 {
+            handleComunaReturnConfirmed()
+            return
+        }
+
+        CLGeocoder().reverseGeocodeLocation(loc) { [weak self] placemarks, _ in
+            guard let self = self else { return }
+            if let pm = placemarks?.first {
+                for cand in [pm.locality, pm.subAdministrativeArea].compactMap({ $0 }) {
+                    let slug = Self.normalizeComunaSlugIos(cand)
+                    if slug.count >= 3 && !homeSlug.isEmpty && homeSlug != "COMUNA" {
+                        let same = (slug == homeSlug) ||
+                            (slug.replacingOccurrences(of: "Ñ", with: "N") == homeSlug.replacingOccurrences(of: "Ñ", with: "N"))
+                        if same {
+                            self.handleComunaReturnConfirmed()
+                        }
+                        return
+                    }
+                }
+            }
+            if distHome < outerR, let neighbors = cfg["neighbors"] as? [[String: Any]], !neighbors.isEmpty {
+                var minNb = Double.greatestFiniteMagnitude
+                for nb in neighbors {
+                    let nLat = (nb["lat"] as? Double) ?? (nb["lat"] as? NSNumber)?.doubleValue ?? 0.0
+                    let nLng = (nb["lng"] as? Double) ?? (nb["lng"] as? NSNumber)?.doubleValue ?? 0.0
+                    if abs(nLat) > 0.05 && abs(nLng) > 0.05 {
+                        let d = loc.distance(from: CLLocation(latitude: nLat, longitude: nLng))
+                        if d < minNb { minNb = d }
+                    }
+                }
+                if distHome <= minNb * 0.94 {
+                    self.handleComunaReturnConfirmed()
+                }
+            }
+        }
+    }
+
     private func handleComunaReturnConfirmed() {
         let defaults = UserDefaults.standard
         guard (defaults.string(forKey: "APP_ECOSYSTEM_MODE") ?? "ONE").uppercased() == "ONE",
               isComunaAutoAlertEnabled() else { return }
         let prev = (defaults.string(forKey: "COMUNA_PRESENCE_STATE") ?? "UNKNOWN").uppercased()
+        let autoSwitched = defaults.bool(forKey: "COMUNA_AUTO_SWITCHED_TO_08")
         defaults.set("INSIDE", forKey: "COMUNA_PRESENCE_STATE")
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.kComunaExitNotifId])
-        guard prev == "OUTSIDE" else { return }
+        guard prev == "OUTSIDE" || autoSwitched else { return }
         evaluateAndPostComunaPrompt(isExitTo08: false)
     }
 

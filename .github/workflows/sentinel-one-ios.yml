@@ -113,7 +113,8 @@ jobs:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
         run: |
-          pip3 install PyJWT cryptography --break-system-packages || pip3 install PyJWT cryptography
+          pip3 install PyJWT cryptography Pillow --break-system-packages || pip3 install PyJWT cryptography Pillow
+          python3 "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --cancel-pending || true
           python3 "${{ steps.locate-ios.outputs.ios_path }}/setup_push_profile.py" || true
 
       - name: Generate Xcode Project
@@ -153,7 +154,7 @@ jobs:
           </plist>
           EOF
 
-      - name: Archivar y Subir Build 3074 Oficial para Apple App Store (Alertas Críticas + Configuración Automática)
+      - name: Archivar y Subir Build 3075 Oficial para Apple App Store (V3.3.17 — Reemplaza V3.3.16)
         if: github.event.inputs.upload_appstore != 'false'
         env:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -196,7 +197,7 @@ jobs:
             --apiIssuer "$APPSTORE_ISSUER_ID" \
             --show-progress
 
-      - name: Lanzar V3.3.16 (Build 3074 con Configuración Automática y Alertas Críticas) en Apple App Store (AFTER_APPROVAL, Sin TestFlight)
+      - name: Retirar V3.3.16 y Lanzar V3.3.17 (Build 3075) en Apple App Store (AFTER_APPROVAL, Sin TestFlight)
         if: github.event.inputs.upload_appstore != 'false'
         env:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
@@ -205,12 +206,12 @@ jobs:
         run: |
           set -o pipefail
           pip3 install PyJWT cryptography Pillow --break-system-packages || pip3 install PyJWT cryptography Pillow
-          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --version 3.3.16 --build 3074 | tee "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
+          python3 -u "${{ steps.locate-ios.outputs.ios_path }}/publish_appstore.py" --version 3.3.17 --build 3075 | tee "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
           git config user.name "Sentinel Bot"
           git config user.email "bot@sisbom.cl"
           git pull --rebase origin master || true
           git add -f "${{ steps.locate-ios.outputs.ios_path }}/asc_report.txt"
-          git commit -m "chore: update App Store Connect V3.3.16 (3074) report [skip ci]" || true
+          git commit -m "chore: update App Store Connect V3.3.17 (3075) report [skip ci]" || true
           git push origin HEAD:master || true
 
       - name: Upload iOS IPA Artifact
@@ -226,7 +227,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release delete v3.3.16-ipa --yes || true
-          gh release create v3.3.16-ipa "${{ steps.locate-ios.outputs.ios_path }}/output/SENTINEL_ONE.ipa#SENTINEL_ONE_V3.ipa" --title "SENTINEL V3.3.16 (Build 3074 App Store)" --notes "Build 3074 iOS IPA Oficial (App Store V3.3.16 con Alertas Críticas y Configuración Automática)" --latest=false || true
+          gh release delete v3.3.17-ipa --yes || true
+          gh release create v3.3.17-ipa "${{ steps.locate-ios.outputs.ios_path }}/output/SENTINEL_ONE.ipa#SENTINEL_ONE_V3.ipa" --title "SENTINEL V3.3.17 (Build 3075 App Store)" --notes "Build 3075 iOS IPA Oficial (App Store V3.3.17 — Reemplaza V3.3.16)" --latest=false || true
 
       - name: Limpiar llavero temporal
         if: always()

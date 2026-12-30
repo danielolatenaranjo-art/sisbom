@@ -28,8 +28,8 @@ ISSUER_ID = os.environ.get("APPSTORE_ISSUER_ID", "").strip()
 PRIVATE_KEY = os.environ.get("APPSTORE_PRIVATE_KEY", "").strip()
 
 BUNDLE_ID = "com.misisbom.sisbom.NFR3L3CC3L"
-TARGET_VERSION = "3.3.16"
-TARGET_BUILD_NUMBER = "3074"
+TARGET_VERSION = "3.3.17"
+TARGET_BUILD_NUMBER = "3075"
 for _idx, _arg in enumerate(sys.argv):
     if _arg == "--version" and _idx + 1 < len(sys.argv):
         TARGET_VERSION = sys.argv[_idx + 1].strip()
@@ -46,8 +46,8 @@ PRIVACY_URL = "https://sistemasentinel.cl/privacidad"
 COPYRIGHT_TEXT = "2026 Sistema Sentinel - Cuerpos de Bomberos"
 
 WHATS_NEW_ES = (
-    "SENTINEL V.3.3.16:\n"
-    "- Configuración Automática de estado 0-8 / 0-9 al salir o entrar a la comuna (geocerca pasiva de mínimo consumo) y programación por días y horarios.\n"
+    "SENTINEL V.3.3.17:\n"
+    "- Configuración Automática mejorada de estado 0-8 / 0-9 por días y horarios y detección inmediata al salir o regresar a la comuna.\n"
     "- Guía interactiva paso a paso de nuevas funciones tras actualizar.\n"
     "- Soporte modular para Municipalidades y Servicios de Emergencia, tonos personalizables y mejoras de estabilidad."
 )
@@ -952,6 +952,25 @@ def main():
                     print(f"✅ promotionalText actualizado sin retirar de revisión (loc={lid}, HTTP {st_p}).")
         return
 
+    if "--cancel-pending" in sys.argv:
+        print("🛑 Retirando de inmediato cualquier envío V.3.3.16 en espera (WAITING_FOR_REVIEW / IN_REVIEW)...")
+        _, waiting_res = api_request(
+            "GET",
+            f"/v1/reviewSubmissions?filter[app]={app_id}&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW",
+            token=token,
+        )
+        for w_sub in waiting_res.get("data", []):
+            w_id = w_sub.get("id")
+            if w_id:
+                st_c, _ = api_request(
+                    "PATCH",
+                    f"/v1/reviewSubmissions/{w_id}",
+                    body={"data": {"type": "reviewSubmissions", "id": w_id, "attributes": {"canceled": True}}},
+                    token=token,
+                )
+                print(f"   ✅ Envío {w_id} retirado de revisión (HTTP {st_c}).")
+        return
+
     # 2. Configurar Derechos sobre el Contenido (Content Rights Declaration) en el recurso App
     print("📄 Configurando Derechos sobre el Contenido (DOES_NOT_USE_THIRD_PARTY_CONTENT)...")
     app_patch = {
@@ -1381,6 +1400,16 @@ def main():
             token=token,
         )
         print(f"✅ Build {b_ver} vinculado a la versión {TARGET_VERSION}.")
+        # Expirar Build 3074 (de la V.3.3.16 retirada) para que no quede activo en App Store Connect
+        for old_b in builds:
+            if str(old_b.get("attributes", {}).get("version")) == "3074" and old_b.get("id") != b_id:
+                api_request(
+                    "PATCH",
+                    f"/v1/builds/{old_b['id']}",
+                    body={"data": {"type": "builds", "id": old_b["id"], "attributes": {"expired": True}}},
+                    token=token,
+                )
+                print("🗑️ Build anterior 3074 (V.3.3.16) marcado como expirado/eliminado.")
     else:
         print(f"❌ ERROR CRÍTICO: El Build {TARGET_BUILD_NUMBER} no alcanzó estado VALID a tiempo. Abortando envío para evitar reenviar un build anterior.")
         sys.exit(1)
